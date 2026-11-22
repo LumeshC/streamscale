@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/extraction/v1/common.schema.json",
+  "title": "StreamScale extraction v1 common definitions",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": { "type": "string", "format": "date-time", "minLength": 20 },
+    "url": { "type": "string", "minLength": 8, "maxLength": 2048, "pattern": "^https?://" },
+    "errorClass": { "enum": ["malformed", "permanent", "transient"] },
+    "error": {
+      "type": "object",
+      "required": ["code", "class", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z0-9_]{2,64}$" },
+        "class": { "$ref": "#/$defs/errorClass" },
+        "message": { "type": "string", "maxLength": 1024 },
+        "retryable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "sourceType": {
+      "enum": ["html", "html_rendered", "rest_api", "json", "xml", "pdf", "csv", "xlsx", "docx", "image", "zip"]
+    },
+    "envelope": {
+      "type": "object",
+      "required": ["schema_version", "message_type", "message_id", "produced_at", "job_id", "source_id", "attempt"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "message_type": { "type": "string" },
+        "message_id": { "$ref": "#/$defs/uuid" },
+        "produced_at": { "$ref": "#/$defs/timestamp" },
+        "job_id": { "$ref": "#/$defs/uuid" },
+        "source_id": { "$ref": "#/$defs/uuid" },
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "request_id": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    }
+  }
+}

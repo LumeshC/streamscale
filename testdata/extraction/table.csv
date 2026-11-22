@@ -1,0 +1,4 @@
+id,name,price,in_stock,released
+1,Widget,9.99,true,2026-01-05
+2,Gadget,19.50,false,2026-02-11
+3,"Thing, large",120,true,2026-03-20

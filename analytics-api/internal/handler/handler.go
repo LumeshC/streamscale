@@ -4,6 +4,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"log/slog"
 	"math"
 	"math/big"
@@ -37,6 +38,8 @@ type Options struct {
 	Now             func() time.Time
 	OpenAPI         []byte // served at GET /openapi.yaml
 	Anomaly         anomaly.Options
+	// Extraction (Phase 7) mounts the /v1/extractions routes; nil = not mounted.
+	Extraction *extraction.Handler
 }
 
 // API holds handler dependencies.
@@ -51,6 +54,7 @@ type API struct {
 	now        func() time.Time
 	openapi    []byte
 	anomaly    anomaly.Options
+	extraction *extraction.Handler
 }
 
 func New(o Options) *API {
@@ -79,6 +83,7 @@ func New(o Options) *API {
 		repo: o.Repo, live: o.Live, lag: o.Lag, log: o.Log, latencyMax: o.LatencyMaxRange,
 		defRange: o.DefaultRange, maxRange: o.MaxRange,
 		now: o.Now, openapi: o.OpenAPI, anomaly: o.Anomaly,
+		extraction: o.Extraction,
 	}
 }
 

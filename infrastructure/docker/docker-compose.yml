@@ -14,6 +14,7 @@ services:
       retries: 20
     volumes:
       - streamscale_pg:/var/lib/postgresql/data
+    networks: [default, ss-backend]
 
   # Real-time state only (Phase 4). Pure cache: no RDB/AOF persistence, bounded
   # memory, LRU eviction among TTL'd keys (every processor key has a TTL).
@@ -33,6 +34,7 @@ services:
       - volatile-lru
     ports:
       - "6379:6379"
+    networks: [default, ss-backend]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -59,6 +61,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    networks: [default, ss-backend]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list"]
       interval: 5s
@@ -77,6 +80,12 @@ services:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events.dlq --partitions 3 --replication-factor 1
+        for t in extraction.jobs extraction.retry; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
+        done
+        for t in extraction.completed extraction.failed extraction.processed extraction.dlq; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
+        done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
@@ -148,6 +157,12 @@ services:
       KAFKA_GROUP_ID: streamscale-processor
       KAFKA_TOPIC: events
       LOG_LEVEL: info
+      # Phase 7 extraction. Empty keys => /v1/extractions returns 503 (see `make extraction-key`).
+      EXTRACTION_API_KEYS: ${EXTRACTION_API_KEYS:-}
+      S3_ENDPOINT: http://objectstore:7070
+      S3_BUCKET: streamscale-extraction
+      S3_ACCESS_KEY_ID: streamscale-dev # dev only
+      S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
     ports:
       - "8082:8082"
     healthcheck:
@@ -196,5 +211,113 @@ services:
       timeout: 5s
       retries: 10
 
+  # ---------------- Phase 7: extraction ----------------
+
+  # S3-compatible object storage for raw documents and extraction artifacts.
+  # versitygw (Apache-2.0) with a POSIX backend; code uses only the generic S3
+  # API, so AWS S3 (or any S3-compatible store) can replace it. Not published
+  # on the host; analytics-api and the worker reach it on Docker networks.
+  objectstore:
+    image: versity/versitygw:v1.0.13
+    command: ["posix", "/data"]
+    environment:
+      ROOT_ACCESS_KEY: streamscale-dev # dev only
+      ROOT_SECRET_KEY: streamscale-dev-secret # dev only
+    volumes:
+      - streamscale_objects:/data
+    networks: [default, ss-backend]
+
+  objectstore-init:
+    build:
+      context: ../..
+      dockerfile: extraction-worker/Dockerfile
+      target: runtime
+    restart: "no"
+    depends_on:
+      objectstore:
+        condition: service_started
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import time, boto3
+        from botocore.config import Config
+        s3 = boto3.client("s3", endpoint_url="http://objectstore:7070", region_name="us-east-1",
+                          aws_access_key_id="streamscale-dev", aws_secret_access_key="streamscale-dev-secret",
+                          config=Config(s3={"addressing_style": "path"}))
+        for i in range(60):
+            try:
+                if "streamscale-extraction" not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
+                    s3.create_bucket(Bucket="streamscale-extraction")
+                print("bucket streamscale-extraction ready"); break
+            except Exception as exc:
+                print("waiting for object store:", type(exc).__name__); time.sleep(1)
+        else:
+            raise SystemExit("object store not reachable")
+
+  # The ONLY outbound path for extraction traffic: validates every dialed IP
+  # (SSRF), per-domain rate limits, byte/time caps. Not published on the host.
+  egress-proxy:
+    build:
+      context: ../..
+      dockerfile: egress-proxy/Dockerfile
+    depends_on:
+      redis:
+        condition: service_started
+    environment:
+      EGRESS_LISTEN_ADDR: ":3128"
+      EGRESS_HEALTH_ADDR: ":8083"
+      REDIS_ENABLED: "true"
+      REDIS_ADDR: redis:6379
+      EGRESS_DOMAIN_RPS: "5"
+      EGRESS_DOMAIN_BURST: "20"
+      LOG_LEVEL: info
+      # EGRESS_ALLOW_CIDRS must never be set here (tests only).
+    networks: [default, ss-egress]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Python extraction workers. Only on internal networks: no direct internet
+  # route, so every fetch must go through egress-proxy. Scale with
+  # `docker compose up --scale extraction-worker=3` (extraction.jobs has 6 partitions).
+  extraction-worker:
+    build:
+      context: ../..
+      dockerfile: extraction-worker/Dockerfile
+      target: runtime
+    depends_on:
+      stream-processor:
+        condition: service_healthy # owns migrations (0005 adds the extraction tables)
+      kafka-init:
+        condition: service_completed_successfully
+      objectstore-init:
+        condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      S3_ENDPOINT: http://objectstore:7070
+      S3_BUCKET: streamscale-extraction
+      S3_ACCESS_KEY_ID: streamscale-dev # dev only
+      S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
+      REDIS_ENABLED: "true"
+      REDIS_ADDR: redis:6379
+      EGRESS_PROXY_URL: http://egress-proxy:3128
+      EXTRACTION_MAX_ATTEMPTS: "3"
+      EXTRACTION_RESPECT_ROBOTS: "true"
+      LOG_LEVEL: info
+    networks: [ss-backend, ss-egress]
+
 volumes:
   streamscale_pg:
+  streamscale_objects:
+
+networks:
+  # Internal-only networks: containers on them have no route to the internet.
+  ss-backend:
+    internal: true
+  ss-egress:
+    internal: true

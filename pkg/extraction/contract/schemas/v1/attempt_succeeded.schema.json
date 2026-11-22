@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/extraction/v1/attempt_succeeded.schema.json",
+  "title": "extraction.attempt_succeeded (topic extraction.completed)",
+  "type": "object",
+  "allOf": [{ "$ref": "common.schema.json#/$defs/envelope" }],
+  "required": ["result_ref", "content_hash", "source_type", "content_type", "connector_name", "connector_version", "bytes_fetched", "warning_count", "final_url"],
+  "properties": {
+    "message_type": { "const": "extraction.attempt_succeeded" },
+    "result_ref": { "type": "string", "pattern": "^s3://[^/]+/.+" },
+    "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "source_type": { "$ref": "common.schema.json#/$defs/sourceType" },
+    "content_type": { "type": "string", "maxLength": 255 },
+    "connector_name": { "type": "string" },
+    "connector_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "bytes_fetched": { "type": "integer", "minimum": 0 },
+    "warning_count": { "type": "integer", "minimum": 0 },
+    "final_url": { "$ref": "common.schema.json#/$defs/url" }
+  },
+  "unevaluatedProperties": false
+}

@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from streamscale_extraction import contract
+from streamscale_extraction.errors import InfraError
+from streamscale_extraction.worker import Delay, Incoming, retry_delay_s
+from tests.conftest import CONTRACT_DIR, Harness, Site, fixture_bytes, job_message
+
+URL = "https://site.example/article?token=SECRET123"
+
+
+def incoming(doc: dict, offset: int = 5, topic: str = "extraction.jobs") -> Incoming:
+    return Incoming(topic, 0, offset, doc["source_id"], json.dumps(doc).encode())
+
+
+def setup_source(h: Harness, doc: dict, **kw: object) -> None:
+    h.db.add_source(doc["source_id"], max_attempts=doc["max_attempts"], **kw)  # type: ignore[arg-type]
+
+
+def assert_valid(h: Harness) -> None:
+    for topic, key, value, headers in h.producer.sent:
+        if topic == "extraction.dlq":
+            continue
+        doc = json.loads(value)
+        contract.validate_message(CONTRACT_DIR, doc)
+        assert len(value) < 64 * 1024 and headers["schema_version"] == "1"
+        assert key == doc["source_id"]
+
+
+def test_success_flow(site: Site, harness: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    site.add(URL, fixture_bytes("article.html"), headers={"content-type": "text/html"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+
+    assert harness.db.sources[doc["source_id"]]["status"] == "succeeded"
+    assert harness.producer.topics() == ["extraction.completed", "extraction.processed"]
+    assert_valid(harness)
+    done = harness.producer.docs("extraction.completed")[0]
+    assert done["source_type"] == "html" and done["result_ref"].startswith("s3://test-bucket/extraction/v1/")
+    assert done["message_id"] == contract.message_id(doc["source_id"], 1, contract.TYPE_ATTEMPT_SUCCEEDED)
+
+    keys = sorted(harness.store.objects)
+    assert [k.rsplit("/", 1)[1] for k in keys] == ["raw", "result.json", "text.txt"]
+    raw = next(v for k, v in harness.store.objects.items() if k.endswith("/raw"))
+    assert raw[1] == "application/octet-stream"
+    result = json.loads(next(v for k, v in harness.store.objects.items() if k.endswith("result.json"))[0])
+    contract.validate(CONTRACT_DIR, "result", result)
+    assert result["title"] == "StreamScale Fixture Article" and result["status"] == "succeeded"
+    assert "SECRET123" not in caplog.text
+
+
+def test_transient_failure_schedules_retry(site: Site, harness: Harness) -> None:
+    site.add(URL, status=503, headers={"retry-after": "45"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+
+    src = harness.db.sources[doc["source_id"]]
+    assert src["status"] == "retry_scheduled" and src["last_error_code"] == "http_503"
+    assert harness.producer.topics() == ["extraction.failed", "extraction.retry"]
+    assert_valid(harness)
+    failed = harness.producer.docs("extraction.failed")[0]
+    retry = harness.producer.docs("extraction.retry")[0]
+    assert failed["will_retry"] and failed["http_status"] == 503 and failed["error"]["class"] == "transient"
+    assert retry["attempt"] == 2 and retry["previous_error"] == {"code": "http_503", "class": "transient"}
+    delay = datetime.fromisoformat(retry["not_before"].replace("Z", "+00:00")) - datetime.now(UTC)
+    assert timedelta(seconds=40) < delay <= timedelta(seconds=46)  # Retry-After honored
+
+
+def test_retry_message_is_delayed_then_processed(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    future = (datetime.now(UTC) + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+    doc = job_message(URL, attempt=2, not_before=future)
+    setup_source(harness, doc, status="retry_scheduled", attempts=1)
+    with pytest.raises(Delay):
+        harness.worker.handle(incoming(doc, topic="extraction.retry"))
+    assert harness.producer.sent == [] and harness.db.sources[doc["source_id"]]["attempts"] == 1
+
+    doc["not_before"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+    harness.worker.handle(incoming(doc, topic="extraction.retry"))
+    assert harness.db.sources[doc["source_id"]]["status"] == "succeeded"
+
+
+def test_exhausted_transient_goes_to_dlq(site: Site, harness: Harness) -> None:
+    site.add(URL, status=502)
+    doc = job_message(URL, attempt=3, max_attempts=3)
+    setup_source(harness, doc, status="retry_scheduled", attempts=2)
+    raw = incoming(doc, offset=42, topic="extraction.retry")
+    harness.worker.handle(raw)
+
+    assert harness.db.sources[doc["source_id"]]["status"] == "failed"
+    assert harness.producer.topics() == ["extraction.failed", "extraction.processed", "extraction.dlq"]
+    assert_valid(harness)
+    dlq = harness.producer.sent[-1]
+    assert dlq[2] == raw.value  # original bytes preserved
+    h = dlq[3]
+    assert h["dlq.reason"] == "retries_exhausted" and h["dlq.attempts"] == "3" and h["dlq.offset"] == "42"
+    assert h["dlq.source_id"] == doc["source_id"] and h["dlq.original_topic"] == "extraction.retry"
+    assert harness.producer.docs("extraction.processed")[0]["final_status"] == "failed"
+
+
+@pytest.mark.parametrize("status,code", [(404, "not_found"), (403, "access_denied")])
+def test_permanent_failure_no_retry_no_dlq(site: Site, harness: Harness, status: int, code: str) -> None:
+    site.add(URL, status=status)
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    assert harness.db.sources[doc["source_id"]]["last_error_code"] == code
+    assert harness.producer.topics() == ["extraction.failed", "extraction.processed"]
+    assert_valid(harness)
+
+
+def test_robots_disallow_is_permanent(site: Site, harness: Harness) -> None:
+    site.add("https://site.example/robots.txt", "User-agent: *\nDisallow: /article\n")
+    site.add(URL, "never fetched")
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    assert harness.db.sources[doc["source_id"]]["last_error_code"] == "robots_disallowed"
+    assert URL not in site.hits
+
+
+def test_unsupported_type_until_milestone(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("mislabeled.pdf"), headers={"content-type": "text/html"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    src = harness.db.sources[doc["source_id"]]
+    assert src["status"] == "failed" and src["last_error_code"] == "unsupported_content_type"
+
+
+@pytest.mark.parametrize(
+    "value,reason",
+    [
+        (b"not json", "malformed_message"),
+        (b"[1,2]", "malformed_message"),
+        (json.dumps({"schema_version": 2, "source_id": "x"}).encode(), "unsupported_schema_version"),
+        (json.dumps({"schema_version": 1, "message_type": "extraction.job"}).encode(), "malformed_message"),
+    ],
+)
+def test_malformed_messages_go_to_dlq(harness: Harness, value: bytes, reason: str) -> None:
+    harness.worker.handle(Incoming("extraction.jobs", 2, 9, None, value))
+    assert harness.producer.topics() == ["extraction.dlq"]
+    topic, _, body, headers = harness.producer.sent[0]
+    assert body == value and headers["dlq.reason"] == reason and headers["dlq.failure_class"] == "malformed"
+    assert headers["dlq.partition"] == "2" and headers["dlq.offset"] == "9"
+
+
+def test_redelivery_republishes_same_message_ids(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    first = [json.loads(m[2])["message_id"] for m in harness.producer.sent]
+    fetches = len(site.hits)
+
+    harness.worker.handle(incoming(doc))  # crash-after-persist redelivery
+    second = [json.loads(m[2])["message_id"] for m in harness.producer.sent[2:]]
+    assert first == second and len(site.hits) == fetches  # nothing fetched again
+    assert len(harness.db.attempts) == 1
+
+
+def test_stale_or_duplicate_messages_are_skipped(site: Site, harness: Harness) -> None:
+    doc = job_message(URL, attempt=1)
+    setup_source(harness, doc, status="running", attempts=1)  # another worker holds it
+    harness.db.sources[doc["source_id"]]["lease_owner"] = "other-worker"
+    harness.worker.handle(incoming(doc))
+    assert harness.producer.sent == [] and site.hits == []
+
+
+def test_infra_error_does_not_consume_attempt(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.store.fail = ConnectionError("minio down")
+    with pytest.raises(InfraError):
+        harness.worker.handle(incoming(doc))
+    assert harness.db.sources[doc["source_id"]]["attempts"] == 1 and harness.producer.sent == []
+
+    harness.store.fail = None  # same worker retries: re-claims its own lease, same attempt
+    harness.worker.handle(incoming(doc))
+    src = harness.db.sources[doc["source_id"]]
+    assert src["status"] == "succeeded" and src["attempts"] == 1
+
+
+def test_kafka_failure_after_persist_is_infra_then_republished(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.producer.fail = InfraError("kafka", RuntimeError("broker down"))
+    with pytest.raises(InfraError):
+        harness.worker.handle(incoming(doc))
+    harness.producer.fail = None
+    harness.worker.handle(incoming(doc))
+    assert harness.producer.topics() == ["extraction.completed", "extraction.processed"]
+
+
+def test_lease_lost_drops_result(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    orig = harness.db.persist_success
+
+    def steal(*a: object, **k: object) -> str:
+        harness.db.sources[doc["source_id"]]["lease_owner"] = "sweeper"
+        return orig(*a, **k)  # type: ignore[arg-type]
+
+    harness.db.persist_success = steal  # type: ignore[method-assign]
+    harness.worker.handle(incoming(doc))
+    assert harness.producer.sent == []
+
+
+def test_retry_delay_schedule() -> None:
+    for attempt, base in ((1, 30), (2, 120), (3, 480)):
+        d = retry_delay_s(attempt, 30, 600, None)
+        assert base * 0.8 <= d <= base * 1.2
+    assert retry_delay_s(4, 30, 600, None) <= 720
+    assert retry_delay_s(1, 30, 600, 9999) == 600

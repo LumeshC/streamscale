@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/LumeshC/streamscale/analytics-api/internal/config"
+	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
+	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/ktopic"
+	"github.com/LumeshC/streamscale/pkg/netguard"
+	"github.com/redis/go-redis/v9"
+)
+
+// setupExtraction wires the Phase 7 /v1/extractions routes. Nothing here may
+// stop the existing API from starting: Kafka, S3 and Redis are optional at
+// runtime (submissions queue as pending_dispatch; downloads return 503).
+func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (*extraction.Handler, func(), error) {
+	ec := cfg.Extraction
+	if !ec.Enabled {
+		log.Info("extraction disabled (API_EXTRACTION_ENABLED=false)")
+		return nil, func() {}, nil
+	}
+	keys, err := extraction.ParseKeys(ec.APIKeys)
+	if err != nil {
+		return nil, nil, err
+	}
+	ports, err := netguard.ParsePorts(ec.AllowedPorts)
+	if err != nil {
+		return nil, nil, err
+	}
+	policy := netguard.Policy{AllowedPorts: ports, MaxURLLength: ec.MaxURLLength}
+
+	pool, err := repo.NewPool(ctx, repo.PoolConfig{
+		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	store := extraction.NewPostgres(pool)
+	stops := []func(){pool.Close}
+
+	var pub extraction.Publisher
+	if cfg.KafkaEnabled {
+		kp := extraction.NewKafkaPublisher(cfg.KafkaBrokers, 5*time.Second)
+		pub = kp
+		stops = append(stops, func() { _ = kp.Close() })
+		topics := map[string]int{
+			ec.Topics.Jobs: ec.JobsPartitions, ec.Topics.Retry: ec.JobsPartitions,
+			ec.Topics.Completed: ec.EventPartitions, ec.Topics.Failed: ec.EventPartitions,
+			ec.Topics.Processed: ec.EventPartitions, ec.Topics.DLQ: ec.EventPartitions,
+		}
+		go func() { // background, non-fatal: the API must start without Kafka
+			if err := ktopic.EnsureMany(ctx, cfg.KafkaBrokers, topics, log); err != nil && ctx.Err() == nil {
+				log.Warn("extraction topics not ensured", "err", err)
+			}
+		}()
+	} else {
+		log.Warn("extraction: Kafka disabled; submissions stay pending_dispatch")
+	}
+
+	var objects extraction.Objects
+	if ec.S3AccessKey != "" && ec.S3SecretKey != "" {
+		o, err := extraction.NewS3Objects(ec.S3Endpoint, ec.S3Region, ec.S3Bucket, ec.S3AccessKey, ec.S3SecretKey, ec.S3UseTLS, ec.S3PathStyle)
+		if err != nil {
+			return nil, nil, err
+		}
+		objects = o
+	} else {
+		log.Warn("extraction: S3 credentials not set; artifact downloads return 503")
+	}
+
+	var limiter extraction.SubmitLimiter = extraction.NoLimit{}
+	if cfg.RedisEnabled {
+		rc := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
+			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond})
+		stops = append(stops, func() { _ = rc.Close() })
+		limiter = &extraction.RedisSubmitLimiter{Client: rc, PerMinute: ec.SubmitPerMinute, Log: log}
+	}
+
+	svc := &extraction.Service{
+		Store: store, Publisher: pub, Log: log,
+		Settings: extraction.Settings{
+			MaxAttempts: ec.MaxAttempts, RetryBase: ec.RetryBase, RetryMax: ec.RetryMax,
+			SweepInterval: ec.SweepInterval, DispatchGrace: ec.DispatchGrace,
+			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry, Completed: ec.Topics.Completed,
+				Failed: ec.Topics.Failed, Processed: ec.Topics.Processed, DLQ: ec.Topics.DLQ},
+		},
+	}
+	sweepCtx, cancelSweep := context.WithCancel(ctx)
+	if pub != nil {
+		go svc.RunSweeper(sweepCtx, store)
+	}
+	stops = append([]func(){cancelSweep}, stops...)
+
+	if !keys.Configured() {
+		log.Warn("extraction: EXTRACTION_API_KEYS is empty; /v1/extractions returns 503 until keys are configured")
+	}
+	log.Info("extraction routes enabled", "keys", keys.Configured(), "kafka", pub != nil, "s3", objects != nil)
+
+	h := &extraction.Handler{
+		Service: svc, Keys: keys, Limiter: limiter, Objects: objects, Policy: policy,
+		MaxURLsPerJob: ec.MaxURLsPerJob, ArtifactTimeout: ec.ArtifactTimeout, Log: log,
+	}
+	return h, func() {
+		for _, f := range stops {
+			f()
+		}
+	}, nil
+}

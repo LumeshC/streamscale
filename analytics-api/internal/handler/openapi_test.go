@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/LumeshC/streamscale/analytics-api/api"
+	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 )
 
 type specDoc struct {
@@ -57,12 +58,51 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		t.Fatalf("openapi version %q", doc.OpenAPI)
 	}
 
-	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI})
+	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI,
+		Extraction: &extraction.Handler{Keys: &extraction.Keys{}}})
 	var routes, specPaths []string
 	for _, r := range a.Routes() {
 		routes = append(routes, r.Path)
 	}
+
+	// Extraction routes are method-qualified: compare (METHOD path) pairs and
+	// require an operationId and a documented success response.
+	var extRoutes, extSpec []string
+	for _, r := range a.ExtractionRoutes() {
+		extRoutes = append(extRoutes, r.Method+" "+r.Path)
+	}
 	for p, ops := range doc.Paths {
+		if !strings.HasPrefix(p, "/v1/extractions") {
+			continue
+		}
+		for m, op := range ops {
+			if m == "parameters" {
+				continue
+			}
+			extSpec = append(extSpec, strings.ToUpper(m)+" "+p)
+			if op.OperationID == "" {
+				t.Errorf("%s %s: missing operationId", m, p)
+			}
+			_, ok200 := op.Responses["200"]
+			_, ok202 := op.Responses["202"]
+			if !ok200 && !ok202 {
+				t.Errorf("%s %s: missing success response", m, p)
+			}
+			if _, ok := op.Responses["401"]; !ok {
+				t.Errorf("%s %s: missing 401 response", m, p)
+			}
+		}
+	}
+	sort.Strings(extRoutes)
+	sort.Strings(extSpec)
+	if strings.Join(extRoutes, ",") != strings.Join(extSpec, ",") {
+		t.Fatalf("extraction router %v\nspec              %v", extRoutes, extSpec)
+	}
+
+	for p, ops := range doc.Paths {
+		if strings.HasPrefix(p, "/v1/extractions") {
+			continue
+		}
 		specPaths = append(specPaths, p)
 		if len(ops) != 1 || ops["get"].OperationID == "" {
 			t.Errorf("%s: expected exactly one GET operation with operationId", p)
@@ -79,6 +119,9 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 
 	h := a.Router(slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
 	for p, ops := range doc.Paths {
+		if strings.HasPrefix(p, "/v1/extractions") {
+			continue
+		}
 		var names []string
 		for _, prm := range ops["get"].Parameters {
 			name := prm.Name

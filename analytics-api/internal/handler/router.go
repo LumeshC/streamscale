@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 )
 
@@ -14,7 +15,8 @@ type Route struct {
 	Handler http.HandlerFunc
 }
 
-// Routes lists every public endpoint. All are GET (read-only API).
+// Routes lists every read-only (GET) endpoint. Extraction routes are
+// method-qualified and listed by ExtractionRoutes.
 func (a *API) Routes() []Route {
 	return []Route{
 		{"/health", a.Health},
@@ -32,18 +34,33 @@ func (a *API) Routes() []Route {
 	}
 }
 
+// ExtractionRoutes lists the mounted /v1/extractions operations (empty if
+// extraction is not configured).
+func (a *API) ExtractionRoutes() []extraction.Route {
+	if a.extraction == nil {
+		return nil
+	}
+	return a.extraction.Routes()
+}
+
 // Router builds the full handler: routes + JSON 404/405 + middleware.
 func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range a.Routes() {
 		mux.Handle(rt.Path, getOnly(rt.Handler))
 	}
+	var skip func(*http.Request) bool
+	if a.extraction != nil {
+		// Method-qualified routes; the read-only routes above are unchanged.
+		a.extraction.Register(mux)
+		skip = extraction.IsArtifactRequest
+	}
 	// Exact-match fallback so unknown paths get the JSON error envelope
 	// instead of net/http's plain-text 404.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route for "+r.URL.Path))
 	})
-	return httpx.Chain(mux, log, timeout)
+	return httpx.ChainSkipTimeout(mux, log, timeout, skip)
 }
 
 func getOnly(h http.HandlerFunc) http.Handler {

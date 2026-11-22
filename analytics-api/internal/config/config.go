@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/envcfg"
@@ -40,6 +41,43 @@ type Config struct {
 
 	DefaultRange time.Duration // when ?from is omitted
 	MaxRange     time.Duration // largest allowed to-from
+
+	// Extraction (Phase 7). Writes go through a separate pool; the metrics
+	// routes keep the read-only pool above.
+	Extraction Extraction
+}
+
+// Extraction holds Phase 7 settings for the /v1/extractions routes.
+type Extraction struct {
+	Enabled         bool
+	APIKeys         string // "key_id:sha256hex,..." (hashes only)
+	DBMaxConns      int32
+	SubmitPerMinute int
+	MaxURLsPerJob   int
+	MaxURLLength    int
+	AllowedPorts    []string
+	MaxAttempts     int
+	RetryBase       time.Duration
+	RetryMax        time.Duration
+	SweepInterval   time.Duration
+	DispatchGrace   time.Duration
+	ArtifactTimeout time.Duration
+	JobsPartitions  int
+	EventPartitions int
+	Topics          ExtractionTopics
+
+	S3Endpoint  string // host:port or URL
+	S3Region    string
+	S3Bucket    string
+	S3AccessKey string
+	S3SecretKey string
+	S3UseTLS    bool
+	S3PathStyle bool
+}
+
+// ExtractionTopics are the Kafka topic names (H1).
+type ExtractionTopics struct {
+	Jobs, Retry, Completed, Failed, Processed, DLQ string
 }
 
 func Load() (Config, error) {
@@ -64,6 +102,40 @@ func Load() (Config, error) {
 		DefaultRange:       time.Duration(envcfg.Int("API_DEFAULT_RANGE_MINUTES", 60)) * time.Minute,
 		MaxRange:           time.Duration(envcfg.Int("API_MAX_RANGE_HOURS", 168)) * time.Hour,
 	}
+	c.Extraction = Extraction{
+		Enabled:         envcfg.String("API_EXTRACTION_ENABLED", "true") != "false",
+		APIKeys:         envcfg.String("EXTRACTION_API_KEYS", ""),
+		DBMaxConns:      int32(envcfg.Int("API_EXTRACTION_DB_MAX_CONNS", 5)),
+		SubmitPerMinute: envcfg.Int("EXTRACTION_SUBMIT_RATE_PER_MIN", 60),
+		MaxURLsPerJob:   envcfg.Int("EXTRACTION_MAX_URLS_PER_JOB", 100),
+		MaxURLLength:    envcfg.Int("EXTRACTION_MAX_URL_LENGTH", 2048),
+		AllowedPorts:    envcfg.CSV("EXTRACTION_ALLOWED_PORTS", "80,443"),
+		MaxAttempts:     envcfg.Int("EXTRACTION_MAX_ATTEMPTS", 3),
+		RetryBase:       time.Duration(envcfg.Int("EXTRACTION_RETRY_BASE_S", 30)) * time.Second,
+		RetryMax:        time.Duration(envcfg.Int("EXTRACTION_RETRY_MAX_S", 600)) * time.Second,
+		SweepInterval:   time.Duration(envcfg.Int("EXTRACTION_SWEEP_INTERVAL_S", 15)) * time.Second,
+		DispatchGrace:   time.Duration(envcfg.Int("EXTRACTION_DISPATCH_GRACE_S", 30)) * time.Second,
+		ArtifactTimeout: ms("API_ARTIFACT_TIMEOUT_MS", 60*time.Second),
+		JobsPartitions:  envcfg.Int("EXTRACTION_JOBS_PARTITIONS", 6),
+		EventPartitions: envcfg.Int("EXTRACTION_EVENTS_PARTITIONS", 3),
+		Topics: ExtractionTopics{
+			Jobs:      envcfg.String("EXTRACTION_TOPIC_JOBS", "extraction.jobs"),
+			Retry:     envcfg.String("EXTRACTION_TOPIC_RETRY", "extraction.retry"),
+			Completed: envcfg.String("EXTRACTION_TOPIC_COMPLETED", "extraction.completed"),
+			Failed:    envcfg.String("EXTRACTION_TOPIC_FAILED", "extraction.failed"),
+			Processed: envcfg.String("EXTRACTION_TOPIC_PROCESSED", "extraction.processed"),
+			DLQ:       envcfg.String("EXTRACTION_TOPIC_DLQ", "extraction.dlq"),
+		},
+		S3Endpoint:  envcfg.String("S3_ENDPOINT", "http://localhost:9000"),
+		S3Region:    envcfg.String("S3_REGION", "us-east-1"),
+		S3Bucket:    envcfg.String("S3_BUCKET", "streamscale-extraction"),
+		S3AccessKey: envcfg.String("S3_ACCESS_KEY_ID", ""),
+		S3SecretKey: envcfg.String("S3_SECRET_ACCESS_KEY", ""),
+		S3PathStyle: envcfg.String("S3_FORCE_PATH_STYLE", "true") != "false",
+	}
+	if err := c.Extraction.validate(); err != nil {
+		return Config{}, err
+	}
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
@@ -87,4 +159,37 @@ func Load() (Config, error) {
 
 func ms(key string, def time.Duration) time.Duration {
 	return time.Duration(envcfg.Int(key, int(def/time.Millisecond))) * time.Millisecond
+}
+
+func (e *Extraction) validate() error {
+	if !e.Enabled {
+		return nil
+	}
+	switch {
+	case e.DBMaxConns < 1:
+		return fmt.Errorf("API_EXTRACTION_DB_MAX_CONNS must be >= 1")
+	case e.MaxURLsPerJob < 1 || e.MaxURLsPerJob > 1000:
+		return fmt.Errorf("EXTRACTION_MAX_URLS_PER_JOB must be 1..1000")
+	case e.MaxURLLength < 32 || e.MaxURLLength > 2048:
+		return fmt.Errorf("EXTRACTION_MAX_URL_LENGTH must be 32..2048")
+	case e.MaxAttempts < 1 || e.MaxAttempts > 10:
+		return fmt.Errorf("EXTRACTION_MAX_ATTEMPTS must be 1..10")
+	case e.RetryBase <= 0 || e.RetryMax < e.RetryBase:
+		return fmt.Errorf("EXTRACTION_RETRY_BASE_S/MAX_S invalid")
+	case e.SweepInterval <= 0 || e.DispatchGrace <= 0 || e.ArtifactTimeout <= 0:
+		return fmt.Errorf("extraction intervals must be positive")
+	case e.SubmitPerMinute < 1:
+		return fmt.Errorf("EXTRACTION_SUBMIT_RATE_PER_MIN must be >= 1")
+	case e.JobsPartitions < 1 || e.EventPartitions < 1:
+		return fmt.Errorf("extraction partitions must be >= 1")
+	}
+	ep := strings.TrimSpace(e.S3Endpoint)
+	switch {
+	case strings.HasPrefix(ep, "https://"):
+		e.S3UseTLS, ep = true, strings.TrimPrefix(ep, "https://")
+	case strings.HasPrefix(ep, "http://"):
+		ep = strings.TrimPrefix(ep, "http://")
+	}
+	e.S3Endpoint = strings.TrimSuffix(ep, "/")
+	return nil
 }

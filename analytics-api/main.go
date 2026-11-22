@@ -51,6 +51,13 @@ func main() {
 		lag = kafkalag.New(kafkalag.Options{Brokers: cfg.KafkaBrokers, GroupID: cfg.KafkaGroupID, Topic: cfg.KafkaTopic, Timeout: cfg.KafkaTimeout})
 	}
 
+	ext, stopExt, err := setupExtraction(ctx, cfg, log)
+	if err != nil {
+		log.Error("extraction setup", "err", err)
+		os.Exit(2)
+	}
+	defer stopExt()
+
 	a := handler.New(handler.Options{
 		Repo:            repo.NewPostgres(pool),
 		Live:            src,
@@ -60,6 +67,7 @@ func main() {
 		DefaultRange:    cfg.DefaultRange,
 		MaxRange:        cfg.MaxRange,
 		OpenAPI:         api.OpenAPI,
+		Extraction:      ext,
 	})
 
 	srv := &http.Server{

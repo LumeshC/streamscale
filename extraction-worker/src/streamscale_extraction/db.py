@@ -1,0 +1,339 @@
+"""PostgreSQL access for the worker: claim, persist outcomes, reload outcomes
+for redelivery. Every state change happens in one transaction guarded by the
+worker's lease (lease_owner + attempts)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from .errors import InfraError, LeaseLost
+
+
+@dataclass
+class ClaimResult:
+    claimed: bool
+    status: str | None = None  # current status when not claimed
+    attempts: int | None = None
+
+
+@dataclass
+class ResultFields:
+    status: str
+    source_type: str
+    content_type: str
+    profile: str
+    title: str | None
+    text_excerpt: str | None
+    text_length: int
+    structured_data: dict[str, Any] | None
+    metadata: dict[str, Any]
+    warnings: list[dict[str, str]]
+    content_hash: str
+    bytes_fetched: int
+    raw_object_key: str
+    result_object_key: str
+    text_object_key: str | None
+    structured_object_key: str | None
+    connector_name: str
+    connector_version: str
+    extracted_at: datetime
+    final_url: str
+    links: list[tuple[str, str | None, str | None, str]]
+
+
+@dataclass
+class AttemptFields:
+    worker_id: str
+    outcome: str
+    error_code: str | None
+    error_class: str | None
+    error_message: str | None
+    http_status: int | None
+    bytes_fetched: int | None
+    fetch_ms: int | None
+    extract_ms: int | None
+    kafka_topic: str
+    kafka_partition: int
+    kafka_offset: int
+    started_at: datetime
+    finished_at: datetime
+
+
+class DB:
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+        self._conn: psycopg.Connection[dict[str, Any]] | None = None
+
+    def _c(self) -> psycopg.Connection[dict[str, Any]]:
+        if self._conn is None or self._conn.closed or self._conn.broken:
+            try:
+                # autocommit + explicit transaction() blocks: every state change is one tx.
+                self._conn = psycopg.connect(
+                    self.dsn,
+                    row_factory=dict_row,
+                    connect_timeout=5,
+                    autocommit=True,
+                    application_name="extraction-worker",
+                )
+            except psycopg.Error as exc:
+                raise InfraError("postgres", exc) from exc
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+
+    def ping(self) -> None:
+        try:
+            with self._c().transaction():
+                self._c().execute("SELECT 1")
+        except psycopg.Error as exc:
+            self._conn = None
+            raise InfraError("postgres", exc) from exc
+
+    def _tx(self) -> Any:
+        return self._c().transaction()
+
+    def claim(self, source_id: str, attempt: int, worker_id: str, lease_s: int) -> ClaimResult:
+        try:
+            with self._tx():
+                row = (
+                    self._c()
+                    .execute(
+                        # Re-claiming our own live lease (same attempt) does not consume an attempt:
+                        # that is the retry path after a worker infrastructure error.
+                        """UPDATE extraction_sources
+                          SET attempts = CASE WHEN status = 'running' AND lease_owner = %(w)s AND attempts = %(a)s
+                                              THEN attempts ELSE attempts + 1 END,
+                              status = 'running', lease_owner = %(w)s,
+                              lease_expires_at = now() + make_interval(secs => %(lease)s),
+                              next_attempt_at = NULL, updated_at = now()
+                        WHERE source_id = %(s)s
+                          AND ((attempts = %(a)s - 1
+                                AND (status IN ('pending_dispatch', 'queued', 'retry_scheduled')
+                                     OR (status = 'running' AND lease_expires_at < now())))
+                               OR (status = 'running' AND lease_owner = %(w)s AND attempts = %(a)s))
+                    RETURNING job_id::text""",
+                        {"w": worker_id, "lease": lease_s, "s": source_id, "a": attempt},
+                    )
+                    .fetchone()
+                )
+                if row is not None:
+                    self._c().execute("SELECT extraction_recompute_job(%s)", (row["job_id"],))
+                    return ClaimResult(True)
+                cur = (
+                    self._c()
+                    .execute("SELECT status, attempts FROM extraction_sources WHERE source_id = %s", (source_id,))
+                    .fetchone()
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+        if cur is None:
+            return ClaimResult(False, None, None)
+        return ClaimResult(False, cur["status"], cur["attempts"])
+
+    def _guarded_update(self, source_id: str, worker_id: str, attempt: int, sets: str, params: dict[str, Any]) -> str:
+        row = (
+            self._c()
+            .execute(
+                f"""UPDATE extraction_sources
+                    SET {sets}, lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+                 WHERE source_id = %(s)s AND lease_owner = %(w)s AND attempts = %(a)s AND status = 'running'
+             RETURNING job_id::text""",  # noqa: S608 - `sets` is a constant from this module
+                {**params, "s": source_id, "w": worker_id, "a": attempt},
+            )
+            .fetchone()
+        )
+        if row is None:
+            raise LeaseLost(source_id)
+        job_id: str = row["job_id"]
+        return job_id
+
+    def _insert_attempt(self, source_id: str, attempt: int, a: AttemptFields) -> None:
+        self._c().execute(
+            """INSERT INTO extraction_attempts (source_id, attempt, worker_id, outcome, error_code, error_class,
+                   error_message, http_status, bytes_fetched, fetch_ms, extract_ms, kafka_topic,
+                   kafka_partition, kafka_offset, started_at, finished_at)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (source_id, attempt) DO NOTHING""",
+            (
+                source_id,
+                attempt,
+                a.worker_id,
+                a.outcome,
+                a.error_code,
+                a.error_class,
+                a.error_message,
+                a.http_status,
+                a.bytes_fetched,
+                a.fetch_ms,
+                a.extract_ms,
+                a.kafka_topic,
+                a.kafka_partition,
+                a.kafka_offset,
+                a.started_at,
+                a.finished_at,
+            ),
+        )
+
+    def persist_success(self, source_id: str, attempt: int, worker_id: str, r: ResultFields, a: AttemptFields) -> str:
+        try:
+            with self._tx():
+                job_id = self._guarded_update(
+                    source_id,
+                    worker_id,
+                    attempt,
+                    """status = 'succeeded', source_type = %(st)s, content_type = %(ct)s, final_url = %(fu)s,
+                       last_error_code = NULL, last_error_class = NULL, last_error_message = NULL,
+                       next_attempt_at = NULL, completed_at = now()""",
+                    {"st": r.source_type, "ct": r.content_type, "fu": r.final_url},
+                )
+                self._insert_attempt(source_id, attempt, a)
+                self._c().execute(
+                    """INSERT INTO extraction_results (source_id, job_id, attempt, schema_version, status,
+                           source_type, content_type, profile, title, text_excerpt, text_length, structured_data,
+                           metadata, warnings, link_count, content_hash, bytes_fetched, raw_object_key,
+                           result_object_key, text_object_key, structured_object_key, connector_name,
+                           connector_version, extracted_at)
+                       VALUES (%(s)s, %(j)s, %(a)s, 'extraction-result/1', %(status)s, %(st)s, %(ct)s, %(profile)s,
+                           %(title)s, %(excerpt)s, %(tlen)s, %(sd)s, %(meta)s, %(warn)s, %(lc)s, %(hash)s, %(bytes)s,
+                           %(raw)s, %(res)s, %(txt)s, %(sobj)s, %(cn)s, %(cv)s, %(at)s)
+                       ON CONFLICT (source_id) DO UPDATE SET
+                           attempt = EXCLUDED.attempt, status = EXCLUDED.status, source_type = EXCLUDED.source_type,
+                           content_type = EXCLUDED.content_type, profile = EXCLUDED.profile, title = EXCLUDED.title,
+                           text_excerpt = EXCLUDED.text_excerpt, text_length = EXCLUDED.text_length,
+                           structured_data = EXCLUDED.structured_data, metadata = EXCLUDED.metadata,
+                           warnings = EXCLUDED.warnings, link_count = EXCLUDED.link_count,
+                           content_hash = EXCLUDED.content_hash, bytes_fetched = EXCLUDED.bytes_fetched,
+                           raw_object_key = EXCLUDED.raw_object_key, result_object_key = EXCLUDED.result_object_key,
+                           text_object_key = EXCLUDED.text_object_key,
+                           structured_object_key = EXCLUDED.structured_object_key,
+                           connector_name = EXCLUDED.connector_name, connector_version = EXCLUDED.connector_version,
+                           extracted_at = EXCLUDED.extracted_at
+                       WHERE EXCLUDED.attempt >= extraction_results.attempt""",
+                    {
+                        "s": source_id,
+                        "j": job_id,
+                        "a": attempt,
+                        "status": r.status,
+                        "st": r.source_type,
+                        "ct": r.content_type,
+                        "profile": r.profile,
+                        "title": r.title,
+                        "excerpt": r.text_excerpt,
+                        "tlen": r.text_length,
+                        "sd": json.dumps(r.structured_data) if r.structured_data is not None else None,
+                        "meta": json.dumps(r.metadata),
+                        "warn": json.dumps(r.warnings),
+                        "lc": len(r.links),
+                        "hash": r.content_hash,
+                        "bytes": r.bytes_fetched,
+                        "raw": r.raw_object_key,
+                        "res": r.result_object_key,
+                        "txt": r.text_object_key,
+                        "sobj": r.structured_object_key,
+                        "cn": r.connector_name,
+                        "cv": r.connector_version,
+                        "at": r.extracted_at,
+                    },
+                )
+                self._c().execute("DELETE FROM extracted_links WHERE source_id = %s", (source_id,))
+                if r.links:
+                    with self._c().cursor() as cur:
+                        cur.executemany(
+                            """INSERT INTO extracted_links (source_id, position, url, anchor_text, rel, kind)
+                               VALUES (%s, %s, %s, %s, %s, %s)""",
+                            [(source_id, i, url, text, rel, kind) for i, (url, text, rel, kind) in enumerate(r.links)],
+                        )
+                row = self._c().execute("SELECT extraction_recompute_job(%s) AS s", (job_id,)).fetchone()
+                assert row is not None
+                status: str = row["s"]
+                return status
+        except LeaseLost:
+            raise
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+
+    def persist_failure(
+        self,
+        source_id: str,
+        attempt: int,
+        worker_id: str,
+        a: AttemptFields,
+        *,
+        retry_at: datetime | None,
+        source_type: str | None,
+        content_type: str | None,
+        final_url: str | None,
+    ) -> str:
+        try:
+            with self._tx():
+                if retry_at is not None:
+                    sets = """status = 'retry_scheduled', next_attempt_at = %(next)s, completed_at = NULL"""
+                else:
+                    sets = """status = 'failed', next_attempt_at = NULL, completed_at = now()"""
+                job_id = self._guarded_update(
+                    source_id,
+                    worker_id,
+                    attempt,
+                    sets
+                    + """, last_error_code = %(code)s, last_error_class = %(cls)s, last_error_message = %(msg)s,
+                              source_type = COALESCE(%(st)s, source_type),
+                              content_type = COALESCE(%(ct)s, content_type),
+                              final_url = COALESCE(%(fu)s, final_url)""",
+                    {
+                        "next": retry_at,
+                        "code": a.error_code,
+                        "cls": a.error_class,
+                        "msg": a.error_message,
+                        "st": source_type,
+                        "ct": content_type,
+                        "fu": final_url,
+                    },
+                )
+                self._insert_attempt(source_id, attempt, a)
+                row = self._c().execute("SELECT extraction_recompute_job(%s) AS s", (job_id,)).fetchone()
+                assert row is not None
+                status: str = row["s"]
+                return status
+        except LeaseLost:
+            raise
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+
+    def load_outcome(self, source_id: str, attempt: int) -> dict[str, Any] | None:
+        """State needed to (re)publish an attempt's outcome messages."""
+        try:
+            with self._tx():
+                row = (
+                    self._c()
+                    .execute(
+                        """SELECT s.status, s.attempts, s.max_attempts, s.next_attempt_at, s.last_error_code,
+                              s.last_error_class, s.last_error_message, s.job_id::text AS job_id,
+                              j.status AS job_status,
+                              a.http_status, a.error_message AS attempt_error_message, a.outcome,
+                              r.attempt AS result_attempt, r.result_object_key, r.content_hash, r.source_type,
+                              r.content_type, r.connector_name, r.connector_version, r.bytes_fetched,
+                              jsonb_array_length(r.warnings) AS warning_count, s.final_url
+                         FROM extraction_sources s
+                         JOIN extraction_jobs j ON j.job_id = s.job_id
+                         LEFT JOIN extraction_attempts a ON a.source_id = s.source_id AND a.attempt = %(a)s
+                         LEFT JOIN extraction_results r ON r.source_id = s.source_id
+                        WHERE s.source_id = %(s)s""",
+                        {"s": source_id, "a": attempt},
+                    )
+                    .fetchone()
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+        return row

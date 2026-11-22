@@ -9,3 +9,8 @@ coverage.html
 .vscode/
 tmp/
 node_modules/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/

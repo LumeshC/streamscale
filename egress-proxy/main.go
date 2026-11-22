@@ -1,0 +1,108 @@
+// egress-proxy is the only outbound path for StreamScale extraction workers
+// and the renderer. It enforces the SSRF policy (pkg/netguard) on every
+// dialed IP, per-domain rate limits, and byte/time caps.
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/LumeshC/streamscale/egress-proxy/internal/config"
+	"github.com/LumeshC/streamscale/egress-proxy/internal/proxy"
+	"github.com/LumeshC/streamscale/pkg/health"
+	"github.com/LumeshC/streamscale/pkg/logging"
+	"github.com/redis/go-redis/v9"
+)
+
+func main() {
+	log := logging.New("egress-proxy")
+	cfg, err := config.Load()
+	if err != nil {
+		log.Error("config", "err", err)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if len(cfg.AllowPrefixes) > 0 {
+		// Test-only escape hatch; must never be set in a real deployment.
+		log.Error("egress allowlist active: private destinations in EGRESS_ALLOW_CIDRS are reachable (TEST ONLY)",
+			"prefixes", len(cfg.AllowPrefixes))
+		go func() {
+			t := time.NewTicker(5 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					log.Error("egress allowlist active (TEST ONLY)", "prefixes", len(cfg.AllowPrefixes))
+				}
+			}
+		}()
+	}
+
+	local := &proxy.LocalLimiter{RPS: cfg.DomainRPS, Burst: cfg.DomainBurst}
+	var limiter proxy.Limiter = local
+	healthOpts := []health.Option{}
+	if cfg.RedisEnabled {
+		rc := redis.NewClient(&redis.Options{
+			Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
+			DialTimeout: 500 * time.Millisecond, ReadTimeout: 200 * time.Millisecond,
+			WriteTimeout: 200 * time.Millisecond, PoolSize: 20, MaxRetries: 1,
+		})
+		defer func() { _ = rc.Close() }()
+		limiter = &proxy.RedisLimiter{Client: rc, RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Local: local, Log: log}
+		healthOpts = append(healthOpts, health.WithInfo("redis", func(c context.Context) error { return rc.Ping(c).Err() }))
+	}
+
+	p := proxy.New(proxy.Options{
+		Policy:         cfg.Policy(),
+		Dialer:         &proxy.Dialer{Policy: cfg.Policy(), Timeout: cfg.ConnectTimeout},
+		Limiter:        limiter,
+		Log:            log,
+		RequestTimeout: cfg.RequestTimeout,
+		TunnelLifetime: cfg.TunnelLifetime,
+		TunnelIdle:     cfg.TunnelIdle,
+		MaxBytes:       cfg.MaxBytes,
+		MaxConns:       cfg.MaxConns,
+	})
+	defer p.Close()
+
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           p,
+		ReadHeaderTimeout: 5 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          nil,
+	}
+	hsrv := health.Server(cfg.HealthAddr, nil, healthOpts...)
+
+	errCh := make(chan error, 2)
+	go func() {
+		log.Info("egress proxy listening", "addr", cfg.ListenAddr,
+			"domain_rps", cfg.DomainRPS, "domain_burst", cfg.DomainBurst, "max_bytes", cfg.MaxBytes)
+		errCh <- srv.ListenAndServe()
+	}()
+	go func() { errCh <- hsrv.ListenAndServe() }()
+
+	select {
+	case <-ctx.Done():
+		log.Info("shutdown signal")
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("server", "err", err)
+			os.Exit(1)
+		}
+	}
+	shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shCtx)
+	_ = hsrv.Shutdown(shCtx)
+	log.Info("shutdown complete")
+}

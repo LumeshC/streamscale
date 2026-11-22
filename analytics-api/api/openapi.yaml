@@ -1,9 +1,17 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Read-only REST API over StreamScale's stream analytics.
+    REST API over StreamScale's stream analytics (read-only `GET` routes) and,
+    since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
+
+    **Extraction** routes require `Authorization: Bearer <API key>` and only show
+    jobs created with the same key (others return `404`). URLs are validated at
+    submission (http/https, ports 80/443, no credentials, no private, loopback,
+    link-local or internal destinations) and fetched asynchronously by workers
+    through an SSRF-enforcing egress proxy. With no keys configured these routes
+    return `503`. The metrics routes below are unchanged and unauthenticated.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -40,6 +48,7 @@ tags:
   - name: operations
   - name: anomalies
   - name: docs
+  - name: extraction
 
 paths:
   /health:
@@ -368,13 +377,178 @@ paths:
             application/yaml:
               schema: { type: string }
 
+  /v1/extractions:
+    post:
+      tags: [extraction]
+      summary: Submit 1..N URLs for extraction
+      description: |
+        Validates every URL (all problems are returned at once; nothing is created
+        if any URL is invalid), stores one job with one source per URL, and
+        dispatches each source to the extraction workers. Returns `202` with the
+        job. If Kafka is temporarily unavailable, sources stay `pending_dispatch`
+        and are dispatched automatically later.
+
+        `Idempotency-Key`: repeating a request with the same key and body returns
+        the original job with `200` and `Idempotent-Replayed: true`; the same key
+        with a different body returns `409 idempotency_conflict`.
+      operationId: submitExtraction
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExtractionRequest" }
+            example: { urls: ["https://example.com/"], profile: auto, render: auto }
+      responses:
+        "202":
+          description: Job accepted
+          headers:
+            Location: { schema: { type: string } }
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "200":
+          description: Idempotent replay of an earlier identical submission
+          headers:
+            Idempotent-Replayed: { schema: { type: string, enum: ["true"] } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+    get:
+      tags: [extraction]
+      summary: List this key's extraction jobs (newest first)
+      operationId: listExtractions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Page of jobs (without sources)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ExtractionJob" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}:
+    get:
+      tags: [extraction]
+      summary: Job status with every source
+      operationId: getExtraction
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}/sources/{source_id}/result:
+    get:
+      tags: [extraction]
+      summary: Extraction result (extraction-result/1) for one source
+      description: |
+        `extracted_text` is included when the text is at most 64 KiB; otherwise it
+        is `null`, `text_truncated` is `true`, and the full text is the `text`
+        artifact. `404` until the source has succeeded.
+      operationId: getExtractionResult
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/SourceID" }
+      responses:
+        "200":
+          description: Result document
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}/sources/{source_id}/artifacts/{name}:
+    get:
+      tags: [extraction]
+      summary: Download a stored artifact
+      description: |
+        Always served as an attachment with `X-Content-Type-Options: nosniff` and a
+        sandbox CSP. `raw` (the fetched bytes) is always `application/octet-stream`
+        so fetched HTML is never rendered by a browser. Downloads have their own
+        time budget (`API_ARTIFACT_TIMEOUT_MS`, default 60 s).
+      operationId: getExtractionArtifact
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/SourceID" }
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [raw, result, text, structured] }
+      responses:
+        "200":
+          description: Artifact bytes
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+            application/json: { schema: { type: object } }
+            text/plain: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Extraction API key (see `make extraction-key`). Only SHA-256 hashes are configured server-side.
   headers:
     RequestID:
       description: Request correlation ID (echoes a valid client `X-Request-ID`, otherwise generated).
       schema: { type: string }
 
   parameters:
+    JobID:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SourceID:
+      name: source_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     From:
       name: from
       in: query
@@ -405,6 +579,40 @@ components:
       schema: { type: string }
 
   responses:
+    Unauthorized:
+      description: Missing or invalid API key (`unauthorized`).
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: Not found, or owned by another API key (`not_found`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: Idempotency-Key reused with a different body (`idempotency_conflict`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    PayloadTooLarge:
+      description: Request body exceeds 256 KiB (`payload_too_large`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json (`unsupported_media_type`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    RateLimited:
+      description: Per-key submission rate limit exceeded (`rate_limited`); see `Retry-After`.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     BadRequest:
       description: Invalid parameters (`invalid_parameter`), with one `details` entry per problem.
       content:
@@ -435,6 +643,115 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    ExtractionRequest:
+      type: object
+      additionalProperties: false
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, maxLength: 2048 }
+        profile: { type: string, enum: [auto, generic, news, ecommerce], default: auto }
+        render: { type: string, enum: [auto, never, always], default: auto }
+        options:
+          type: object
+          additionalProperties: false
+          properties:
+            ocr: { type: boolean, default: false }
+    ExtractionJob:
+      type: object
+      required: [job_id, status, profile, render, options, source_count, succeeded_count, failed_count, created_at, updated_at, completed_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, succeeded, partially_succeeded, failed] }
+        profile: { type: string }
+        render: { type: string }
+        options: { type: object, properties: { ocr: { type: boolean } } }
+        source_count: { type: integer }
+        succeeded_count: { type: integer }
+        failed_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+        sources:
+          type: array
+          items: { $ref: "#/components/schemas/ExtractionSource" }
+    ExtractionSource:
+      type: object
+      required: [source_id, position, url, normalized_url, status, attempts, max_attempts, result_available]
+      properties:
+        source_id: { type: string, format: uuid }
+        position: { type: integer }
+        url: { type: string }
+        normalized_url: { type: string }
+        status: { type: string, enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed] }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        source_type: { type: string, nullable: true }
+        content_type: { type: string, nullable: true }
+        final_url: { type: string, nullable: true }
+        last_error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            class: { type: string, enum: [malformed, permanent, transient] }
+            message: { type: string }
+        next_attempt_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        result_available: { type: boolean }
+    ExtractionResult:
+      type: object
+      description: |
+        `extraction-result/1`. Full JSON Schema: `pkg/extraction/contract/schemas/v1/result.schema.json`.
+        The API adds `artifacts`.
+      required: [schema_version, job_id, source_id, attempt, source_type, content_type, status, content_hash, connector_name, connector_version, artifacts]
+      properties:
+        schema_version: { type: string, enum: [extraction-result/1] }
+        job_id: { type: string, format: uuid }
+        source_id: { type: string, format: uuid }
+        attempt: { type: integer }
+        source_url: { type: string }
+        final_url: { type: string }
+        redirect_chain: { type: array, items: { type: object } }
+        source_type: { type: string, enum: [html, html_rendered, rest_api, json, xml, pdf, csv, xlsx, docx, image, zip] }
+        content_type: { type: string }
+        declared_content_type: { type: string, nullable: true }
+        status: { type: string, enum: [succeeded, partial] }
+        profile: { type: string }
+        title: { type: string, nullable: true }
+        extracted_text: { type: string, nullable: true }
+        text_length: { type: integer }
+        text_truncated: { type: boolean }
+        structured_data: { type: object, nullable: true }
+        metadata: { type: object }
+        discovered_links:
+          type: array
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              text: { type: string, nullable: true }
+              rel: { type: string, nullable: true }
+              kind: { type: string }
+        content_hash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        bytes_fetched: { type: integer }
+        extraction_timestamp: { type: string, format: date-time }
+        connector_name: { type: string }
+        connector_version: { type: string }
+        warnings: { type: array, items: { type: object } }
+        error: { type: object, nullable: true }
+        timings: { type: object, nullable: true }
+        artifacts:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string, enum: [raw, result, text, structured] }
+              size_bytes: { type: integer, nullable: true }
+              href: { type: string }
     ErrorResponse:
       type: object
       required: [error]
@@ -445,7 +762,8 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal]
+              enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
+                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited]
             message: { type: string }
             details:
               type: array

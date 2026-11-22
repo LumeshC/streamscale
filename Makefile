@@ -1,18 +1,30 @@
-.PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build
+.PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint
 
-COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml
+# A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
+COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
 
 test-unit:
-	go test ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/
+	go test ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists.
-test-e2e:
-	@if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
+COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
 		export DOCKER_HOST="unix://$$HOME/.colima/default/docker.sock"; \
 		export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock; \
 		export TESTCONTAINERS_RYUK_DISABLED=true; \
-	fi; \
-	go test ./stream-processor/e2e ./analytics-api/e2e -count=1 -timeout 15m
+	fi
+
+# Existing integration suites. The Phase 7 full-pipeline test builds several
+# images and runs separately (make test-extraction-e2e).
+test-e2e:
+	@$(COLIMA_ENV); \
+	go test ./stream-processor/e2e ./analytics-api/e2e -count=1 -timeout 15m -skip 'TestExtraction'
+
+# Phase 7: API -> Kafka -> egress-proxy -> Python worker -> PostgreSQL + object store,
+# against local fixture servers only (no external websites).
+test-extraction-e2e:
+	@$(COLIMA_ENV); \
+	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v
 
 bench:
 	go test ./stream-processor/internal/analytics -bench=BenchmarkOnEvent -benchmem -count=3
@@ -55,10 +67,16 @@ api:
 	curl -s http://127.0.0.1:8082/health; echo
 	curl -s http://127.0.0.1:8082/metrics/overview; echo
 
+# Go + Python static checks.
+lint: worker-lint
+	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: files need formatting" && exit 1)
+	go vet ./...
+
 # ---- dashboard (React + TypeScript) ----
 # Runs Node in Docker, so no local Node.js install is needed. With Node 20+
 # installed you can instead run the npm scripts in ./dashboard directly.
-NODE := docker run --rm -it -v $(CURDIR)/dashboard:/app -w /app
+# -it only when attached to a terminal (CI and agents have no TTY).
+NODE := docker run --rm $(shell [ -t 0 ] && echo -it) -v $(CURDIR)/dashboard:/app -w /app
 NODE_IMAGE := node:20.18.1-alpine
 
 dashboard-install:
@@ -75,3 +93,33 @@ dashboard-build:
 dashboard-dev:
 	$(NODE) -p 5173:5173 --add-host=host.docker.internal:host-gateway \
 		-e API_TARGET=http://host.docker.internal:8082 $(NODE_IMAGE) npm run dev
+
+# ---- extraction (Phase 7) ----
+# The Python worker's tools run in Docker; no local Python 3.12 needed.
+WORKER_TEST_IMAGE := streamscale-extraction-worker-test
+WORKER_RUN := docker run --rm -v $(CURDIR):/repo $(WORKER_TEST_IMAGE)
+
+worker-image:
+	docker build -q --target test -t $(WORKER_TEST_IMAGE) -f extraction-worker/Dockerfile . >/dev/null
+
+worker-lint: worker-image
+	$(WORKER_RUN) sh -c "ruff check src tests && ruff format --check src tests && mypy"
+
+worker-test: worker-image
+	$(WORKER_RUN) pytest -q tests/unit
+
+# PostgreSQL/Kafka/object-store semantics of the worker against real containers.
+worker-test-integration: worker-image
+	docker run --rm -v $(CURDIR):/repo -v /var/run/docker.sock:/var/run/docker.sock \
+		-e TESTCONTAINERS_RYUK_DISABLED=true -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+		--add-host=host.docker.internal:host-gateway $(WORKER_TEST_IMAGE) pytest -q -m integration tests/integration
+
+# Prints a new extraction API key and the EXTRACTION_API_KEYS line (sha256 hash only) for .env.
+extraction-key:
+	@key=$$(openssl rand -hex 32); \
+	hash=$$(printf '%s' "$$key" | openssl dgst -sha256 -r | cut -d' ' -f1); \
+	echo "API key (give to the client; it is not stored anywhere): $$key"; \
+	echo "Add to .env: EXTRACTION_API_KEYS=local:$$hash"
+
+extraction-logs:
+	$(COMPOSE) logs -f analytics-api egress-proxy extraction-worker

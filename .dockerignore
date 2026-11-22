@@ -1,0 +1,13 @@
+# Build context for the Go services, extraction worker and e2e images is the
+# repository root; keep it small. (dashboard/ builds with its own context.)
+.git
+.github
+dashboard/node_modules
+dashboard/dist
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+docs
+*.md
+!testdata/extraction/*.md

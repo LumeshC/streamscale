@@ -17,6 +17,9 @@ type PoolConfig struct {
 	URL              string
 	MaxConns         int32
 	StatementTimeout time.Duration
+	// ReadWrite drops default_transaction_read_only. Only the Phase 7
+	// extraction pool sets it; metrics endpoints keep a read-only pool.
+	ReadWrite bool
 }
 
 // NewPool builds a pgx pool. Connections are opened lazily, so the API starts
@@ -37,7 +40,12 @@ func NewPool(ctx context.Context, c PoolConfig) (*pgxpool.Pool, error) {
 	}
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(c.StatementTimeout.Milliseconds(), 10)
 	cfg.ConnConfig.RuntimeParams["application_name"] = "analytics-api"
-	cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	if c.ReadWrite {
+		// Phase 7 extraction pool: writes only extraction_* tables (enforced in code).
+		cfg.ConnConfig.RuntimeParams["application_name"] = "analytics-api-extraction"
+	} else {
+		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 

@@ -17,6 +17,13 @@ const (
 	CodeTimeout          = "timeout"
 	CodeUnavailable      = "unavailable"
 	CodeInternal         = "internal"
+
+	// Phase 7 (extraction routes).
+	CodeUnauthorized         = "unauthorized"
+	CodePayloadTooLarge      = "payload_too_large"
+	CodeUnsupportedMediaType = "unsupported_media_type"
+	CodeIdempotencyConflict  = "idempotency_conflict"
+	CodeRateLimited          = "rate_limited"
 )
 
 // FieldError describes one invalid input.
@@ -56,6 +63,18 @@ func NotFound(msg string) *APIError {
 
 func Unavailable(msg string, cause error) *APIError {
 	return &APIError{Status: http.StatusServiceUnavailable, Code: CodeUnavailable, Message: msg, cause: cause}
+}
+
+// NewError builds an APIError with an explicit status and code.
+func NewError(status int, code, msg string) *APIError {
+	return &APIError{Status: status, Code: code, Message: msg}
+}
+
+// InvalidBody is a 400 for request-body validation failures (same code as
+// query validation, so clients handle one shape).
+func InvalidBody(details ...FieldError) *APIError {
+	return &APIError{Status: http.StatusBadRequest, Code: CodeInvalidParameter,
+		Message: "one or more request fields are invalid", Details: details}
 }
 
 // FromError maps any error to an APIError. Deadline errors become 504 so

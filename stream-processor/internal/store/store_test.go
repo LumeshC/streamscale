@@ -38,3 +38,22 @@ func TestVersionOf(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestMigrationNamesSequential(t *testing.T) {
+	names, err := migrationNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range names {
+		v, err := versionOf(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v != i+1 {
+			t.Fatalf("migration %s has version %d, want %d (gap or duplicate)", n, v, i+1)
+		}
+	}
+	if len(names) < 5 {
+		t.Fatalf("expected at least 5 migrations, got %d", len(names))
+	}
+}

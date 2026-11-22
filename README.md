@@ -1,6 +1,7 @@
-# StreamScale — Phases 1–6
+# StreamScale — Phases 1–7 (7: milestone 7.1)
 
-Distributed real-time event processing platform with a live analytics dashboard.
+Distributed real-time event processing platform with a live analytics dashboard, plus a
+URL/document extraction engine (Phase 7).
 
 ```
 Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
@@ -10,6 +11,11 @@ Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (du
               Kafka (lag only) → analytics-api (REST, :8082) ← PostgreSQL + Redis (read-only)
                                                           ↓  /api
                                         dashboard (React + TypeScript, :3000)
+
+Phase 7 extraction (same Kafka, PostgreSQL, Redis and API):
+client ─Bearer key→ analytics-api /v1/extractions → Kafka extraction.jobs → extraction-worker (Python)
+                                                                              │ all HTTP via egress-proxy (SSRF policy)
+                                                    PostgreSQL extraction_* ←─┴→ object store (S3 API: raw + artifacts)
 ```
 
 | Phase | Scope |
@@ -20,8 +26,10 @@ Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (du
 | 4 | Redis real-time state with TTLs, pooling, timeouts, circuit breaker |
 | 5 | analytics-api: read-only REST API with OpenAPI spec |
 | 6 | React + TypeScript dashboard (+ consumer-lag, latency and errors endpoints) |
+| 7.1 | Extraction foundation: `/v1/extractions` (API keys), egress-proxy, Python worker, html/rest_api/json/xml/csv connectors, retries/DLQ, object storage |
 
-Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS, Flink, authentication.
+Not yet: PDF/DOCX/XLSX/image/ZIP connectors (7.2), JS rendering and news/ecommerce
+profiles (7.3), user authentication (8), Kubernetes, Prometheus/Grafana, autoscaling, AWS.
 
 ## Prerequisites
 
@@ -48,6 +56,11 @@ everything healthy (about a minute on first build):
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
 | event-generator health | http://localhost:8080/healthz |
+| extraction API | http://localhost:8082/v1/extractions (needs an API key; see below) |
+
+Compose also starts `egress-proxy`, `extraction-worker` and `objectstore`. None of them
+publish host ports: the worker sits on internal-only networks and reaches the internet
+only through the proxy.
 
 The dashboard only talks to analytics-api: its nginx proxies `/api/*` →
 `analytics-api:8082` (same origin, no CORS). 1-minute charts fill in as windows close
@@ -55,6 +68,23 @@ The dashboard only talks to analytics-api: its nginx proxies `/api/*` →
 
 Stop: `docker compose -f infrastructure/docker/docker-compose.yml down` (keeps the
 PostgreSQL volume) or `make down` (also deletes data).
+
+### Extraction (Phase 7)
+
+```bash
+make extraction-key        # prints a key and an EXTRACTION_API_KEYS=local:<sha256> line
+# put that line in ./.env (git-ignored), then:
+make up
+KEY=<the printed key>
+curl -s -X POST localhost:8082/v1/extractions -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{"urls":["https://example.com/"]}'
+curl -s localhost:8082/v1/extractions/<job_id> -H "Authorization: Bearer $KEY"
+curl -s localhost:8082/v1/extractions/<job_id>/sources/<source_id>/result -H "Authorization: Bearer $KEY"
+make extraction-logs
+```
+
+Without `EXTRACTION_API_KEYS`, the extraction routes return `503`; everything else
+works as before. Details: [docs/phase-7.md](docs/phase-7.md).
 
 ### Option B — dashboard dev server (hot reload) against the Docker backend
 
@@ -149,6 +179,15 @@ validation, one error envelope, keyset pagination, per-request timeouts, OpenAPI
 **Phase 6 — dashboard.** React + TypeScript (Vite, Recharts), plus API endpoints for
 consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase-6.md)
 
+**Phase 7 — extraction (milestone 7.1).** Authenticated URL submission (1–100 per job,
+idempotent), a Go egress proxy that checks every dialed IP (SSRF, including DNS
+rebinding), a Python worker with classification by magic bytes, headers and content,
+five connectors, a versioned result schema, bounded retries via `extraction.retry`,
+DLQ, deterministic message IDs, and S3-compatible artifact storage.
+[docs/phase-7.md](docs/phase-7.md), [connectors](docs/extraction/connectors.md),
+[Kafka](docs/extraction/kafka.md), [schema](docs/extraction/schema.md),
+[security](docs/extraction/security.md)
+
 ## Configuration
 
 | Variable | Default |
@@ -162,6 +201,9 @@ consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase
 | `API_REQUEST_TIMEOUT_MS` | `5000` |
 | `API_KAFKA_ENABLED` | `true` |
 | `API_LATENCY_MAX_RANGE_MINUTES` | `180` |
+| `EXTRACTION_API_KEYS` | empty (extraction returns 503) |
+| `EXTRACTION_MAX_ATTEMPTS` / `EXTRACTION_FETCH_TIMEOUT_S` | `3` / `30` |
+| `EGRESS_DOMAIN_RPS` / `EGRESS_DOMAIN_BURST` | `5` / `20` |
 
 Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md).
 
@@ -172,6 +214,9 @@ make test-unit        # Go unit tests (no Docker)
 make test-e2e         # Go integration tests with testcontainers (needs Docker)
 make dashboard-test   # dashboard typecheck + Vitest (Node in Docker)
 make bench            # analytics engine microbenchmark
+make test-extraction-e2e     # Phase 7 full pipeline against local fixture servers (Docker)
+make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Docker)
+make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
 ```
 
 With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test`.
@@ -184,10 +229,14 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-4.md` — Redis keys, TTLs, consistency and failure behavior
 - `docs/phase-5.md` — analytics API: endpoints, validation, pagination, errors, timeouts, anomalies
 - `docs/phase-6.md` — dashboard and the operational endpoints
+- `docs/phase-7.md` — extraction engine; `docs/extraction/` — connectors, Kafka, schema, security, ADR
+- `docs/specs/phase-7-cursor-spec.md` — Phase 7 specification and acceptance criteria
 
 ## Known limitations
 
-- No authentication or rate limiting on analytics-api or the dashboard (local/internal use).
+- No authentication or rate limiting on the metrics routes or the dashboard (local/internal use);
+  extraction routes use API keys.
+- Extraction 7.1 limitations: see [docs/phase-7.md](docs/phase-7.md#known-limitations-71).
 - Totals and charts use closed windows, so they lag ~1–2 minutes; the live tiles come from Redis.
 - Consumer-lag history in the dashboard is session-local (the API reports point-in-time lag).
 - Latency percentiles read raw rows and are capped at 3 hours per request.

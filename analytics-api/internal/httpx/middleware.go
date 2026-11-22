@@ -30,7 +30,13 @@ func RequestID(ctx context.Context) string {
 // Chain wraps h with the standard middleware, outermost first:
 // request ID → access log → panic recovery → timeout.
 func Chain(h http.Handler, log *slog.Logger, timeout time.Duration) http.Handler {
-	return withRequestID(withAccessLog(withRecover(withTimeout(h, timeout), log), log))
+	return ChainSkipTimeout(h, log, timeout, nil)
+}
+
+// ChainSkipTimeout is Chain, except requests for which skip returns true get
+// no global deadline (they must apply their own, e.g. artifact downloads).
+func ChainSkipTimeout(h http.Handler, log *slog.Logger, timeout time.Duration, skip func(*http.Request) bool) http.Handler {
+	return withRequestID(withAccessLog(withRecover(withTimeout(h, timeout, skip), log), log))
 }
 
 func withRequestID(next http.Handler) http.Handler {
@@ -67,6 +73,10 @@ func (r *recorder) Write(b []byte) (int, error) {
 	r.bytes += n
 	return n, err
 }
+
+// Unwrap lets http.ResponseController reach the underlying writer (used to
+// extend the write deadline for long downloads).
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func withAccessLog(next http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,11 +123,15 @@ func withRecover(next http.Handler, log *slog.Logger) http.Handler {
 // withTimeout gives every request a context deadline. Handlers pass the
 // context to PostgreSQL/Redis, so a slow query is canceled server-side and
 // surfaces as a 504 envelope (see FromError) rather than a hung connection.
-func withTimeout(next http.Handler, d time.Duration) http.Handler {
+func withTimeout(next http.Handler, d time.Duration, skip func(*http.Request) bool) http.Handler {
 	if d <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if skip != nil && skip(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), d)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
