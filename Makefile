@@ -1,6 +1,6 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -29,6 +29,16 @@ test-extraction-e2e:
 
 bench:
 	go test ./stream-processor/internal/analytics -bench=BenchmarkOnEvent -benchmem -count=3
+
+# Phase 7.4: SSRF-check microbenchmarks and the opt-in end-to-end extraction measurement
+# (local fixture pages; writes docs/benchmarks/phase-7-extraction.json).
+bench-extraction:
+	go test -run '^$$' -bench . -benchmem -count=3 ./pkg/netguard/ ./egress-proxy/internal/proxy/
+
+test-extraction-perf:
+	@$(COLIMA_ENV); \
+	EXTRACTION_PERF=1 EXTRACTION_PERF_OUT=$(CURDIR)/docs/benchmarks/phase-7-extraction.json \
+	go test ./analytics-api/e2e -run 'TestExtractionPerf' -count=1 -timeout 45m -v
 
 test: test-unit test-e2e
 

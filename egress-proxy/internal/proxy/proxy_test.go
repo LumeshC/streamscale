@@ -444,3 +444,20 @@ func TestDomainOf(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkDialControl(b *testing.B) {
+	d := &Dialer{Policy: netguard.DefaultPolicy()}
+	addrs := []string{"93.184.216.34:443", "10.0.0.1:443", "[2606:4700:4700::1111]:443"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = d.control("tcp", addrs[i%len(addrs)], nil)
+	}
+}
+
+func BenchmarkDomainOf(b *testing.B) {
+	hosts := []string{"www.example.com", "a.b.example.co.uk", "93.184.216.34"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = DomainOf(hosts[i%len(hosts)])
+	}
+}

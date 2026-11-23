@@ -65,6 +65,8 @@ type xenv struct {
 	fixtures testcontainers.Container
 	fixIP    string
 	pgIP     string
+	// startWorker adds another worker replica to the consumer group.
+	startWorker func() testcontainers.Container
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -256,7 +258,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	term(rd)
 
-	wk, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	workerReq := testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("extraction-worker/Dockerfile", "runtime"),
 			Env: map[string]string{
@@ -282,11 +284,17 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 			WaitingFor:     wait.ForLog("partitions assigned").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
-	})
-	if err != nil {
-		t.Fatalf("worker: %v", err)
 	}
-	term(wk)
+	// startWorker adds a worker replica (same image, same consumer group).
+	startWorker := func() testcontainers.Container {
+		c, err := testcontainers.GenericContainer(ctx, workerReq)
+		if err != nil {
+			t.Fatalf("worker: %v", err)
+		}
+		term(c)
+		return c
+	}
+	wk := startWorker()
 
 	// analytics-api in process, wired exactly like main.go's setupExtraction.
 	ro, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 4, StatementTimeout: 10 * time.Second})
@@ -322,7 +330,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP, pgIP: pgIP}
+	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+		pgIP: pgIP, startWorker: startWorker}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -548,55 +557,69 @@ func TestExtractionPipeline(t *testing.T) {
 
 		// Kafka: exactly one terminal event per source (after dedup on message_id), all schema-valid;
 		// the retries-exhausted source is in the DLQ; permanent failures are not.
-		processed := map[string]map[string]bool{}
-		for _, m := range readTopic(t, e.brokers, contract.TopicProcessed, 3) {
-			if err := contract.Validate(contract.SchemaSourceProcessed, m.Value); err != nil {
-				t.Errorf("processed message invalid: %v", err)
-			}
-			var env contract.Envelope
-			_ = json.Unmarshal(m.Value, &env)
-			if env.JobID != jobID {
-				continue
-			}
-			if processed[env.SourceID] == nil {
-				processed[env.SourceID] = map[string]bool{}
-			}
-			processed[env.SourceID][env.MessageID] = true
-			if len(m.Value) >= 64<<10 {
-				t.Errorf("message too large: %d", len(m.Value))
-			}
-		}
-		if len(processed) != len(urls) {
-			t.Errorf("processed events for %d sources, want %d", len(processed), len(urls))
-		}
-		for sid, ids := range processed {
-			if len(ids) != 1 {
-				t.Errorf("source %s has %d distinct terminal events", sid, len(ids))
-			}
-		}
+		// The worker publishes AFTER its database commit (at-least-once), so a job can look
+		// terminal in PostgreSQL a moment before its last messages are on Kafka: wait for them.
 		slowID := by[fx+"/slow"]["source_id"].(string)
-		var dlqSources []string
-		for _, m := range readTopic(t, e.brokers, contract.TopicDLQ, 3) {
-			for _, h := range m.Headers {
-				if h.Key == "dlq.source_id" {
-					dlqSources = append(dlqSources, string(h.Value))
+		var problems []string
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			problems = nil
+			processed := map[string]map[string]bool{}
+			for _, m := range readTopic(t, e.brokers, contract.TopicProcessed, 3) {
+				if err := contract.Validate(contract.SchemaSourceProcessed, m.Value); err != nil {
+					problems = append(problems, fmt.Sprintf("processed message invalid: %v", err))
+				}
+				var env contract.Envelope
+				_ = json.Unmarshal(m.Value, &env)
+				if env.JobID != jobID {
+					continue
+				}
+				if processed[env.SourceID] == nil {
+					processed[env.SourceID] = map[string]bool{}
+				}
+				processed[env.SourceID][env.MessageID] = true
+				if len(m.Value) >= 64<<10 {
+					problems = append(problems, fmt.Sprintf("message too large: %d", len(m.Value)))
 				}
 			}
-		}
-		if strings.Join(dlqSources, ",") != slowID {
-			t.Errorf("DLQ sources %v, want only the exhausted one %s", dlqSources, slowID)
-		}
-		var retries int
-		for _, m := range readTopic(t, e.brokers, contract.TopicRetry, 6) {
-			if err := contract.Validate(contract.SchemaJob, m.Value); err != nil {
-				t.Errorf("retry message invalid: %v", err)
+			if len(processed) != len(urls) {
+				problems = append(problems, fmt.Sprintf("processed events for %d sources, want %d", len(processed), len(urls)))
 			}
-			if string(m.Key) == slowID {
-				retries++
+			for sid, ids := range processed {
+				if len(ids) != 1 {
+					problems = append(problems, fmt.Sprintf("source %s has %d distinct terminal events", sid, len(ids)))
+				}
 			}
+			var dlqSources []string
+			for _, m := range readTopic(t, e.brokers, contract.TopicDLQ, 3) {
+				for _, h := range m.Headers {
+					if h.Key == "dlq.source_id" {
+						dlqSources = append(dlqSources, string(h.Value))
+					}
+				}
+			}
+			if strings.Join(dlqSources, ",") != slowID {
+				problems = append(problems, fmt.Sprintf("DLQ sources %v, want only the exhausted one %s", dlqSources, slowID))
+			}
+			var retries int
+			for _, m := range readTopic(t, e.brokers, contract.TopicRetry, 6) {
+				if err := contract.Validate(contract.SchemaJob, m.Value); err != nil {
+					problems = append(problems, fmt.Sprintf("retry message invalid: %v", err))
+				}
+				if string(m.Key) == slowID {
+					retries++
+				}
+			}
+			if retries != 2 {
+				problems = append(problems, fmt.Sprintf("retry messages for slow source: %d, want 2", retries))
+			}
+			if len(problems) == 0 || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
 		}
-		if retries != 2 {
-			t.Errorf("retry messages for slow source: %d, want 2", retries)
+		for _, p := range problems {
+			t.Error(p)
 		}
 
 		// Attempts are recorded once per attempt; results only for successes.

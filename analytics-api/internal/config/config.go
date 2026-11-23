@@ -126,7 +126,7 @@ func Load() (Config, error) {
 			Processed: envcfg.String("EXTRACTION_TOPIC_PROCESSED", "extraction.processed"),
 			DLQ:       envcfg.String("EXTRACTION_TOPIC_DLQ", "extraction.dlq"),
 		},
-		S3Endpoint:  envcfg.String("S3_ENDPOINT", "http://localhost:9000"),
+		S3Endpoint:  envcfg.String("S3_ENDPOINT", "http://localhost:7070"),
 		S3Region:    envcfg.String("S3_REGION", "us-east-1"),
 		S3Bucket:    envcfg.String("S3_BUCKET", "streamscale-extraction"),
 		S3AccessKey: envcfg.String("S3_ACCESS_KEY_ID", ""),

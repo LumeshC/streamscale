@@ -61,7 +61,7 @@ class Config:
     consumer_group: str = "streamscale-extraction-worker"
     topics: Topics = field(default_factory=Topics)
     database_url: str = "postgresql://streamscale:streamscale@localhost:5432/streamscale"
-    s3_endpoint: str = "http://localhost:9000"
+    s3_endpoint: str = "http://localhost:7070"
     s3_region: str = "us-east-1"
     s3_bucket: str = "streamscale-extraction"
     s3_access_key: str = ""

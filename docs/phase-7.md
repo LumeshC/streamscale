@@ -188,3 +188,50 @@ make extraction-logs
 - A worker rebalanced away while holding a live lease leaves the source `running` until the lease expires (300 s). The sweeper then charges one `worker_lost` attempt.
 - robots.txt allow/disallow uses Python's `urllib.robotparser` (no wildcard support).
 - No least-privilege DB roles: all services use one database user (Phase 12).
+
+## Acceptance review (spec Q1–Q30, milestone 7.4)
+
+Run 2026-11-22 on branch `phase-7.1-extraction`. Every row cites a test or a
+recorded check.
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| Q1 | Stack healthy; dashboard loads; `/health`, `/metrics/*` unchanged; `POST /metrics/events` → 405 | PASS | `make up`: every service healthy; live checks (overview 200, POST 405, dashboard `/api/health` 200); dashboard/ unchanged since `main` |
+| Q2 | Existing unit, e2e and dashboard tests pass, none weakened | PASS | `make test-unit` (24 packages, race), `make test-e2e` (processor 80.7 s, API 53.9 s), dashboard 24/24. The OpenAPI sync test became method-aware and kept every GET check |
+| Q3 | 0005 applies to v4 with data and to empty DBs; concurrent `Migrate` safe | PASS | `TestPhase7MigrateConcurrentAndUpgrade` (8 concurrent migrators on v4 + data); the live upgrade of the local DB (785k events) |
+| Q4 | Single and ≥ 25-URL batches → 202, one source each; invalid batch → 400 with every error, nothing created | PASS | e2e single URL, 24-URL and 30-URL batches; `TestSubmitValidation` |
+| Q5 | 401 / 503 without keys / other key → 404 | PASS | `TestAuth`, `TestOwnershipAndNotFound` |
+| Q6 | Idempotent replay, 409 on conflict | PASS | `TestIdempotency`; e2e replay |
+| Q7 | Kafka down at submit → `pending_dispatch` → swept later | PASS | `TestSubmitWithKafkaDownStaysPending`; e2e sweeper subtest (real SQL) |
+| Q8 | OpenAPI documents every extraction operation; sync test; spec valid | PASS | `TestOpenAPIMatchesRouter`; `openapi-spec-validator`: OK |
+| Q9 | Jobs flow through Kafka, worker, PostgreSQL + object store, `completed` + `processed` | PASS | e2e (reads the topics) |
+| Q10 | Results match `extraction-result/1`; raw + result.json at documented keys; messages < 64 KiB, no content | PASS | worker validates every result; `test_success_flow` checks keys; e2e raw download + hash; size asserted in Go and Python |
+| Q11 | Transient → bounded retries → failed + DLQ; permanent → no retry, no DLQ; malformed → DLQ | PASS | e2e `/slow` (3 attempts, 2 retry messages, DLQ), `/status/404` (1 attempt); `test_malformed_messages_go_to_dlq` |
+| Q12 | Redelivery: one attempt row per attempt, one result per source, shared `message_id` | PASS | `test_redelivery_republishes_same_message_ids`, DB integration tests, e2e (one distinct terminal event per source) |
+| Q13 | Worker infrastructure failures consume no attempt and commit no offset | PASS | `test_infra_error_does_not_consume_attempt`, `test_persistent_infra_error_never_commits_and_seeks_back`, DB re-claim test |
+| Q14 | Job status transitions | PASS | e2e (succeeded / partially_succeeded / failed), DB integration |
+| Q15 | All 11 connectors + 2 profiles tested with local fixtures | PASS | Python unit suites (157), e2e |
+| Q16 | Classification by magic bytes, headers, content; mislabeled and extension-only cases | PASS | `test_classification`, `test_magic_bytes_beat_header_with_warning`, `test_extension_alone_is_not_decisive`, e2e mislabeled PDF |
+| Q17 | Archive and parser bombs | PASS | zip rules (8 cases), lying sizes, XXE, billion laughs, JSON depth, pixel bombs, gzip bomb (unit + e2e), sandbox timeout and memory kill |
+| Q18 | SPA only via `html_rendered` under `auto`; sandbox without `--no-sandbox`; renderer networks/credentials | PASS | e2e rendering + isolation subtest (CapEff 0, CapBnd = SYS_CHROOT, 0 `--no-sandbox`, no direct path) |
+| Q19 | News and ecommerce fields from fixtures | PASS | `test_news_profile`, `test_ecommerce_*`, e2e |
+| Q20 | SSRF suite incl. redirect and DNS, targets not reached | PASS | e2e SSRF subtests; proxy `TestHostnameResolvingToPrivateIsBlocked` / `TestDNSRebindingBlocked` assert zero upstream hits; worker redirect tests assert the blocked hop was never requested |
+| Q21 | Worker (and renderer) have no route except via the proxy | PASS | e2e direct-connect checks from both containers |
+| Q22 | Per-domain rate limit incl. Redis fallback | PASS | `TestRateLimitPerDomain`, `TestRedisLimiterFallsBackWhenRedisDown` |
+| Q23 | robots.txt honored; 401/403 final | PASS | robots unit tests, e2e `/private/`, `test_http_status_mapping` |
+| Q24 | No keys, Authorization headers, query strings or credentials in logs | PASS | Go (`TestAuth`, proxy log tests) and Python (`test_no_query_strings_in_logs`, worker test) |
+| Q25 | Artifact headers (nosniff, attachment, sandbox CSP, octet-stream raw) | PASS | `TestResultAndArtifacts`, e2e raw download |
+| Q26 | gofmt, vet, ruff, mypy clean; no secrets in the diff | PASS | 0 gofmt files, 0 vet findings; ruff/mypy strict clean for worker and renderer; `.env` not tracked, key hash absent from the diff |
+| Q27 | Docs complete; env defaults match code | PASS | `.env.example` cross-checked against every config loader: 1 wrong default (`S3_ENDPOINT` 9000 → 7070) and 10 undocumented variables found and fixed in 7.4 |
+| Q28 | Benchmark numbers only from the recorded run | PASS | [`benchmarks/phase-7-extraction.md`](benchmarks/phase-7-extraction.md) + raw JSON from `make test-extraction-perf` |
+| Q29 | Report: files, migrations, commands, verbatim results, limitations | PASS | milestone reports and this document |
+| Q30 | Nothing from the exclusions implemented | PASS | no AI/LLM/Kubernetes code; dashboard/ and `pkg/event` unchanged since `main` |
+
+### Found and fixed during 7.4
+- `S3_ENDPOINT` defaulted to the MinIO port (9000) in Go and Python; it is now 7070. Compose set it explicitly, which hid the drift.
+- Ten settings read by code were missing from `.env.example`.
+- A race in the e2e test (not in the product): the worker publishes after its database commit, so the test could read Kafka just before the final DLQ message arrived. The test now waits for the messages, as a real consumer would.
+
+### Open items carried forward (not Phase 7 blockers)
+- Horizontal scaling is **not demonstrated**. On the 2-vCPU Colima VM, 3 workers were slower than 1 (18.4 vs 35.4 sources/s). Re-measure on representative hardware (Phase 11/12).
+- Metrics routes and the dashboard are unauthenticated (Phase 8). One DB user for all services; Kafka plaintext (Phase 12). Raw-object retention (Phase 10).

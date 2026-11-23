@@ -143,3 +143,31 @@ func TestPortsAndRedact(t *testing.T) {
 		}
 	}
 }
+
+// Benchmarks: per-URL validation cost at submission and per-dial IP check in the proxy.
+func BenchmarkNormalizeURL(b *testing.B) {
+	p := DefaultPolicy()
+	urls := []string{
+		"https://Example.COM/a/./b/../c?q=1#frag",
+		"https://bücher.example/path?x=1",
+		"http://8.8.8.8/dns",
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := p.NormalizeURL(urls[i%len(urls)]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAddrAllowed(b *testing.B) {
+	p := DefaultPolicy()
+	addrs := []netip.Addr{
+		netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("10.0.0.1"),
+		netip.MustParseAddr("2606:4700:4700::1111"), netip.MustParseAddr("::ffff:127.0.0.1"),
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = p.AddrAllowed(addrs[i%len(addrs)])
+	}
+}
