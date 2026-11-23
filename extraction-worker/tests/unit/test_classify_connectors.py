@@ -92,11 +92,23 @@ def test_link_header_makes_rest_api() -> None:
 
 def test_registry_has_one_connector_per_type_and_planned_types_fail_clearly() -> None:
     reg = registry()
-    assert set(reg) == {"html", "json", "rest_api", "xml", "csv", "pdf", "docx", "xlsx", "image", "zip"}
-    for st, milestone in PLANNED.items():
-        with pytest.raises(ExtractionError) as ei:
-            connector_for(st)
-        assert ei.value.code == "unsupported_content_type" and milestone in ei.value.message
+    assert set(reg) == {
+        "html",
+        "html_rendered",
+        "json",
+        "rest_api",
+        "xml",
+        "csv",
+        "pdf",
+        "docx",
+        "xlsx",
+        "image",
+        "zip",
+    }
+    assert PLANNED == {}
+    with pytest.raises(ExtractionError) as ei:
+        connector_for("nonexistent")
+    assert ei.value.code == "unsupported_content_type"
 
 
 # ---------------- html ----------------
@@ -106,7 +118,7 @@ def test_html_connector() -> None:
     body = fixture_bytes("article.html")
     p = payload(body, "text/html", "https://site.example/news/article.html")
     c = classify(body, "text/html", p.final_url)
-    out = connector_for("html").extract(p, c, ctx())
+    out = connector_for("html").extract(p, c, ctx(profile="generic"))
     assert out.title == "StreamScale Fixture Article"
     assert out.text is not None
     assert "StreamScale extracts readable text" in out.text and "Second item" in out.text
@@ -123,13 +135,13 @@ def test_html_connector() -> None:
     assert out.structured_data is not None and out.structured_data["jsonld"][0]["@type"] == "NewsArticle"
 
 
-def test_html_profile_request_warns_until_7_3() -> None:
+def test_html_auto_profile_detects_news() -> None:
     body = fixture_bytes("article.html")
     out = connector_for("html").extract(
-        payload(body, "text/html"), classify(body, "text/html", "https://s.example/"), ctx(profile="news")
+        payload(body, "text/html"), classify(body, "text/html", "https://s.example/"), ctx(profile="auto")
     )
-    assert out.profile == "generic"
-    assert any(w["code"] == "profile_unavailable" for w in out.warnings)
+    assert out.profile == "news" and out.structured_data is not None
+    assert out.structured_data["article"]["headline"] == "Fixture Article"
 
 
 def test_html_links_capped() -> None:

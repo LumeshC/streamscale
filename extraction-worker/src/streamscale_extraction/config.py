@@ -70,6 +70,7 @@ class Config:
     redis_url: str = "redis://localhost:6379/0"
     egress_proxy_url: str = "http://localhost:3128"
     renderer_url: str = "http://extraction-renderer:8085"
+    render_timeout_ms: int = 30_000
     allowed_ports: tuple[int, ...] = (80, 443)
     max_url_length: int = 2048
     max_attempts: int = 3
@@ -121,6 +122,7 @@ class Config:
             redis_url=_str("REDIS_URL", "redis://" + _str("REDIS_ADDR", "localhost:6379") + "/0"),
             egress_proxy_url=_str("EGRESS_PROXY_URL", "http://localhost:3128"),
             renderer_url=_str("RENDERER_URL", "http://extraction-renderer:8085"),
+            render_timeout_ms=_int("RENDER_TIMEOUT_MS", 30_000),
             allowed_ports=ports,
             max_url_length=_int("EXTRACTION_MAX_URL_LENGTH", 2048),
             max_attempts=_int("EXTRACTION_MAX_ATTEMPTS", 3),

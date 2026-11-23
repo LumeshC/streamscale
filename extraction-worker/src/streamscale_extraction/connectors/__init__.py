@@ -9,9 +9,9 @@ from .archive import ZipConnector
 from .base import Connector
 from .data import CsvConnector, JsonConnector, RestApiConnector, XmlConnector
 from .documents import DocxConnector, ImageConnector, PdfConnector, XlsxConnector
-from .html import HtmlConnector
+from .html import HtmlConnector, HtmlRenderedConnector
 
-# Milestones 7.1 + 7.2. html_rendered (7.3) is classified already but has no connector yet.
+# Milestones 7.1-7.3: one connector per source type.
 _CONNECTORS: list[Connector] = [
     HtmlConnector(),
     JsonConnector(),
@@ -23,9 +23,10 @@ _CONNECTORS: list[Connector] = [
     XlsxConnector(),
     ImageConnector(),
     ZipConnector(),
+    HtmlRenderedConnector(),
 ]
 
-PLANNED = {"html_rendered": "7.3"}
+PLANNED: dict[str, str] = {}
 
 
 def registry() -> dict[str, Connector]:

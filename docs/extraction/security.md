@@ -26,6 +26,8 @@
 | XXE via Office files | any `<!DOCTYPE`/`<!ENTITY` in DOCX/XLSX XML parts → rejected (7.2) | Python, e2e (`dtd.docx`) |
 | Image decompression bombs | ≤ 50 megapixels; Pillow bomb warnings treated as errors (7.2) | Python |
 | Location privacy in photos | EXIF GPS and MakerNote never stored (7.2) | Python, e2e |
+| Malicious JavaScript in rendered pages (7.3) | Chromium's own sandbox (on), non-root, zero effective capabilities, read-only root, Playwright seccomp profile, memory/PID limits; no credentials | e2e (renderer isolation) |
+| Browser reaching internal services (7.3) | renderer only on `ss-egress`; all browser traffic via the proxy, with Chromium's loopback bypass disabled (`<-loopback>`) | e2e (SPA's loopback/internal fetches refused) |
 | Submission abuse | ≤ 100 URLs per job; body ≤ 256 KiB; per-key 60 submissions per minute | API |
 
 ## Residual risks (7.1)

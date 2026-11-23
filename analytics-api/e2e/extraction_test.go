@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	tckafka "github.com/testcontainers/testcontainers-go/modules/kafka"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/network"
@@ -58,6 +60,7 @@ type xenv struct {
 	brokers  []string
 	pool     *pgxpool.Pool
 	worker   testcontainers.Container
+	renderer testcontainers.Container
 	proxy    testcontainers.Container
 	fixtures testcontainers.Container
 	fixIP    string
@@ -223,6 +226,36 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	term(px)
 
+	// Renderer with the same hardening as Compose (Chromium sandbox on).
+	seccomp, err := os.ReadFile(filepath.Join(root, "extraction-renderer", "seccomp_profile.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := int64(256)
+	rd, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			FromDockerfile: build("extraction-renderer/Dockerfile", "runtime"),
+			Env:            map[string]string{"EGRESS_PROXY_URL": "http://egress-proxy:3128", "RENDER_TIMEOUT_MS": "20000"},
+			Networks:       []string{egress.Name},
+			NetworkAliases: map[string][]string{egress.Name: {"extraction-renderer"}},
+			HostConfigModifier: func(hc *container.HostConfig) {
+				hc.ReadonlyRootfs = true
+				hc.Tmpfs = map[string]string{"/tmp": "size=512m"}
+				hc.CapDrop = []string{"ALL"}
+				hc.CapAdd = []string{"SYS_CHROOT"}
+				hc.SecurityOpt = []string{"no-new-privileges:true", "seccomp=" + string(seccomp)}
+				hc.Resources.Memory = 1 << 30
+				hc.Resources.PidsLimit = &pids
+			},
+			WaitingFor: wait.ForLog("renderer listening").WithStartupTimeout(3 * time.Minute),
+		},
+		Started: true,
+	})
+	if err != nil {
+		t.Fatalf("renderer: %v", err)
+	}
+	term(rd)
+
 	wk, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("extraction-worker/Dockerfile", "runtime"),
@@ -235,6 +268,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 				"S3_SECRET_ACCESS_KEY":          s3Secret,
 				"REDIS_ENABLED":                 "false",
 				"EGRESS_PROXY_URL":              "http://egress-proxy:3128",
+				"RENDERER_URL":                  "http://extraction-renderer:8085",
 				"EXTRACTION_RETRY_BASE_S":       "1",
 				"EXTRACTION_RETRY_MAX_S":        "2",
 				"EXTRACTION_FETCH_TIMEOUT_S":    "4",
@@ -288,11 +322,12 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, proxy: px, fixtures: fx, fixIP: fixIP, pgIP: pgIP}
+	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP, pgIP: pgIP}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
 			dumpLogs(t, context.Background(), "egress-proxy", px)
+			dumpLogs(t, context.Background(), "extraction-renderer", rd)
 		}
 	})
 	return e
@@ -670,6 +705,102 @@ func TestExtractionPipeline(t *testing.T) {
 		}
 		if !found {
 			t.Error("exhausted worker_lost source not in DLQ")
+		}
+	})
+
+	t.Run("rendering, profiles and renderer isolation", func(t *testing.T) {
+		submit := func(body map[string]any) map[string]any {
+			code, job, _ := e.call(t, "POST", "/v1/extractions", body, nil)
+			if code != 202 {
+				t.Fatalf("submit %d %v", code, job)
+			}
+			return e.waitTerminal(t, job["job_id"].(string), 3*time.Minute)
+		}
+		result := func(job map[string]any, i int) map[string]any {
+			src := job["sources"].([]any)[i].(map[string]any)
+			_, res, _ := e.call(t, "GET", fmt.Sprintf("/v1/extractions/%s/sources/%s/result", job["job_id"], src["source_id"]), nil, nil)
+			return res
+		}
+		// render=auto: the client-side page is detected and rendered.
+		job := submit(map[string]any{"urls": []string{fx + "/fixtures/spa.html", fx + "/fixtures/news.html",
+			fx + "/fixtures/product.html"}})
+		if job["status"] != "succeeded" {
+			t.Fatalf("job %v", job)
+		}
+		spa := result(job, 0)
+		meta, _ := spa["metadata"].(map[string]any)
+		if spa["source_type"] != "html_rendered" || spa["title"] != "StreamScale SPA Fixture" ||
+			!strings.Contains(fmt.Sprint(spa["extracted_text"]), "Rendered Dashboard") || meta["rendered"] != true {
+			t.Errorf("spa: type=%v title=%v text=%.80v meta=%v", spa["source_type"], spa["title"], spa["extracted_text"], meta)
+		}
+		news := result(job, 1)
+		article, _ := news["structured_data"].(map[string]any)["article"].(map[string]any)
+		if news["profile"] != "news" || article["headline"] != "Rivers Rise After Record Rain" ||
+			strings.Contains(fmt.Sprint(news["extracted_text"]), "Subscribe now") {
+			t.Errorf("news: profile=%v article=%v", news["profile"], article)
+		}
+		prod := result(job, 2)
+		product, _ := prod["structured_data"].(map[string]any)["product"].(map[string]any)
+		if prod["profile"] != "ecommerce" || product["name"] != "Trail Runner 2" || product["sku"] != "TR2-42" {
+			t.Errorf("product: profile=%v product=%v", prod["profile"], product)
+		}
+
+		// render=never keeps the static (empty) page; render=always renders even static pages.
+		never := result(submit(map[string]any{"urls": []string{fx + "/fixtures/spa.html?n=1"}, "render": "never"}), 0)
+		if never["source_type"] != "html" || strings.Contains(fmt.Sprint(never["extracted_text"]), "Rendered Dashboard") {
+			t.Errorf("render=never: %v %.80v", never["source_type"], never["extracted_text"])
+		}
+		always := result(submit(map[string]any{"urls": []string{fx + "/fixtures/article.html?n=2"}, "render": "always"}), 0)
+		if always["source_type"] != "html_rendered" {
+			t.Errorf("render=always: %v", always["source_type"])
+		}
+
+		// The SPA's own fetches to loopback and to an internal host were refused by the proxy
+		// (Chromium's implicit loopback bypass is disabled).
+		rc, err := e.proxy.Logs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs, _ := io.ReadAll(rc)
+		var loopback, internal bool
+		for _, line := range strings.Split(string(logs), "\n") {
+			if strings.Contains(line, `"host":"127.0.0.1"`) && strings.Contains(line, `"status":403`) {
+				loopback = true
+			}
+			if strings.Contains(line, `"host":"`+dbAliasPv+`"`) && strings.Contains(line, `"status":403`) {
+				internal = true
+			}
+		}
+		if !loopback || !internal {
+			t.Errorf("proxy did not refuse the browser's loopback (%v) / internal (%v) requests", loopback, internal)
+		}
+
+		// Renderer runs non-root with no effective capabilities, Chromium without --no-sandbox,
+		// and has no direct network path.
+		code, out, err := e.renderer.Exec(ctx, []string{"python", "-c", `
+import os, socket
+caps = dict(l.split(":\t") for l in open("/proc/self/status").read().splitlines() if l.startswith("Cap"))
+nosandbox = 0
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+    except OSError:
+        continue
+    nosandbox += b"--no-sandbox" in args
+try:
+    socket.create_connection(("` + e.fixIP + `", 80), timeout=3); direct = "CONNECTED"
+except OSError:
+    direct = "BLOCKED"
+print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, direct)
+`}, tcexec.Multiplexed())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(out)
+		got := strings.Fields(string(b))
+		if code != 0 || len(got) < 5 || got[0] == "0" || got[1] != "0000000000000000" ||
+			got[2] != "0000000000040000" || got[3] != "0" || got[4] != "BLOCKED" {
+			t.Errorf("renderer isolation (uid capEff capBnd no-sandbox direct): %q", b)
 		}
 	})
 

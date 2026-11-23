@@ -279,6 +279,36 @@ services:
       timeout: 3s
       retries: 10
 
+  # Isolated JavaScript renderer (Playwright + Chromium). Only on ss-egress: it can
+  # reach egress-proxy (all browser traffic, including loopback, goes through it)
+  # and is reachable by the worker. No credentials, no host ports.
+  # Chromium keeps its own sandbox: Playwright's seccomp profile allows the user
+  # namespaces it needs, and CAP_SYS_CHROOT is the only capability in the bounding
+  # set (the browser runs as the non-root pwuser with no effective capabilities).
+  extraction-renderer:
+    build:
+      context: ../..
+      dockerfile: extraction-renderer/Dockerfile
+      target: runtime
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    environment:
+      EGRESS_PROXY_URL: http://egress-proxy:3128
+      RENDER_MAX_CONCURRENCY: "2"
+      RENDER_TIMEOUT_MS: "30000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=../../extraction-renderer/seccomp_profile.json
+    mem_limit: 1g
+    pids_limit: 256
+    networks: [ss-egress]
+
   # Python extraction workers. Only on internal networks: no direct internet
   # route, so every fetch must go through egress-proxy. Scale with
   # `docker compose up --scale extraction-worker=3` (extraction.jobs has 6 partitions).
@@ -296,6 +326,8 @@ services:
         condition: service_completed_successfully
       egress-proxy:
         condition: service_healthy
+      extraction-renderer:
+        condition: service_healthy
     environment:
       KAFKA_BROKERS: kafka:9092
       DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
@@ -306,6 +338,7 @@ services:
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
       EGRESS_PROXY_URL: http://egress-proxy:3128
+      RENDERER_URL: http://extraction-renderer:8085
       EXTRACTION_MAX_ATTEMPTS: "3"
       EXTRACTION_RESPECT_ROBOTS: "true"
       LOG_LEVEL: info

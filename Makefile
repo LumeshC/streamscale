@@ -1,5 +1,6 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
-	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint
+	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
+	renderer-image renderer-lint renderer-test
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -68,7 +69,7 @@ api:
 	curl -s http://127.0.0.1:8082/metrics/overview; echo
 
 # Go + Python static checks.
-lint: worker-lint
+lint: worker-lint renderer-lint
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: files need formatting" && exit 1)
 	go vet ./...
 
@@ -122,4 +123,17 @@ extraction-key:
 	echo "Add to .env: EXTRACTION_API_KEYS=local:$$hash"
 
 extraction-logs:
-	$(COMPOSE) logs -f analytics-api egress-proxy extraction-worker
+	$(COMPOSE) logs -f analytics-api egress-proxy extraction-worker extraction-renderer
+
+# ---- renderer (Playwright, in Docker) ----
+RENDERER_TEST_IMAGE := streamscale-renderer-test
+RENDERER_RUN := docker run --rm -v $(CURDIR):/repo $(RENDERER_TEST_IMAGE)
+
+renderer-image:
+	docker build -q --target test -t $(RENDERER_TEST_IMAGE) -f extraction-renderer/Dockerfile . >/dev/null
+
+renderer-lint: renderer-image
+	$(RENDERER_RUN) sh -c "ruff check src tests && ruff format --check src tests && mypy"
+
+renderer-test: renderer-image
+	$(RENDERER_RUN) pytest -q

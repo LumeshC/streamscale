@@ -21,6 +21,10 @@ end-to-end fixture server). No test may fetch external websites.
 | `photo.jpg` | 64×48 JPEG with EXIF Make/Model **and GPS** (GPS must be stripped) |
 | `ocr.png` | Rendered text "STREAMSCALE OCR 42" for OCR tests |
 | `bundle.zip` | csv, json, html, a docx, a nested zip (listed, not extracted) and a binary blob |
+| `news.html` | NewsArticle in a JSON-LD `@graph`, article:* meta, plus header/nav/aside/footer boilerplate |
+| `product.html` | JSON-LD Product with offers, brand, GTIN, rating |
+| `product-microdata.html` | Microdata Product/Offer plus OpenGraph `product:*` price tags |
+| `spa.html` + `spa.js` | Empty `#root` filled by JavaScript; the script also tries loopback and an internal host (must be blocked by the proxy) |
 | `zipslip.zip` | Entry named `../evil.txt`; must fail `archive_unsafe` |
 
 Binary fixtures are produced by `scripts/gen_fixtures.py` (see its docstring for the command).

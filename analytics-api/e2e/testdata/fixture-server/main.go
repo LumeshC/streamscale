@@ -28,6 +28,7 @@ var types = map[string]string{
 	".jpg":  "image/jpeg",
 	".png":  "image/png",
 	".zip":  "application/zip",
+	".js":   "application/javascript",
 }
 
 // mislabeled serves real PDF bytes as HTML: magic bytes must win.

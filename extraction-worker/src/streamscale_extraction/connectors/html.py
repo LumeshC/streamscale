@@ -13,6 +13,7 @@ from lxml import etree
 from ..classify import Classification
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
+from . import profiles
 from .base import ConnectorOutput, ExtractContext, Link, decode_text
 
 _DROP_TAGS = ("script", "style", "noscript", "template", "svg", "iframe", "object", "embed", "nav", "canvas")
@@ -47,7 +48,6 @@ _BLOCK_TAGS = {
 _LINK_RELS = {"canonical": "canonical", "alternate": "alternate", "next": "next", "prev": "prev"}
 _MAX_JSONLD_BLOCKS = 20
 _MAX_JSONLD_BYTES = 1 << 20
-_NEWS_TYPES = {"NewsArticle", "Article", "BlogPosting", "ReportageNewsArticle"}
 
 
 def _clean(s: str | None) -> str | None:
@@ -55,33 +55,6 @@ def _clean(s: str | None) -> str | None:
         return None
     s = re.sub(r"\s+", " ", s).strip()
     return s or None
-
-
-def _types(block: Any) -> set[str]:
-    out: set[str] = set()
-    if isinstance(block, list):
-        for b in block:
-            out |= _types(b)
-    elif isinstance(block, dict):
-        t = block.get("@type")
-        if isinstance(t, str):
-            out.add(t)
-        elif isinstance(t, list):
-            out |= {x for x in t if isinstance(x, str)}
-        if "@graph" in block:
-            out |= _types(block["@graph"])
-    return out
-
-
-def detect_profile(jsonld: list[Any], og_type: str | None) -> str:
-    types: set[str] = set()
-    for b in jsonld:
-        types |= _types(b)
-    if types & _NEWS_TYPES or og_type == "article":
-        return "news"
-    if "Product" in types or og_type == "product":
-        return "ecommerce"
-    return "generic"
 
 
 def http_link(base: str, href: str | None) -> str | None:
@@ -128,6 +101,7 @@ class HtmlConnector:
 
         meta: dict[str, Any] = {}
         og: dict[str, str] = {}
+        product_meta: dict[str, str] = {}
         for m in doc.iter("meta"):
             name = (m.get("name") or "").lower()
             prop = (m.get("property") or "").lower()
@@ -138,6 +112,12 @@ class HtmlConnector:
                 meta[name] = content[:2000]
             if prop.startswith("og:") and len(og) < 50:
                 og[prop[3:]] = content[:2000]
+            elif prop.startswith("article:") and prop[8:] in ("published_time", "modified_time", "section"):
+                meta["article_" + prop[8:]] = content[:200]
+            elif prop.startswith("product:") and len(product_meta) < 20:
+                product_meta[prop[8:]] = content[:200]
+        if product_meta:
+            meta["product_meta"] = product_meta
         if og:
             meta["opengraph"] = og
         lang = doc.get("lang") or doc.get("xml:lang")
@@ -179,6 +159,7 @@ class HtmlConnector:
         out.links = list(links.values())[: ctx.limits.max_links]
         ctx.check_deadline()
 
+        md = profiles.microdata(doc)  # before scripts/nav are dropped below
         body = doc.find("body")
         root = body if body is not None else doc
         for bad in root.xpath("|".join(f".//{t}" for t in _DROP_TAGS)):
@@ -194,17 +175,39 @@ class HtmlConnector:
             out.partial = True
         out.text = visible or None
 
-        detected = detect_profile(jsonld, og.get("type"))
-        requested = ctx.profile
-        if requested in ("news", "ecommerce"):
-            out.warn(
-                "profile_unavailable", f"the {requested} profile ships in milestone 7.3; generic extraction applied"
-            )
+        detected = profiles.detect(jsonld, og.get("type"), {str(m.get("@type")) for m in md})
         meta["detected_profile"] = detected
-        if ctx.render_mode == "always":
-            out.warn("render_unavailable", "JavaScript rendering ships in milestone 7.3; static HTML extracted")
-        out.profile = "generic"
-        meta["word_count"] = len(visible.split())
+        applied = detected if ctx.profile == "auto" else ctx.profile
+        sd: dict[str, Any] = {}
+        if jsonld:
+            sd["jsonld"] = jsonld
+        if md:
+            sd["microdata"] = md[:20]
+        if applied == "news":
+            article, main = profiles.news(text, payload.final_url, jsonld, meta)
+            sd["article"] = article
+            if main:
+                meta["visible_text_length"] = len(visible)
+                out.text = main  # main content, without navigation/boilerplate
+            else:
+                out.warn("profile_no_data", "news profile: no main article content found; full visible text kept")
+        elif applied == "ecommerce":
+            product = profiles.ecommerce(jsonld, md, meta)
+            if product is not None:
+                sd["product"] = product
+            else:
+                out.warn("profile_no_data", "ecommerce profile: no schema.org Product or product meta tags found")
+        out.profile = applied
+        meta.pop("product_meta", None)  # only an input to the ecommerce profile
+        meta["word_count"] = len((out.text or "").split())
         out.metadata = meta
-        out.structured_data = {"jsonld": jsonld} if jsonld else None
+        out.structured_data = sd or None
         return out
+
+
+class HtmlRenderedConnector(HtmlConnector):
+    """The DOM produced by the isolated renderer, extracted like static HTML."""
+
+    name = "html_rendered"
+    version = "1.0.0"
+    source_types = frozenset({"html_rendered"})

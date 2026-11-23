@@ -1,12 +1,10 @@
-# Phase 7 — Universal Extraction Engine (milestones 7.1 and 7.2)
+# Phase 7 — Universal Extraction Engine (milestones 7.1–7.3)
 
 Spec: [docs/specs/phase-7-cursor-spec.md](specs/phase-7-cursor-spec.md). This document
 describes what is implemented:
 - **7.1:** the pipeline, the security model, and the `html`, `rest_api`, `json`, `xml` and `csv` connectors.
 - **7.2:** the `pdf`, `docx`, `xlsx`, `image` (+ optional OCR) and `zip` connectors, the parser sandbox and the archive rules.
-
-`html_rendered` and the news/ecommerce profiles (7.3) are **not implemented yet**. That
-type is already classified and fails with `unsupported_content_type` naming the milestone.
+- **7.3:** the isolated JavaScript renderer (`extraction-renderer`), the `html_rendered` connector with `render=auto|never|always`, and the `news` and `ecommerce` profiles.
 
 ## Architecture
 
@@ -33,6 +31,7 @@ egress-proxy (Go): forward proxy + CONNECT; validates the IP actually dialed (pk
 | **egress-proxy** (new) | Go | DNS-rebinding-proof SSRF defense needs a check on the IP actually being connected. `net.Dialer.Control` provides that; Python's HTTP stack and Chromium do not. See [adr-001](extraction/adr-001-egress-proxy.md). |
 | **extraction-worker** (new) | Python | Project preference for document processing. All connectors share one framework. |
 | **objectstore** | versitygw (S3 API) | Raw bytes and large artifacts. See "Object storage" below. |
+| **extraction-renderer** (7.3) | Python + Playwright/Chromium | JavaScript rendering, isolated. See "Renderer isolation" below. |
 
 Shared code:
 - `pkg/netguard`: the URL and IP policy.
@@ -68,6 +67,34 @@ Shared code:
 **Sweeper** (in analytics-api; only the replica holding `pg_try_advisory_lock(7420018)` runs it):
 - Re-dispatches `pending_dispatch` sources older than 30 s, for example when Kafka was down at submit time.
 - Turns expired worker leases into a `worker_lost` transient failure (retry or DLQ). It publishes before committing, so a failed commit means re-publishing the same IDs.
+
+## Renderer isolation (7.3)
+
+`extraction-renderer` runs Chromium headless through Playwright 1.52.0 (the official
+image of the same version).
+
+- **Network:** only on `ss-egress`. It can reach egress-proxy, and the worker can reach
+  it. Every browser request, including subresources and the page's own `fetch()` calls,
+  goes through the proxy. `bypass="<-loopback>"` removes Chromium's implicit proxy
+  bypass for localhost. The e2e proves both: the SPA fixture's requests to `127.0.0.1`
+  and to an internal hostname were refused by the proxy, and a direct TCP connect from
+  the renderer fails.
+- **Chromium sandbox on:** Playwright disables it by default, so `chromium_sandbox=True`
+  is set and no process has `--no-sandbox`. That requires:
+  - Playwright's seccomp profile (`extraction-renderer/seccomp_profile.json`, pinned
+    from the v1.52.0 tag). It is Docker's default allow-list plus `clone`/`unshare`/`setns`
+    for user namespaces.
+  - `CAP_SYS_CHROOT` as the **only** capability in the bounding set, so the sandbox can
+    chroot inside its own namespace. The browser runs as `pwuser` with **zero effective
+    capabilities** (verified in the e2e).
+- **Container:** read-only root with a `/tmp` tmpfs, `no-new-privileges`, 1 GiB memory,
+  256 PIDs. No credentials or other networks. No host ports.
+- **Browser:** a new context per page. Downloads, service workers and permissions are
+  off; HTTPS errors are not ignored. Images, media and fonts are not loaded; dialogs are
+  dismissed. The User-Agent is the honest `StreamScaleBot`. The browser is recycled
+  every 100 renders, with 2 concurrent renders by default.
+- **Limits:** the renderer clamps requested timeouts and HTML sizes to its own limits
+  (`RENDER_TIMEOUT_MS`, `RENDER_MAX_HTML_BYTES`).
 
 ## Status model
 
@@ -129,11 +156,13 @@ make extraction-logs
 | Suite | Command | Covers |
 |---|---|---|
 | Go unit | `make test-unit` | `netguard` (every range, numeric tricks, IDNA, redaction); contract (Go messages vs. schemas, deterministic IDs, catalog); egress-proxy (loopback blocked by default, exact allowlist, resolved-private, mixed answers, **DNS rebinding**, dial-time recheck, CONNECT, idle tunnels, byte caps, per-domain limits plus Redis fallback, no paths/queries in logs); API (auth, all-errors validation, 413/415, idempotency, Kafka-down → `pending_dispatch`, ownership 404, artifact headers, timeout exemption, sweeper messages valid against the schemas) |
+| Python unit (7.3) | `make worker-test` | news profile (JSON-LD `@graph`, boilerplate excluded), ecommerce (JSON-LD, microdata + OpenGraph), generic vs. requested profiles, the `auto` render heuristic, renderer client error mapping, worker render paths (auto renders, never does not, auto falls back to static on failure, always retries) |
+| Renderer | `make renderer-lint renderer-test` | request validation and limit clamping, error status mapping, capacity, health |
 | Python unit (7.2) | `make worker-test` | pdf (metadata, link annotations, encrypted → `encrypted_document`), docx (headings, tables, hyperlinks; DTD-injected → `archive_unsafe`), xlsx (sheets, types, hyperlinks), image (EXIF with GPS stripped, OCR on/off, pixel bombs), zip (mixed bundle, nested archive listed; zip-slip, absolute, drive, backslash, symlink, encrypted, ratio bomb, entry count, size limits, lying declared sizes); sandbox (normal output, hang killed, memory limit, error and crash propagation without payload) |
 | Python unit | `make worker-test` | consumer loop (commit only after success; infrastructure errors → seek back, no commit; delayed retries pause/resume the partition); classification (magic vs. header, extension not decisive), the 5 connectors (XXE, billion laughs, JSON depth bomb, link/row/page caps), fetch (redirect re-validation, loops, gzip bomb, status mapping, egress mapping, no query in logs), robots, the worker flow (success, retry, Retry-After, delay, exhausted → DLQ, permanent → no DLQ, malformed → DLQ, redelivery republish, stale skip, infrastructure error without charging an attempt, lease loss) |
 | Python integration | `make worker-test-integration` | `db.py` against real PostgreSQL: claim/re-claim, stale attempts, retry → exhausted, lease loss rolls back, expired leases |
 | Go e2e (existing) | `make test-e2e` | Phases 1–6; also applies 0005; concurrent `Migrate` |
-| Go e2e (Phase 7) | `make test-extraction-e2e` | real API → Kafka → worker container → egress-proxy → fixture server → PostgreSQL + object store; a 24-URL batch (now including PDF, mislabeled PDF, DOCX, XLSX, JPEG, ZIP; encrypted PDF, zip-slip and DTD-injected DOCX rejected; extracted text and GPS-free EXIF checked through the API) with every outcome; a 30-URL batch; the SSRF suite; DLQ and retry topics; exactly one terminal event per source; the **sweeper** (stuck `pending_dispatch` dispatched; expired lease → `worker_lost` → retry succeeds on attempt 2; exhausted → failed + DLQ); worker network isolation |
+| Go e2e (Phase 7) | `make test-extraction-e2e` | real API → Kafka → worker container → egress-proxy → fixture server → PostgreSQL + object store; a 24-URL batch (now including PDF, mislabeled PDF, DOCX, XLSX, JPEG, ZIP; encrypted PDF, zip-slip and DTD-injected DOCX rejected; extracted text and GPS-free EXIF checked through the API) with every outcome; a 30-URL batch; **rendering** (SPA via `auto`, `never`, `always`), news and ecommerce profiles, the browser's loopback and internal requests refused by the proxy, renderer isolation (non-root, CapEff 0, CapBnd = SYS_CHROOT only, no `--no-sandbox`, no direct network); the SSRF suite; DLQ and retry topics; exactly one terminal event per source; the **sweeper** (stuck `pending_dispatch` dispatched; expired lease → `worker_lost` → retry succeeds on attempt 2; exhausted → failed + DLQ); worker network isolation |
 
 ## Deviations from the spec (7.1)
 
@@ -143,11 +172,13 @@ make extraction-logs
 | `aws-sdk-go-v2` in the API | `minio-go` v7.0.84 (Apache-2.0, generic S3 client) | Smaller dependency tree, compatible with Go 1.23. Only standard S3 calls are used. |
 | Job status SQL in each service | One SQL function, `extraction_recompute_job()`, in 0005 | One implementation for Go and Python. |
 | Python mirror of the error catalog | Both languages load `schemas/v1/error_codes.json` | No mirror to drift. |
-| `profile=news|ecommerce`, `render=always` | Accepted and stored; warning + generic static extraction until 7.3 | Keeps the API contract stable across milestones. |
+| `extruct` for the ecommerce profile | In-house JSON-LD + microdata + OpenGraph parsing (lxml) | extruct pulls in a large dependency tree (rdflib etc.) mostly for RDFa, which the spec does not need. |
+| Seccomp profile only | Seccomp profile **plus `cap_add: SYS_CHROOT`** with `cap_drop: ALL` | Chromium's sandbox must chroot inside its user namespace; Docker's profile only allows `chroot` when the container holds that capability. The browser user still has no effective capabilities. |
 
 ## Known limitations (7.1)
 
-- `html_rendered` and the news/ecommerce profiles (7.3) are not implemented. `render=always` and `profile=news|ecommerce` produce a warning and generic static extraction.
+- Rendering waits for `load` plus up to 2 s of network idle; content that appears later (infinite scroll, user interaction) is not captured.
+- News extraction quality depends on trafilatura's heuristics; unusual layouts can miss paragraphs (the full visible-text length is kept in metadata).
 - No OCR for scanned PDFs (images only). OCR is off by default (`EXTRACTION_OCR_ENABLED`).
 - The sandbox limits memory and CPU (rlimits) but has no syscall filtering; container isolation is the outer boundary.
 - `tesseract-ocr` comes from Debian bookworm packages and is not version-pinned.

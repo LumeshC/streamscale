@@ -20,6 +20,7 @@ from .db import AttemptFields, ResultFields
 from .errors import TRANSIENT, ExtractionError, InfraError, LeaseLost
 from .fetch import FetchedPayload, Fetcher
 from .log import redact_url, sanitize
+from .render import RendererClient, needs_render
 from .robots import Robots
 from .sandbox import SandboxLimits
 from .storage import ObjectStore, object_prefix
@@ -99,7 +100,14 @@ def _parse_ts(s: str) -> datetime:
 
 class Worker:
     def __init__(
-        self, cfg: Config, db: Store, store: ObjectStore, producer: Producer, fetcher: Fetcher, robots: Robots
+        self,
+        cfg: Config,
+        db: Store,
+        store: ObjectStore,
+        producer: Producer,
+        fetcher: Fetcher,
+        robots: Robots,
+        renderer: RendererClient | None = None,
     ) -> None:
         self.cfg = cfg
         self.db = db
@@ -107,6 +115,7 @@ class Worker:
         self.producer = producer
         self.fetcher = fetcher
         self.robots = robots
+        self.renderer = renderer or RendererClient(cfg.renderer_url, cfg.render_timeout_ms, cfg.max_text_bytes)
         self.limits = Limits(api_max_pages=cfg.api_max_pages, max_text_bytes=cfg.max_text_bytes)
 
     # ---------- entry point ----------
@@ -231,6 +240,45 @@ class Worker:
         self.robots.check(url)
         return self.fetcher.fetch(url)
 
+    def _extract(self, source_type: str, payload: FetchedPayload, c: Classification, ctx: ExtractContext) -> Any:
+        if source_type in IN_PROCESS_TYPES or not self.cfg.sandbox:
+            # rest_api fetches further pages through the worker's fetch layer (robots, proxy).
+            ctx.fetch_page = self._fetch_checked
+            return connector_for(source_type).extract(payload, c, ctx)
+        return sandbox.run(
+            extract_sandboxed,
+            (source_type, payload, c, ctx),
+            SandboxLimits(timeout_s=max(1.0, ctx.remaining()), memory_mb=self.cfg.parse_memory_mb),
+        )
+
+    def _render(self, a: Attempt, ctx: ExtractContext) -> None:
+        """Render the page in the isolated browser and extract the resulting DOM."""
+        assert a.payload is not None and a.classification is not None
+        static = a.payload
+        r = self.renderer.render(static.final_url)
+        body = r.html.encode()
+        a.payload = FetchedPayload(
+            url=static.url,
+            final_url=r.final_url,
+            status=r.status,
+            headers={**static.headers, "content-type": "text/html; charset=utf-8"},
+            content_disposition=None,
+            body=body,
+            redirect_chain=static.redirect_chain + r.redirect_chain,
+            fetch_ms=static.fetch_ms,
+        )
+        a.classification = Classification(
+            "html_rendered", "text/html", static.declared_content_type, "utf-8", list(a.classification.warnings)
+        )
+        out = self._extract("html_rendered", a.payload, a.classification, ctx)
+        out.metadata.update(
+            rendered=True,
+            render_ms=r.render_ms,
+            blocked_requests=r.blocked_requests,
+            static_content_hash=static.content_hash,
+        )
+        a.output = out
+
     def _run(self, doc: dict[str, Any]) -> Attempt:
         a = Attempt(started=datetime.now(UTC))
         try:
@@ -242,8 +290,6 @@ class Worker:
                 a.payload.content_disposition,
                 a.payload.link_header,
             )
-            connector = connector_for(a.classification.source_type)
-            a.connector_name, a.connector_version = connector.name, connector.version
             ctx = ExtractContext(
                 deadline=time.monotonic() + self.cfg.parse_timeout_s,
                 profile=doc["profile"],
@@ -253,16 +299,31 @@ class Worker:
                 ocr_enabled=self.cfg.ocr_enabled,
             )
             t0 = time.monotonic()
-            if a.classification.source_type in IN_PROCESS_TYPES or not self.cfg.sandbox:
-                # rest_api fetches further pages through the worker's fetch layer (robots, proxy).
-                ctx.fetch_page = self._fetch_checked
-                a.output = connector.extract(a.payload, a.classification, ctx)
+            mode = doc["render_mode"]
+            if a.classification.source_type == "html" and mode == "always":
+                self._render(a, ctx)
             else:
-                a.output = sandbox.run(
-                    extract_sandboxed,
-                    (a.classification.source_type, a.payload, a.classification, ctx),
-                    SandboxLimits(timeout_s=self.cfg.parse_timeout_s, memory_mb=self.cfg.parse_memory_mb),
+                static_out: ConnectorOutput = self._extract(
+                    a.classification.source_type, a.payload, a.classification, ctx
                 )
+                a.output = static_out
+                if (
+                    a.classification.source_type == "html"
+                    and mode == "auto"
+                    and needs_render(a.payload.body, static_out.text)
+                ):
+                    static_payload, static_c = a.payload, a.classification
+                    try:
+                        self._render(a, ctx)
+                    except ExtractionError as exc:
+                        # auto mode: keep the static result and say why rendering did not happen.
+                        a.payload, a.classification, a.output = static_payload, static_c, static_out
+                        static_out.warn(
+                            "render_failed", f"page looked client-rendered but rendering failed ({exc.code})"
+                        )
+            assert a.output is not None
+            connector = connector_for(a.classification.source_type)
+            a.connector_name, a.connector_version = connector.name, connector.version
             a.extract_ms = int((time.monotonic() - t0) * 1000)
         except ExtractionError as exc:
             a.error = exc

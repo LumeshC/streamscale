@@ -74,6 +74,37 @@ terminated, then killed:
 `rest_api` stays in process because it pages through the worker's fetch layer (robots
 and proxy). Its parsing is depth-checked and size-capped.
 
-Planned: `html_rendered` and the `news` / `ecommerce` profiles in 7.3. Requesting
-`profile=news|ecommerce` or `render=always` today adds a warning and runs generic
-static extraction.
+## Milestone 7.3: rendering and profiles
+
+### `html_rendered` 1.0.0
+
+Same output as `html`, extracted from the DOM after JavaScript ran in the isolated
+renderer, plus `metadata.rendered`, `render_ms`, `blocked_requests` and
+`static_content_hash` (hash of the page as first fetched). The `raw` artifact is the
+rendered DOM.
+
+| `render` | Behavior |
+|---|---|
+| `never` | static HTML only |
+| `auto` (default) | static first. Render when the static text is under 200 characters **and** the page has `<script src>` **and** a client-side mount point (an empty `#root`/`#app`/`#__next`/`#__nuxt`, or a `<noscript>` asking for JavaScript). If rendering fails, keep the static result with a `render_failed` warning. |
+| `always` | render every HTML page. A render failure is an error for the attempt (`render_timeout` / `render_failed` are transient and retried). |
+
+The worker always fetches statically first (robots, proxy, classification). Only HTML
+is ever rendered.
+
+### Profiles (applied to `html` and `html_rendered`)
+
+`auto` picks `news` for JSON-LD `NewsArticle`/`Article`/`BlogPosting`/`ReportageNewsArticle`
+or `og:type=article`, and `ecommerce` for a schema.org `Product` (JSON-LD or microdata)
+or `og:type=product`. Otherwise it uses `generic`. `metadata.detected_profile` always
+records the detection; `profile` is what was applied.
+
+| Profile | Output |
+|---|---|
+| `generic` | all visible text (7.1 behavior) |
+| `news` | `extracted_text` = main article text (trafilatura, precision-oriented, without navigation, teasers or footers). `structured_data.article` = `{headline, author[], published_at, modified_at, section, publisher, language, description, word_count}`, taken from JSON-LD first, then `article:*`/OpenGraph meta, then trafilatura's metadata. `metadata.visible_text_length` keeps the full-page size. |
+| `ecommerce` | `structured_data.product` = `{name, sku, gtin, mpn, brand, description, images[], offers[{price, currency, availability, url, seller}], aggregate_rating{value, count}}`, from JSON-LD, then microdata, then OpenGraph `product:*` tags. Only what the page serves in its markup. |
+
+A requested profile with nothing to extract adds a `profile_no_data` warning.
+`structured_data.jsonld` and `structured_data.microdata` (≤ 20 items) are kept for every
+profile.

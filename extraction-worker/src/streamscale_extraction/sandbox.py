@@ -26,7 +26,7 @@ def _context() -> Any:
     global _CTX
     if _CTX is None:
         ctx = mp.get_context("forkserver")
-        ctx.set_forkserver_preload(["streamscale_extraction.connectors"])
+        ctx.set_forkserver_preload(["streamscale_extraction.connectors", "trafilatura"])
         _CTX = ctx
     return _CTX
 

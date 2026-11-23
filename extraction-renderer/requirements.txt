@@ -1,0 +1,2 @@
+# Must match the Playwright Docker image tag (mcr.microsoft.com/playwright/python:v1.52.0-noble).
+playwright==1.52.0
