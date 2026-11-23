@@ -82,6 +82,8 @@ class Config:
     max_redirects: int = 5
     max_response_bytes: int = 26_214_400
     parse_timeout_s: int = 60
+    parse_memory_mb: int = 1024
+    sandbox: bool = True
     max_text_bytes: int = 10_485_760
     api_max_pages: int = 5
     ocr_enabled: bool = False
@@ -129,6 +131,8 @@ class Config:
             max_redirects=_int("EXTRACTION_MAX_REDIRECTS", 5),
             max_response_bytes=_int("EXTRACTION_MAX_RESPONSE_BYTES", 26_214_400),
             parse_timeout_s=_int("EXTRACTION_PARSE_TIMEOUT_S", 60),
+            parse_memory_mb=_int("EXTRACTION_PARSE_MEMORY_MB", 1024),
+            sandbox=_bool("EXTRACTION_SANDBOX", True),
             api_max_pages=_int("EXTRACTION_API_MAX_PAGES", 5),
             ocr_enabled=_bool("EXTRACTION_OCR_ENABLED", False),
             respect_robots=_bool("EXTRACTION_RESPECT_ROBOTS", True),
@@ -146,5 +150,7 @@ class Config:
             raise ValueError("EXTRACTION_RETRY_BASE_S/MAX_S invalid")
         if self.max_response_bytes <= 0 or self.fetch_timeout_s <= 0 or self.lease_s <= self.fetch_timeout_s:
             raise ValueError("fetch limits invalid (lease must exceed fetch timeout)")
+        if self.parse_timeout_s <= 0 or self.parse_memory_mb < 128:
+            raise ValueError("EXTRACTION_PARSE_TIMEOUT_S must be > 0 and EXTRACTION_PARSE_MEMORY_MB >= 128")
         if not self.allowed_ports or any(not 1 <= p <= 65535 for p in self.allowed_ports):
             raise ValueError("EXTRACTION_ALLOWED_PORTS invalid")

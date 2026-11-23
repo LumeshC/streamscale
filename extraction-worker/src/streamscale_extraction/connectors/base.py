@@ -5,11 +5,14 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..classify import Classification
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
+
+if TYPE_CHECKING:
+    from .archive import ArchiveLimits
 
 LINK_KINDS = {"anchor", "canonical", "alternate", "next", "prev", "image", "document", "api_next"}
 
@@ -34,7 +37,13 @@ class ExtractContext:
     options: dict[str, Any] = field(default_factory=dict)
     limits: Limits = field(default_factory=Limits)
     # rest_api: fetch a next page (same fetch layer, robots and proxy); injected by the worker.
+    # Not picklable: set to None before crossing into the sandbox.
     fetch_page: Callable[[str], FetchedPayload] | None = None
+    archive_limits: ArchiveLimits = field(default_factory=lambda: _archive_limits())
+    ocr_enabled: bool = False
+
+    def remaining(self) -> float:
+        return self.deadline - time.monotonic()
 
     def check_deadline(self) -> None:
         if time.monotonic() > self.deadline:
@@ -153,3 +162,9 @@ def schema_summary(doc: Any, max_keys: int = 100) -> dict[str, Any]:
             out["record_count"] = len(objs)
             out["record_keys"] = dict(list(keys.items())[:max_keys])
     return out
+
+
+def _archive_limits() -> ArchiveLimits:
+    from .archive import ArchiveLimits
+
+    return ArchiveLimits()

@@ -452,7 +452,15 @@ func TestExtractionPipeline(t *testing.T) {
 			fx + "/fixtures/table.csv":                         {"succeeded", "csv", ""},
 			fx + "/api/items?page=1":                           {"succeeded", "rest_api", ""},
 			fx + "/redirect?to=/fixtures/article.html":         {"succeeded", "html", ""},
-			fx + "/fixtures/mislabeled.pdf":                    {"failed", "pdf", "unsupported_content_type"},
+			fx + "/fixtures/mislabeled.pdf":                    {"succeeded", "pdf", ""},
+			fx + "/fixtures/sample.pdf":                        {"succeeded", "pdf", ""},
+			fx + "/fixtures/sample.docx":                       {"succeeded", "docx", ""},
+			fx + "/fixtures/sample.xlsx":                       {"succeeded", "xlsx", ""},
+			fx + "/fixtures/photo.jpg":                         {"succeeded", "image", ""},
+			fx + "/fixtures/bundle.zip":                        {"succeeded", "zip", ""},
+			fx + "/fixtures/encrypted.pdf":                     {"failed", "pdf", "encrypted_document"},
+			fx + "/fixtures/zipslip.zip":                       {"failed", "zip", "archive_unsafe"},
+			fx + "/fixtures/dtd.docx":                          {"failed", "docx", "archive_unsafe"},
 			fx + "/status/404":                                 {"failed", "", "not_found"},
 			fx + "/private/secret.html":                        {"failed", "", "robots_disallowed"},
 			fx + "/loop":                                       {"failed", "", "redirect_loop"},
@@ -561,8 +569,33 @@ func TestExtractionPipeline(t *testing.T) {
 		_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM extraction_attempts a JOIN extraction_sources s USING (source_id)
 			WHERE s.job_id = $1`, jobID).Scan(&attempts)
 		_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM extraction_results WHERE job_id = $1`, jobID).Scan(&results)
-		if attempts != len(urls)+2 || results != 5 {
-			t.Errorf("attempt rows %d (want %d), result rows %d (want 5)", attempts, len(urls)+2, results)
+		wantResults := 0
+		for _, w := range urls {
+			if w.status == "succeeded" {
+				wantResults++
+			}
+		}
+		if attempts != len(urls)+2 || results != wantResults {
+			t.Errorf("attempt rows %d (want %d), result rows %d (want %d)", attempts, len(urls)+2, results, wantResults)
+		}
+
+		// Document results carry the extracted content through the API.
+		for u, check := range map[string]string{
+			fx + "/fixtures/sample.pdf":  "StreamScale PDF fixture page one",
+			fx + "/fixtures/sample.docx": "Quarterly Report",
+			fx + "/fixtures/sample.xlsx": "eu-west-1",
+			fx + "/fixtures/bundle.zip":  "=== page.html ===",
+		} {
+			s := by[u]
+			_, res, _ := e.call(t, "GET", fmt.Sprintf("/v1/extractions/%s/sources/%s/result", jobID, s["source_id"]), nil, nil)
+			if txt, _ := res["extracted_text"].(string); !strings.Contains(txt, check) {
+				t.Errorf("%s: extracted_text missing %q", u, check)
+			}
+		}
+		_, img, _ := e.call(t, "GET", fmt.Sprintf("/v1/extractions/%s/sources/%s/result", jobID, by[fx+"/fixtures/photo.jpg"]["source_id"]), nil, nil)
+		exif := img["structured_data"].(map[string]any)["image"].(map[string]any)["exif"].(map[string]any)
+		if exif["Make"] != "StreamScaleCam" || exif["GPSInfo"] != nil {
+			t.Errorf("image exif %v (GPS must be stripped)", exif)
 		}
 	})
 

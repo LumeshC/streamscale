@@ -92,7 +92,7 @@ def test_link_header_makes_rest_api() -> None:
 
 def test_registry_has_one_connector_per_type_and_planned_types_fail_clearly() -> None:
     reg = registry()
-    assert set(reg) == {"html", "json", "rest_api", "xml", "csv"}
+    assert set(reg) == {"html", "json", "rest_api", "xml", "csv", "pdf", "docx", "xlsx", "image", "zip"}
     for st, milestone in PLANNED.items():
         with pytest.raises(ExtractionError) as ei:
             connector_for(st)

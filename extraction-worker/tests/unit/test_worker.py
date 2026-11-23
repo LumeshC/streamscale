@@ -125,13 +125,24 @@ def test_robots_disallow_is_permanent(site: Site, harness: Harness) -> None:
     assert URL not in site.hits
 
 
-def test_unsupported_type_until_milestone(site: Site, harness: Harness) -> None:
+def test_mislabeled_pdf_extracted_in_sandbox(site: Site, harness: Harness) -> None:
     site.add(URL, fixture_bytes("mislabeled.pdf"), headers={"content-type": "text/html"})
     doc = job_message(URL)
     setup_source(harness, doc)
     harness.worker.handle(incoming(doc))
+    assert harness.db.sources[doc["source_id"]]["status"] == "succeeded"
+    assert harness.producer.docs("extraction.completed")[0]["source_type"] == "pdf"
+    assert_valid(harness)
+
+
+def test_unsafe_archive_is_permanent_failure(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("zipslip.zip"), headers={"content-type": "application/zip"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
     src = harness.db.sources[doc["source_id"]]
-    assert src["status"] == "failed" and src["last_error_code"] == "unsupported_content_type"
+    assert src["status"] == "failed" and src["last_error_code"] == "archive_unsafe"
+    assert harness.producer.topics() == ["extraction.failed", "extraction.processed"]
 
 
 @pytest.mark.parametrize(

@@ -11,21 +11,24 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from . import contract
+from . import contract, sandbox
 from .classify import Classification, classify
 from .config import Config
-from .connectors import connector_for
+from .connectors import connector_for, extract_sandboxed
 from .connectors.base import ConnectorOutput, ExtractContext, Limits
 from .db import AttemptFields, ResultFields
 from .errors import TRANSIENT, ExtractionError, InfraError, LeaseLost
 from .fetch import FetchedPayload, Fetcher
 from .log import redact_url, sanitize
 from .robots import Robots
+from .sandbox import SandboxLimits
 from .storage import ObjectStore, object_prefix
 
 log = logging.getLogger("extraction-worker")
 
 INLINE_TEXT_LIMIT = 64 * 1024
+# JSON paging needs the worker's fetch layer; parsing is depth-checked and size-capped.
+IN_PROCESS_TYPES = frozenset({"rest_api"})
 EXCERPT_CHARS = 4096
 
 
@@ -247,10 +250,19 @@ class Worker:
                 render_mode=doc["render_mode"],
                 options=dict(doc.get("options") or {}),
                 limits=self.limits,
-                fetch_page=self._fetch_checked,
+                ocr_enabled=self.cfg.ocr_enabled,
             )
             t0 = time.monotonic()
-            a.output = connector.extract(a.payload, a.classification, ctx)
+            if a.classification.source_type in IN_PROCESS_TYPES or not self.cfg.sandbox:
+                # rest_api fetches further pages through the worker's fetch layer (robots, proxy).
+                ctx.fetch_page = self._fetch_checked
+                a.output = connector.extract(a.payload, a.classification, ctx)
+            else:
+                a.output = sandbox.run(
+                    extract_sandboxed,
+                    (a.classification.source_type, a.payload, a.classification, ctx),
+                    SandboxLimits(timeout_s=self.cfg.parse_timeout_s, memory_mb=self.cfg.parse_memory_mb),
+                )
             a.extract_ms = int((time.monotonic() - t0) * 1000)
         except ExtractionError as exc:
             a.error = exc

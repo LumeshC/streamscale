@@ -12,7 +12,18 @@ end-to-end fixture server). No test may fetch external websites.
 | `billion-laughs.xml` | Entity-expansion bomb; must be rejected |
 | `xxe.xml` | External entity (file read); must be rejected |
 | `table.csv` | CSV with header, quoted field, typed columns |
-| `mislabeled.pdf` | Minimal PDF bytes, served as `text/html` in e2e (magic bytes must win) |
+| `mislabeled.pdf` | Real PDF served as `text/html` by the e2e fixture server (magic bytes must win) |
+| `sample.pdf` | 2-page PDF: title/author/date, text on each page, one URI link annotation |
+| `encrypted.pdf` | `sample.pdf` with a user password; must fail `encrypted_document` |
+| `sample.docx` | Title/author, Heading 1/2, paragraphs, a 2×3 table, one external hyperlink |
+| `dtd.docx` | `sample.docx` with a DOCTYPE/ENTITY injected; must fail `archive_unsafe` |
+| `sample.xlsx` | Sheets "Sales" (header + 2 typed rows, a hyperlink) and "Notes" |
+| `photo.jpg` | 64×48 JPEG with EXIF Make/Model **and GPS** (GPS must be stripped) |
+| `ocr.png` | Rendered text "STREAMSCALE OCR 42" for OCR tests |
+| `bundle.zip` | csv, json, html, a docx, a nested zip (listed, not extracted) and a binary blob |
+| `zipslip.zip` | Entry named `../evil.txt`; must fail `archive_unsafe` |
+
+Binary fixtures are produced by `scripts/gen_fixtures.py` (see its docstring for the command).
 
 Bombs that would be large on disk (gzip/zip bombs, huge bodies) are generated
 at test time, not committed.

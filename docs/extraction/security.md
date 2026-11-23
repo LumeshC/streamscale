@@ -21,12 +21,17 @@
 | Unauthorized access to jobs or results | bearer API keys (SHA-256 hashes, constant-time compare); jobs scoped to their key (other keys get 404); 503 when no keys are configured | API |
 | Stored XSS from fetched HTML | artifacts served as attachments: raw is `application/octet-stream`, plus `nosniff` and a sandbox CSP | API, e2e |
 | Secrets in logs | logs carry `api_key_id` only; URLs redacted to `scheme://host/path?<redacted>`; httpx/httpcore URL logging silenced; the proxy logs no paths, queries or headers | API, Python, proxy |
+| Hostile documents (hangs, memory blow-ups) | parsers run in a child process with `RLIMIT_AS`/`RLIMIT_CPU` and a wall-clock kill (7.2) | Python sandbox tests |
+| Zip slip, symlinks, zip bombs, lying sizes | J6 archive rules checked before reading; actual-byte budget; nothing written to disk (7.2) | Python archive tests, e2e |
+| XXE via Office files | any `<!DOCTYPE`/`<!ENTITY` in DOCX/XLSX XML parts → rejected (7.2) | Python, e2e (`dtd.docx`) |
+| Image decompression bombs | ≤ 50 megapixels; Pillow bomb warnings treated as errors (7.2) | Python |
+| Location privacy in photos | EXIF GPS and MakerNote never stored (7.2) | Python, e2e |
 | Submission abuse | ≤ 100 URLs per job; body ≤ 256 KiB; per-key 60 submissions per minute | API |
 
 ## Residual risks (7.1)
 
-- Parsers run in the worker process (deadline-checked, size-capped). OS-level sandboxing
-  with rlimits arrives with the binary-format parsers in 7.2.
+- The parser sandbox uses rlimits and process isolation but no seccomp/syscall filter.
+  The worker container (non-root, internal networks only) is the outer boundary.
 - Kafka is plaintext, Compose credentials are development-only, and all services share
   one database user. TLS, SASL and least-privilege roles are Phase 12.
 - `EGRESS_ALLOW_CIDRS` exists for tests. Setting it in a deployment re-opens the listed

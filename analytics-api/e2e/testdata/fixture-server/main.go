@@ -22,8 +22,16 @@ var types = map[string]string{
 	".json": "application/json",
 	".xml":  "application/rss+xml",
 	".csv":  "text/csv",
-	".pdf":  "text/html", // deliberately mislabeled: magic bytes must win
+	".pdf":  "application/pdf",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xlsx": "application/octet-stream", // generic: classification must use the ZIP directory
+	".jpg":  "image/jpeg",
+	".png":  "image/png",
+	".zip":  "application/zip",
 }
+
+// mislabeled serves real PDF bytes as HTML: magic bytes must win.
+var mislabeled = map[string]string{"mislabeled.pdf": "text/html"}
 
 func main() {
 	dir := os.Getenv("FIXTURE_DIR")
@@ -40,7 +48,11 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", types[filepath.Ext(name)])
+		ct := types[filepath.Ext(name)]
+		if m, ok := mislabeled[name]; ok {
+			ct = m
+		}
+		w.Header().Set("Content-Type", ct)
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("/private/", func(w http.ResponseWriter, _ *http.Request) {

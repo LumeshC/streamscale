@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..errors import ExtractionError
+from .archive import ZipConnector
 from .base import Connector
 from .data import CsvConnector, JsonConnector, RestApiConnector, XmlConnector
+from .documents import DocxConnector, ImageConnector, PdfConnector, XlsxConnector
 from .html import HtmlConnector
 
-# Milestone 7.1 connectors. pdf/docx/xlsx/image/zip (7.2) and html_rendered (7.3)
-# are classified already but have no connector yet.
-_CONNECTORS: list[Connector] = [HtmlConnector(), JsonConnector(), RestApiConnector(), XmlConnector(), CsvConnector()]
+# Milestones 7.1 + 7.2. html_rendered (7.3) is classified already but has no connector yet.
+_CONNECTORS: list[Connector] = [
+    HtmlConnector(),
+    JsonConnector(),
+    RestApiConnector(),
+    XmlConnector(),
+    CsvConnector(),
+    PdfConnector(),
+    DocxConnector(),
+    XlsxConnector(),
+    ImageConnector(),
+    ZipConnector(),
+]
 
-PLANNED = {"pdf": "7.2", "docx": "7.2", "xlsx": "7.2", "image": "7.2", "zip": "7.2", "html_rendered": "7.3"}
+PLANNED = {"html_rendered": "7.3"}
 
 
 def registry() -> dict[str, Connector]:
@@ -33,3 +47,8 @@ def connector_for(source_type: str) -> Connector:
             "unsupported_content_type", f"no {source_type} connector yet (planned for milestone {PLANNED[source_type]})"
         )
     raise ExtractionError("unsupported_content_type", f"no connector for {source_type}")
+
+
+def extract_sandboxed(source_type: str, payload: Any, classification: Any, ctx: Any) -> Any:
+    """Entry point executed inside the sandbox child (module-level, so it pickles by reference)."""
+    return connector_for(source_type).extract(payload, classification, ctx)

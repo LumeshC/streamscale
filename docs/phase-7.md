@@ -1,11 +1,12 @@
-# Phase 7 — Universal Extraction Engine (milestone 7.1: foundation)
+# Phase 7 — Universal Extraction Engine (milestones 7.1 and 7.2)
 
 Spec: [docs/specs/phase-7-cursor-spec.md](specs/phase-7-cursor-spec.md). This document
-describes what is implemented. Milestone 7.1 covers the pipeline, security model, and
-the `html`, `rest_api`, `json`, `xml` and `csv` connectors. `pdf`, `docx`, `xlsx`,
-`image` and `zip` (7.2) and `html_rendered` plus the news/ecommerce profiles (7.3) are
-**not implemented yet**. Those types are already classified, and they fail with
-`unsupported_content_type` naming the milestone.
+describes what is implemented:
+- **7.1:** the pipeline, the security model, and the `html`, `rest_api`, `json`, `xml` and `csv` connectors.
+- **7.2:** the `pdf`, `docx`, `xlsx`, `image` (+ optional OCR) and `zip` connectors, the parser sandbox and the archive rules.
+
+`html_rendered` and the news/ecommerce profiles (7.3) are **not implemented yet**. That
+type is already classified and fails with `unsupported_content_type` naming the milestone.
 
 ## Architecture
 
@@ -128,10 +129,11 @@ make extraction-logs
 | Suite | Command | Covers |
 |---|---|---|
 | Go unit | `make test-unit` | `netguard` (every range, numeric tricks, IDNA, redaction); contract (Go messages vs. schemas, deterministic IDs, catalog); egress-proxy (loopback blocked by default, exact allowlist, resolved-private, mixed answers, **DNS rebinding**, dial-time recheck, CONNECT, idle tunnels, byte caps, per-domain limits plus Redis fallback, no paths/queries in logs); API (auth, all-errors validation, 413/415, idempotency, Kafka-down → `pending_dispatch`, ownership 404, artifact headers, timeout exemption, sweeper messages valid against the schemas) |
+| Python unit (7.2) | `make worker-test` | pdf (metadata, link annotations, encrypted → `encrypted_document`), docx (headings, tables, hyperlinks; DTD-injected → `archive_unsafe`), xlsx (sheets, types, hyperlinks), image (EXIF with GPS stripped, OCR on/off, pixel bombs), zip (mixed bundle, nested archive listed; zip-slip, absolute, drive, backslash, symlink, encrypted, ratio bomb, entry count, size limits, lying declared sizes); sandbox (normal output, hang killed, memory limit, error and crash propagation without payload) |
 | Python unit | `make worker-test` | consumer loop (commit only after success; infrastructure errors → seek back, no commit; delayed retries pause/resume the partition); classification (magic vs. header, extension not decisive), the 5 connectors (XXE, billion laughs, JSON depth bomb, link/row/page caps), fetch (redirect re-validation, loops, gzip bomb, status mapping, egress mapping, no query in logs), robots, the worker flow (success, retry, Retry-After, delay, exhausted → DLQ, permanent → no DLQ, malformed → DLQ, redelivery republish, stale skip, infrastructure error without charging an attempt, lease loss) |
 | Python integration | `make worker-test-integration` | `db.py` against real PostgreSQL: claim/re-claim, stale attempts, retry → exhausted, lease loss rolls back, expired leases |
 | Go e2e (existing) | `make test-e2e` | Phases 1–6; also applies 0005; concurrent `Migrate` |
-| Go e2e (Phase 7) | `make test-extraction-e2e` | real API → Kafka → worker container → egress-proxy → fixture server → PostgreSQL + object store; a 15-URL batch with every outcome; a 30-URL batch; the SSRF suite; DLQ and retry topics; exactly one terminal event per source; the **sweeper** (stuck `pending_dispatch` dispatched; expired lease → `worker_lost` → retry succeeds on attempt 2; exhausted → failed + DLQ); worker network isolation |
+| Go e2e (Phase 7) | `make test-extraction-e2e` | real API → Kafka → worker container → egress-proxy → fixture server → PostgreSQL + object store; a 24-URL batch (now including PDF, mislabeled PDF, DOCX, XLSX, JPEG, ZIP; encrypted PDF, zip-slip and DTD-injected DOCX rejected; extracted text and GPS-free EXIF checked through the API) with every outcome; a 30-URL batch; the SSRF suite; DLQ and retry topics; exactly one terminal event per source; the **sweeper** (stuck `pending_dispatch` dispatched; expired lease → `worker_lost` → retry succeeds on attempt 2; exhausted → failed + DLQ); worker network isolation |
 
 ## Deviations from the spec (7.1)
 
@@ -145,8 +147,10 @@ make extraction-logs
 
 ## Known limitations (7.1)
 
-- `pdf`, `docx`, `xlsx`, `image`, `zip` (7.2) and `html_rendered` plus the news/ecommerce profiles (7.3) are not implemented. `render=always` and `profile=news|ecommerce` produce a warning and generic static extraction.
-- Connectors run in the worker process with deadline checks. Subprocess isolation with rlimits (spec J5) ships with the binary-format parsers in 7.2.
+- `html_rendered` and the news/ecommerce profiles (7.3) are not implemented. `render=always` and `profile=news|ecommerce` produce a warning and generic static extraction.
+- No OCR for scanned PDFs (images only). OCR is off by default (`EXTRACTION_OCR_ENABLED`).
+- The sandbox limits memory and CPU (rlimits) but has no syscall filtering; container isolation is the outer boundary.
+- `tesseract-ocr` comes from Debian bookworm packages and is not version-pinned.
 - API keys only (no users or roles); metrics routes stay unauthenticated (Phase 8).
 - Raw objects are kept indefinitely; retention and deletion come in Phase 10.
 - The object store runs as root inside its container (versitygw image default); local development only.

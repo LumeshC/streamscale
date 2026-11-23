@@ -8,3 +8,9 @@ charset-normalizer==3.4.2
 defusedxml==0.7.1
 jsonschema==4.23.0
 redis==5.2.1
+# Milestone 7.2 document connectors (BSD / MIT / MIT / MIT-CMU / Apache-2.0). No AGPL (e.g. not PyMuPDF).
+pypdf==5.4.0
+python-docx==1.1.2
+openpyxl==3.1.5
+pillow==11.2.1
+pytesseract==0.3.13

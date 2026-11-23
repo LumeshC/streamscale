@@ -2,6 +2,9 @@
 FROM python:3.12.10-slim-bookworm AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN useradd --system --uid 10001 --no-create-home worker
+# tesseract is only used when OCR is enabled (EXTRACTION_OCR_ENABLED=true and options.ocr).
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY extraction-worker/requirements.txt /app/requirements.txt
 RUN pip install -r /app/requirements.txt

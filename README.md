@@ -1,4 +1,4 @@
-# StreamScale — Phases 1–7 (7: milestone 7.1)
+# StreamScale — Phases 1–7 (7: milestones 7.1–7.2)
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
 URL/document extraction engine (Phase 7).
@@ -27,9 +27,9 @@ client ─Bearer key→ analytics-api /v1/extractions → Kafka extraction.jobs 
 | 5 | analytics-api: read-only REST API with OpenAPI spec |
 | 6 | React + TypeScript dashboard (+ consumer-lag, latency and errors endpoints) |
 | 7.1 | Extraction foundation: `/v1/extractions` (API keys), egress-proxy, Python worker, html/rest_api/json/xml/csv connectors, retries/DLQ, object storage |
+| 7.2 | Document connectors: PDF, DOCX, XLSX, images (+ optional OCR), ZIP; sandboxed parsers; archive safety rules |
 
-Not yet: PDF/DOCX/XLSX/image/ZIP connectors (7.2), JS rendering and news/ecommerce
-profiles (7.3), user authentication (8), Kubernetes, Prometheus/Grafana, autoscaling, AWS.
+Not yet: JS rendering and news/ecommerce profiles (7.3), user authentication (8), Kubernetes, Prometheus/Grafana, autoscaling, AWS.
 
 ## Prerequisites
 
@@ -179,10 +179,11 @@ validation, one error envelope, keyset pagination, per-request timeouts, OpenAPI
 **Phase 6 — dashboard.** React + TypeScript (Vite, Recharts), plus API endpoints for
 consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase-6.md)
 
-**Phase 7 — extraction (milestone 7.1).** Authenticated URL submission (1–100 per job,
+**Phase 7 — extraction (milestones 7.1–7.2).** Authenticated URL submission (1–100 per job,
 idempotent), a Go egress proxy that checks every dialed IP (SSRF, including DNS
 rebinding), a Python worker with classification by magic bytes, headers and content,
-five connectors, a versioned result schema, bounded retries via `extraction.retry`,
+ten connectors (HTML, REST API, JSON, XML, CSV, PDF, DOCX, XLSX, images, ZIP) with
+sandboxed parsing, a versioned result schema, bounded retries via `extraction.retry`,
 DLQ, deterministic message IDs, and S3-compatible artifact storage.
 [docs/phase-7.md](docs/phase-7.md), [connectors](docs/extraction/connectors.md),
 [Kafka](docs/extraction/kafka.md), [schema](docs/extraction/schema.md),
