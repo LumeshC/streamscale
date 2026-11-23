@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
+	"github.com/LumeshC/streamscale/analytics-api/internal/handler"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
 	"github.com/LumeshC/streamscale/pkg/netguard"
@@ -32,13 +34,92 @@ func keySpec(id, key string) string {
 // ---- fakes ----
 
 type fakeStore struct {
-	mu        sync.Mutex
-	jobs      map[string]*Job
-	sources   map[string][]Source
-	results   map[string]*ResultRow
-	byIdem    map[string]string
-	createErr error
-	marked    []string
+	mu         sync.Mutex
+	jobs       map[string]*Job
+	sources    map[string][]Source
+	results    map[string]*ResultRow
+	byIdem     map[string]string
+	createErr  error
+	marked     []string
+	lastFilter JobFilter
+	deleted    []string
+	search     []SearchHit
+	lastSearch SearchQuery
+}
+
+func (f *fakeStore) ResultSummaries(_ context.Context, owner, jobID string) ([]SourceSummary, error) {
+	j, ok := f.jobs[jobID]
+	if !ok || j.Owner != owner || j.Status == "deleting" {
+		return nil, ErrNotFound
+	}
+	var out []SourceSummary
+	for _, src := range f.sources[jobID] {
+		ss := SourceSummary{Source: src}
+		if r, ok := f.results[src.ID]; ok {
+			a := r.Attempt
+			ss.ResultAttempt, ss.Title, ss.TextExcerpt, ss.TextLength = &a, r.Title, r.TextExcerpt, r.TextLength
+			ss.RawObjectKey, ss.ResultObjectKey, ss.TextObjectKey = &r.RawObjectKey, &r.ResultObjectKey, r.TextObjectKey
+		}
+		out = append(out, ss)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) Retry(_ context.Context, owner, jobID string, ids []string, extra int) (*Job, []Source, error) {
+	j, ok := f.jobs[jobID]
+	if !ok || j.Owner != owner || j.Status == "deleting" {
+		return nil, nil, ErrNotFound
+	}
+	var retry []Source
+	failed := 0
+	for i, src := range f.sources[jobID] {
+		if src.Status != "failed" {
+			continue
+		}
+		failed++
+		if src.Attempts >= MaxAttemptsCap {
+			continue
+		}
+		src.Status, src.MaxAttempts = "pending_dispatch", min(src.Attempts+extra, MaxAttemptsCap)
+		f.sources[jobID][i] = src
+		retry = append(retry, src)
+	}
+	if failed == 0 {
+		return nil, nil, ErrNothingToRetry
+	}
+	if len(retry) == 0 {
+		return nil, nil, ErrRetryLimit
+	}
+	return j, retry, nil
+}
+
+func (f *fakeStore) RequestDelete(_ context.Context, owner, jobID string, _ time.Time) error {
+	j, ok := f.jobs[jobID]
+	if !ok || j.Owner != owner {
+		return ErrNotFound
+	}
+	j.Status = "deleting"
+	f.deleted = append(f.deleted, jobID)
+	return nil
+}
+
+func (f *fakeStore) Search(_ context.Context, owner string, q SearchQuery) ([]SearchHit, error) {
+	f.lastSearch = q
+	var out []SearchHit
+	for _, h := range f.search {
+		if f.jobs[h.JobID] != nil && f.jobs[h.JobID].Owner == owner {
+			out = append(out, h)
+		}
+	}
+	if q.Offset < len(out) {
+		out = out[q.Offset:]
+	} else {
+		out = nil
+	}
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out, nil
 }
 
 func newFakeStore() *fakeStore {
@@ -52,10 +133,10 @@ func (f *fakeStore) CreateJob(_ context.Context, job Job, sources []Source) (*Jo
 		return nil, false, f.createErr
 	}
 	if job.IdempotencyKey != "" {
-		if id, ok := f.byIdem[job.APIKeyID+"/"+job.IdempotencyKey]; ok {
+		if id, ok := f.byIdem[job.Owner+"/"+job.IdempotencyKey]; ok {
 			return f.jobs[id], false, nil
 		}
-		f.byIdem[job.APIKeyID+"/"+job.IdempotencyKey] = job.ID
+		f.byIdem[job.Owner+"/"+job.IdempotencyKey] = job.ID
 	}
 	j := job
 	f.jobs[job.ID] = &j
@@ -79,20 +160,21 @@ func (f *fakeStore) MarkDispatched(_ context.Context, ids []string, _ time.Time)
 	return nil
 }
 
-func (f *fakeStore) GetJob(_ context.Context, keyID, jobID string) (*Job, []Source, error) {
+func (f *fakeStore) GetJob(_ context.Context, owner, jobID string) (*Job, []Source, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	j, ok := f.jobs[jobID]
-	if !ok || j.APIKeyID != keyID {
+	if !ok || j.Owner != owner || j.Status == "deleting" {
 		return nil, nil, ErrNotFound
 	}
 	return j, f.sources[jobID], nil
 }
 
-func (f *fakeStore) ListJobs(_ context.Context, keyID string, after *JobCursor, limit int) ([]Job, error) {
+func (f *fakeStore) ListJobs(_ context.Context, owner string, flt JobFilter, after *JobCursor, limit int) ([]Job, error) {
+	f.lastFilter = flt
 	var out []Job
 	for _, j := range f.jobs {
-		if j.APIKeyID == keyID {
+		if j.Owner == owner && j.Status != "deleting" && (flt.Status == "" || j.Status == flt.Status) {
 			out = append(out, *j)
 		}
 	}
@@ -102,10 +184,10 @@ func (f *fakeStore) ListJobs(_ context.Context, keyID string, after *JobCursor, 
 	return out, nil
 }
 
-func (f *fakeStore) GetResult(_ context.Context, keyID, jobID, sourceID string) (*ResultRow, []Link, error) {
+func (f *fakeStore) GetResult(_ context.Context, owner, jobID, sourceID string) (*ResultRow, []Link, error) {
 	j, ok := f.jobs[jobID]
 	r, ok2 := f.results[sourceID]
-	if !ok || !ok2 || j.APIKeyID != keyID {
+	if !ok || !ok2 || j.Owner != owner || j.Status == "deleting" {
 		return nil, nil, ErrNotFound
 	}
 	return r, []Link{{URL: "https://example.com/b", Kind: "anchor"}}, nil
@@ -147,6 +229,14 @@ func (o fakeObjects) Size(_ context.Context, key string) (int64, error) {
 	return int64(len(b)), nil
 }
 func (o fakeObjects) Ping(context.Context) error { return nil }
+func (o fakeObjects) DeletePrefix(_ context.Context, prefix string) error {
+	for k := range o {
+		if strings.HasPrefix(k, prefix) {
+			delete(o, k)
+		}
+	}
+	return nil
+}
 
 type denyLimiter struct{}
 
@@ -165,7 +255,7 @@ type tenv struct {
 
 func newTenv(t *testing.T, keys string) *tenv {
 	t.Helper()
-	k, err := ParseKeys(keys)
+	k, err := auth.ParseEnvKeys(keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,12 +269,11 @@ func newTenv(t *testing.T, keys string) *tenv {
 			Topics: Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
 				Failed: contract.TopicFailed, Processed: contract.TopicProcessed, DLQ: contract.TopicDLQ},
 		}},
-		Keys: k, Limiter: NoLimit{}, Objects: e.objs, Policy: netguard.DefaultPolicy(),
+		Auth: &auth.Service{Env: k}, Limiter: NoLimit{}, Objects: e.objs, Policy: netguard.DefaultPolicy(),
 		MaxURLsPerJob: 100, ArtifactTimeout: 5 * time.Second, Log: log,
 	}
-	mux := http.NewServeMux()
-	e.hd.Register(mux)
-	e.h = httpx.ChainSkipTimeout(mux, log, 5*time.Second, IsArtifactRequest)
+	e.h = handler.New(handler.Options{Log: log, MethodRoutes: e.hd.Routes(), SkipTimeout: IsArtifactRequest}).
+		Router(log, 5*time.Second)
 	return e
 }
 
@@ -224,24 +313,6 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 // ---- tests ----
 
-func TestParseKeys(t *testing.T) {
-	if _, err := ParseKeys(keySpec("a", "x") + "," + keySpec("b", "y")); err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"nocolon", "a:zz", "a:" + strings.Repeat("a", 63), "bad id:" + strings.Repeat("a", 64),
-		keySpec("a", "x") + "," + keySpec("a", "y")} {
-		if _, err := ParseKeys(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		} else if strings.Contains(err.Error(), strings.Repeat("a", 60)) {
-			t.Errorf("error echoes hash material: %v", err)
-		}
-	}
-	k, _ := ParseKeys("")
-	if k.Configured() {
-		t.Fatal("empty spec must be unconfigured")
-	}
-}
-
 func TestAuth(t *testing.T) {
 	e := newTenv(t, keySpec("k1", testKey))
 	body := `{"urls":["https://example.com/"]}`
@@ -265,8 +336,9 @@ func TestAuth(t *testing.T) {
 		t.Fatal("API key leaked into logs")
 	}
 
+	// Phase 8: with accounts, extraction is always mounted; no matching credential is 401.
 	none := newTenv(t, "")
-	if rec := none.do("POST", "/v1/extractions", body, nil); rec.Code != 503 || errCode(t, rec) != httpx.CodeUnavailable {
+	if rec := none.do("POST", "/v1/extractions", body, nil); rec.Code != 401 || errCode(t, rec) != httpx.CodeUnauthorized {
 		t.Fatalf("no keys configured: %d", rec.Code)
 	}
 }
@@ -428,8 +500,8 @@ func TestOwnershipAndNotFound(t *testing.T) {
 	if r := e.do("GET", "/v1/extractions?limit=0", "", nil); r.Code != 400 {
 		t.Fatalf("limit=0 %d", r.Code)
 	}
-	if r := e.do("DELETE", "/v1/extractions/"+jobID, "", nil); r.Code != 405 || r.Header().Get("Allow") != "GET" {
-		t.Fatalf("DELETE %d allow %q", r.Code, r.Header().Get("Allow"))
+	if r := e.do("PUT", "/v1/extractions/"+jobID, "", nil); r.Code != 405 || r.Header().Get("Allow") != "GET, DELETE" {
+		t.Fatalf("PUT %d allow %q", r.Code, r.Header().Get("Allow"))
 	}
 	if r := e.do("GET", "/v1/extractions/"+jobID+"/nope", "", nil); r.Code != 404 || errCode(t, r) != httpx.CodeNotFound {
 		t.Fatalf("unknown subpath %d", r.Code)
@@ -531,7 +603,7 @@ func TestLeaseMessagesValidate(t *testing.T) {
 	ps := PendingSource{
 		Source: Source{ID: "0a1b2c3d-0000-4000-8000-0000000000aa", JobID: "0a1b2c3d-0000-4000-8000-0000000000bb",
 			SubmittedURL: "https://example.com/", NormalizedURL: "https://example.com/", Attempts: 2, MaxAttempts: 3},
-		Job: Job{ID: "0a1b2c3d-0000-4000-8000-0000000000bb", APIKeyID: "k1", Profile: "auto", RenderMode: "auto", CreatedAt: now},
+		Job: Job{ID: "0a1b2c3d-0000-4000-8000-0000000000bb", Owner: "key:k1", APIKeyID: "k1", Profile: "auto", RenderMode: "auto", CreatedAt: now},
 	}
 	d := svc.decideLease(ps, now)
 	if !d.Retry || d.NextAttemptAt.Before(now.Add(96*time.Second)) || d.NextAttemptAt.After(now.Add(144*time.Second)) {

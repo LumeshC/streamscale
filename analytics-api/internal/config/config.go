@@ -45,6 +45,18 @@ type Config struct {
 	// Extraction (Phase 7). Writes go through a separate pool; the metrics
 	// routes keep the read-only pool above.
 	Extraction Extraction
+
+	// Auth (Phase 8): local accounts and sessions for the extraction routes.
+	Auth Auth
+}
+
+// Auth holds Phase 8 session and sign-in settings.
+type Auth struct {
+	CookieSecure     bool
+	SessionTTL       time.Duration
+	SessionIdle      time.Duration
+	LoginMaxFailures int
+	LoginWindow      time.Duration
 }
 
 // Extraction holds Phase 7 settings for the /v1/extractions routes.
@@ -135,6 +147,17 @@ func Load() (Config, error) {
 	}
 	if err := c.Extraction.validate(); err != nil {
 		return Config{}, err
+	}
+	c.Auth = Auth{
+		CookieSecure:     envcfg.String("API_COOKIE_SECURE", "true") != "false",
+		SessionTTL:       time.Duration(envcfg.Int("API_SESSION_TTL_H", 12)) * time.Hour,
+		SessionIdle:      time.Duration(envcfg.Int("API_SESSION_IDLE_MIN", 120)) * time.Minute,
+		LoginMaxFailures: envcfg.Int("API_LOGIN_MAX_FAILURES", 5),
+		LoginWindow:      time.Duration(envcfg.Int("API_LOGIN_WINDOW_MIN", 15)) * time.Minute,
+	}
+	if c.Auth.SessionTTL <= 0 || c.Auth.SessionIdle <= 0 || c.Auth.SessionIdle > c.Auth.SessionTTL ||
+		c.Auth.LoginMaxFailures < 1 || c.Auth.LoginWindow <= 0 {
+		return Config{}, fmt.Errorf("API_SESSION_* / API_LOGIN_* settings are invalid (idle must be <= TTL)")
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

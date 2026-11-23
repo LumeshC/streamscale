@@ -28,6 +28,18 @@ from .storage import ObjectStore, object_prefix
 log = logging.getLogger("extraction-worker")
 
 INLINE_TEXT_LIMIT = 64 * 1024
+SEARCH_TEXT_BYTES = 256 * 1024  # matches extraction_results_search_text_len
+
+
+def search_text(title: str | None, text: str) -> str:
+    """Title + text for full-text search, capped on a UTF-8 boundary (NUL removed: PostgreSQL rejects it)."""
+    s = ((title or "") + "\n" + text).replace("\x00", " ")
+    b = s.encode()
+    if len(b) <= SEARCH_TEXT_BYTES:
+        return s
+    return b[:SEARCH_TEXT_BYTES].decode(errors="ignore")
+
+
 # JSON paging needs the worker's fetch layer; parsing is depth-checked and size-capped.
 IN_PROCESS_TYPES = frozenset({"rest_api"})
 EXCERPT_CHARS = 4096
@@ -447,6 +459,7 @@ class Worker:
             extracted_at=extracted_at,
             final_url=p.final_url,
             links=[(ln.url, ln.text, ln.rel, ln.kind) for ln in out.links],
+            search_text=search_text(out.title, text),
         )
         self.db.persist_success(
             doc["source_id"], attempt, self.cfg.worker_id, fields, self._attempt_fields(msg, a, "succeeded")

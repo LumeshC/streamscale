@@ -4,7 +4,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"log/slog"
 	"math"
 	"math/big"
@@ -38,23 +37,27 @@ type Options struct {
 	Now             func() time.Time
 	OpenAPI         []byte // served at GET /openapi.yaml
 	Anomaly         anomaly.Options
-	// Extraction (Phase 7) mounts the /v1/extractions routes; nil = not mounted.
-	Extraction *extraction.Handler
+	// MethodRoutes are the method-qualified /v1 routes (Phase 7 extraction,
+	// Phase 8 auth and search). Empty = not mounted.
+	MethodRoutes []httpx.MethodRoute
+	// SkipTimeout exempts long downloads from the global request deadline.
+	SkipTimeout func(*http.Request) bool
 }
 
 // API holds handler dependencies.
 type API struct {
-	repo       repo.Repository
-	live       live.Source
-	lag        kafkalag.Source
-	log        *slog.Logger
-	defRange   time.Duration
-	maxRange   time.Duration
-	latencyMax time.Duration
-	now        func() time.Time
-	openapi    []byte
-	anomaly    anomaly.Options
-	extraction *extraction.Handler
+	repo         repo.Repository
+	live         live.Source
+	lag          kafkalag.Source
+	log          *slog.Logger
+	defRange     time.Duration
+	maxRange     time.Duration
+	latencyMax   time.Duration
+	now          func() time.Time
+	openapi      []byte
+	anomaly      anomaly.Options
+	methodRoutes []httpx.MethodRoute
+	skipTimeout  func(*http.Request) bool
 }
 
 func New(o Options) *API {
@@ -83,7 +86,8 @@ func New(o Options) *API {
 		repo: o.Repo, live: o.Live, lag: o.Lag, log: o.Log, latencyMax: o.LatencyMaxRange,
 		defRange: o.DefaultRange, maxRange: o.MaxRange,
 		now: o.Now, openapi: o.OpenAPI, anomaly: o.Anomaly,
-		extraction: o.Extraction,
+		methodRoutes: o.MethodRoutes,
+		skipTimeout:  o.SkipTimeout,
 	}
 }
 

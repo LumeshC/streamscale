@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -110,6 +111,23 @@ func main() {
 			code = 400
 		}
 		w.WriteHeader(code)
+	})
+	// /flaky/{token}: 404 on the first request for a token, then a real page
+	// (lets the e2e test that a retried failed source succeeds).
+	var flakyMu sync.Mutex
+	flakySeen := map[string]bool{}
+	mux.HandleFunc("/flaky/", func(w http.ResponseWriter, r *http.Request) {
+		flakyMu.Lock()
+		seen := flakySeen[r.URL.Path]
+		flakySeen[r.URL.Path] = true
+		flakyMu.Unlock()
+		if !seen {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><head><title>Flaky Fixture</title></head><body><p>Recovered after a retry: "+
+			"the glacier survey found thinning ice along the northern ridge.</p></body></html>")
 	})
 	mux.HandleFunc("/hits", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, hits.Load())

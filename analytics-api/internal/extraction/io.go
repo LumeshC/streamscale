@@ -58,6 +58,7 @@ var ErrObjectNotFound = errors.New("object not found")
 // Objects reads stored artifacts.
 type Objects interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+	DeletePrefix(ctx context.Context, prefix string) error
 	Size(ctx context.Context, key string) (int64, error)
 	Ping(ctx context.Context) error
 }
@@ -112,6 +113,40 @@ func (s *S3Objects) Get(ctx context.Context, key string) (io.ReadCloser, int64, 
 		return nil, 0, err
 	}
 	return obj, size, nil
+}
+
+// DeletePrefix removes every object under prefix (Phase 8 job deletion).
+func (s *S3Objects) DeletePrefix(ctx context.Context, prefix string) error {
+	objs := s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	keys := make(chan minio.ObjectInfo)
+	var listErr error
+	go func() {
+		defer close(keys)
+		for o := range objs {
+			if o.Err != nil {
+				listErr = o.Err // a partial listing must not look like a complete delete
+				return
+			}
+			select {
+			case keys <- o:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var rmErr error
+	for e := range s.c.RemoveObjects(ctx, s.bucket, keys, minio.RemoveObjectsOptions{}) {
+		if e.Err != nil && rmErr == nil {
+			rmErr = e.Err
+		}
+	}
+	if listErr != nil {
+		return listErr
+	}
+	if rmErr != nil {
+		return rmErr
+	}
+	return ctx.Err()
 }
 
 func (s *S3Objects) Ping(ctx context.Context) error {

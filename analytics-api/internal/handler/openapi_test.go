@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/LumeshC/streamscale/analytics-api/api"
+	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 )
 
@@ -58,8 +59,10 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		t.Fatalf("openapi version %q", doc.OpenAPI)
 	}
 
+	authSvc := &auth.Service{}
+	mroutes := append((&extraction.Handler{Auth: authSvc}).Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI,
-		Extraction: &extraction.Handler{Keys: &extraction.Keys{}}})
+		MethodRoutes: mroutes})
 	var routes, specPaths []string
 	for _, r := range a.Routes() {
 		routes = append(routes, r.Path)
@@ -68,11 +71,11 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	// Extraction routes are method-qualified: compare (METHOD path) pairs and
 	// require an operationId and a documented success response.
 	var extRoutes, extSpec []string
-	for _, r := range a.ExtractionRoutes() {
+	for _, r := range a.MethodRoutes() {
 		extRoutes = append(extRoutes, r.Method+" "+r.Path)
 	}
 	for p, ops := range doc.Paths {
-		if !strings.HasPrefix(p, "/v1/extractions") {
+		if !strings.HasPrefix(p, "/v1/") {
 			continue
 		}
 		for m, op := range ops {
@@ -83,12 +86,16 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 			if op.OperationID == "" {
 				t.Errorf("%s %s: missing operationId", m, p)
 			}
-			_, ok200 := op.Responses["200"]
-			_, ok202 := op.Responses["202"]
-			if !ok200 && !ok202 {
+			success := false
+			for _, code := range []string{"200", "201", "202", "204"} {
+				if _, ok := op.Responses[code]; ok {
+					success = true
+				}
+			}
+			if !success {
 				t.Errorf("%s %s: missing success response", m, p)
 			}
-			if _, ok := op.Responses["401"]; !ok {
+			if _, ok := op.Responses["401"]; !ok && p != "/v1/auth/login" {
 				t.Errorf("%s %s: missing 401 response", m, p)
 			}
 		}
@@ -100,7 +107,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	}
 
 	for p, ops := range doc.Paths {
-		if strings.HasPrefix(p, "/v1/extractions") {
+		if strings.HasPrefix(p, "/v1/") {
 			continue
 		}
 		specPaths = append(specPaths, p)
@@ -119,7 +126,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 
 	h := a.Router(slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
 	for p, ops := range doc.Paths {
-		if strings.HasPrefix(p, "/v1/extractions") {
+		if strings.HasPrefix(p, "/v1/") {
 			continue
 		}
 		var names []string

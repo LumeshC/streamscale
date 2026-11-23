@@ -232,3 +232,23 @@ def test_retry_delay_schedule() -> None:
         assert base * 0.8 <= d <= base * 1.2
     assert retry_delay_s(4, 30, 600, None) <= 720
     assert retry_delay_s(1, 30, 600, 9999) == 600
+
+
+def test_search_text_capped_on_utf8_boundary() -> None:
+    from streamscale_extraction.worker import SEARCH_TEXT_BYTES, search_text
+
+    assert search_text("Title", "body") == "Title\nbody"
+    assert "\x00" not in search_text(None, "a\x00b")
+    big = search_text("T", "é" * SEARCH_TEXT_BYTES)
+    assert len(big.encode()) <= SEARCH_TEXT_BYTES
+    big.encode().decode()  # still valid UTF-8
+
+
+def test_success_persists_search_text(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("news.html"), headers={"content-type": "text/html"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    _, fields = harness.db.results[doc["source_id"]]
+    assert fields.search_text.startswith("Rivers Rise After Record Rain")
+    assert "Record rainfall over the weekend" in fields.search_text

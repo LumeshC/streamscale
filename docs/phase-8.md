@@ -1,0 +1,128 @@
+# Phase 8 — Unified API and Dashboard Integration
+
+Spec and decisions: [docs/specs/phase-8-spec.md](specs/phase-8-spec.md).
+Status: **8.1 (backend) implemented**; 8.2 (dashboard) and 8.3 (hardening) follow.
+
+## Accounts and sign-in (decision D1)
+
+- **Local accounts** in PostgreSQL (`users`). Passwords are hashed with Argon2id
+  (m = 19 MiB, t = 2, p = 1, random salt, PHC string) and must be at least 12
+  characters. There is no self-service sign-up: an operator creates accounts.
+
+  ```bash
+  make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password
+  make list-users
+  ```
+
+  `streamscale-admin` ships in the API image (`create-user`, `disable-user`,
+  `enable-user`, `list-users`). Passwords come from a hidden prompt or stdin, never
+  from command-line arguments. Disabling a user ends their sessions and stops their
+  keys.
+- **Sessions:** `POST /v1/auth/login` sets `ss_session` (HttpOnly, SameSite=Lax,
+  Secure unless `API_COOKIE_SECURE=false`) and returns a CSRF token, also set in the
+  readable `ss_csrf` cookie.
+  - Only SHA-256 hashes of session and CSRF tokens are stored.
+  - Lifetime is 12 h absolute and 2 h idle; the idle window slides at most once a
+    minute.
+  - Logout deletes the session; expired sessions are cleaned up every 10 minutes.
+- **CSRF:** session-authenticated `POST`/`DELETE` requests must send
+  `X-CSRF-Token`; otherwise `403 csrf_failed`. Bearer requests are exempt (no
+  ambient credentials).
+- **Sign-in failures:**
+  - Wrong password and unknown email return the same `401` with the same message,
+    and take the same time (an unknown email is checked against a dummy hash).
+  - After 5 failures for an email within 15 minutes: `429` (Redis, with an
+    in-process fallback).
+- **API keys:**
+  - **Per-user keys** (`ssk_…`) come from `POST /v1/auth/keys`. The token is shown
+    once; only its hash and a 12-character prefix are stored. Keys can be revoked.
+  - **Phase 7 `EXTRACTION_API_KEYS`** keep working as service principals (`key:<id>`).
+
+## Ownership
+
+Every job belongs to a principal: `user:<uuid>` (session or that user's keys) or
+`key:<id>` (service key). Every extraction route, search and export is scoped to it;
+another principal gets `404`. Migration 0006 backfilled existing jobs to
+`key:<api_key_id>`, so Phase 7 clients keep seeing exactly their own jobs.
+Idempotency keys are scoped per owner.
+
+## Endpoints (decisions D2, D4)
+
+The browser calls `/api/v1/...`; nginx and Vite strip `/api`.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/auth/login` · `/v1/auth/logout` | |
+| GET | `/v1/auth/me` | |
+| GET, POST | `/v1/auth/keys` | `POST` returns the token once |
+| DELETE | `/v1/auth/keys/{key_id}` | |
+| POST | `/v1/extractions` | 1–100 URLs (single and batch); returns `202` immediately |
+| GET | `/v1/extractions` | filters `status`, `created_from`, `created_to`; keyset cursor |
+| GET | `/v1/extractions/{id}` | job + sources |
+| DELETE | `/v1/extractions/{id}` | cancel + permanent delete (D3), `202` |
+| GET | `/v1/extractions/{id}/result` | per-source summaries |
+| POST | `/v1/extractions/{id}/retry` | failed sources only; `409 nothing_to_retry` / `retry_limit` |
+| GET | `/v1/extractions/{id}/download?format=json\|csv` | export |
+| GET | `/v1/extractions/{id}/sources/{sid}/result` · `/artifacts/{name}` | unchanged |
+| GET | `/v1/search?q=` | full-text search over your results |
+
+`/health`, `/metrics/*`, `/errors`, `/anomalies` and `/openapi.yaml` are unchanged and
+unauthenticated (D2).
+
+## Delete (decision D3)
+
+1. `DELETE` → `202`. The job becomes `deleting` and its sources `cancelled`; it
+   disappears from every read and from search at once. Workers can no longer claim
+   its sources, and an in-flight worker's guarded write fails, so its result is
+   dropped.
+2. The sweeper purges the job once no source holds a live lease: it deletes the
+   object prefix `extraction/v1/{job_id}/`, then the rows (cascade), then the prefix
+   again to catch late writes. The e2e verifies that both rows and objects are gone.
+
+## Retry
+
+Failed sources get `EXTRACTION_MAX_ATTEMPTS` more attempts (at most 10 in total). They
+are committed as `pending_dispatch` **before** attempt n+1 is published, then marked
+`queued`. If publishing fails, the sweeper re-dispatches them with the correct attempt
+number.
+
+The e2e found two bugs that are now fixed:
+- **Retry race:** publishing before the commit let the worker discard the message
+  while the row still said `failed`.
+- **Wrong attempt number:** the sweeper always re-dispatched with attempt 1.
+
+## Search
+
+PostgreSQL full-text search (`simple` configuration, web-search syntax) over
+`extraction_results.search_tsv`, using a GIN index. The worker writes the title plus
+up to 256 KiB of text in the same transaction as the result. Snippets come from
+`ts_headline`, with matches between `[[` and `]]` (plain text; the dashboard renders
+them without HTML). Results are owner-scoped, exclude deleted jobs, are ranked by
+`ts_rank`, and stop at 500 (offset cursor). This is not semantic search.
+
+## Export
+
+- `format=json`: every source with its full `extraction-result/1` document.
+- `format=csv`: one row per source. Cells that start with `= + - @ tab CR` are
+  prefixed with `'` to prevent spreadsheet formula injection.
+
+Both are attachments with `nosniff`, and both have the long-download time budget.
+
+## Configuration
+
+| Variable | Default |
+|---|---|
+| `API_COOKIE_SECURE` | `true` (Compose: `false` for http://localhost) |
+| `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
+| `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
+
+## Tests (8.1)
+
+| Suite | Covers |
+|---|---|
+| `internal/auth` | Argon2id hash/verify, malformed hashes, length policy; env keys; login and cookie flags; no tokens or passwords logged; identical failure messages; throttling and window reset; disabled users; idle and absolute session expiry with sliding; CSRF (missing, forged, valid, safe methods, Bearer exempt); per-user keys (shown once, listing without secrets, use, revoke, service keys forbidden); logout |
+| `internal/extraction` | Phase 7 suite on the new principal model, plus list filters, result summary, retry (409s, attempt n+1, validation, ownership), retry with Kafka down + sweeper attempt number, delete (ownership, hidden, idempotent), CSV injection guard and JSON export, search (paging, validation, scoping, auth) |
+| OpenAPI sync | every `/v1` operation documented, with success and 401 responses; spec validates |
+| worker | search text written and capped on a UTF-8 boundary; DB integration: a persisted result is full-text searchable |
+| e2e | new Phase 8 subtest (two users plus a service key): CSRF, ownership, search scoping, retry recovering a failed source on attempt 2, exports, per-user key, permanent delete of rows and objects, logout; plus every Phase 7 subtest |
+| migrations | 0006 on a v4 database with data and concurrent migrators; on the live database (3 jobs backfilled to `key:local`) |

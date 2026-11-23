@@ -1,6 +1,6 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -124,6 +124,15 @@ worker-test-integration: worker-image
 	docker run --rm -v $(CURDIR):/repo -v /var/run/docker.sock:/var/run/docker.sock \
 		-e TESTCONTAINERS_RYUK_DISABLED=true -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
 		--add-host=host.docker.internal:host-gateway $(WORKER_TEST_IMAGE) pytest -q -m integration tests/integration
+
+# Phase 8: create a dashboard account (prompts for the password; never pass it as an argument).
+#   make create-user EMAIL=ada@example.com [ROLE=admin]
+create-user:
+	@test -n "$(EMAIL)" || (echo "usage: make create-user EMAIL=you@example.com [ROLE=admin|user]" && exit 2)
+	$(COMPOSE) exec $(shell [ -t 0 ] || echo -T) analytics-api streamscale-admin create-user --email "$(EMAIL)" --role "$(or $(ROLE),user)"
+
+list-users:
+	$(COMPOSE) exec -T analytics-api streamscale-admin list-users
 
 # Prints a new extraction API key and the EXTRACTION_API_KEYS line (sha256 hash only) for .env.
 extraction-key:

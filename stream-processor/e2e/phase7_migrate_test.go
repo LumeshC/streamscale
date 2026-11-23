@@ -48,7 +48,8 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		DROP TABLE extracted_links, extraction_results, extraction_attempts, extraction_sources, extraction_jobs;
 		DROP FUNCTION extraction_recompute_job(UUID);
-		DELETE FROM schema_migrations WHERE version = 5;
+		DROP TABLE api_keys, sessions, users;
+		DELETE FROM schema_migrations WHERE version >= 5;
 		INSERT INTO events (event_id, event_type, user_id, ts, region)
 		VALUES ('11111111-1111-4111-8111-111111111111','LOGIN','22222222-2222-4222-8222-222222222222', now(), 'us-east-1');`); err != nil {
 		t.Fatalf("downgrade to v4: %v", err)
@@ -82,8 +83,8 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), max(version) FROM schema_migrations`).Scan(&versions, &maxV); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 5 || maxV != 5 {
-		t.Fatalf("schema_migrations: %d rows, max %d; want 5 rows, max 5", versions, maxV)
+	if versions != 6 || maxV != 6 {
+		t.Fatalf("schema_migrations: %d rows, max %d; want 6 rows, max 6", versions, maxV)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events); err != nil {
 		t.Fatal(err)

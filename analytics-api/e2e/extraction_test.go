@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/handler"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
@@ -67,6 +68,8 @@ type xenv struct {
 	pgIP     string
 	// startWorker adds another worker replica to the consumer group.
 	startWorker func() testcontainers.Container
+	auth        *auth.Service
+	mc          *minio.Client
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -308,7 +311,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	t.Cleanup(rw.Close)
 	sum := sha256.Sum256([]byte(e2eKey))
-	keys, _ := extraction.ParseKeys("e2e:" + hex.EncodeToString(sum[:]))
+	envKeys, _ := auth.ParseEnvKeys("e2e:" + hex.EncodeToString(sum[:]))
 	pub0 := extraction.NewKafkaPublisher(brokers, 5*time.Second)
 	t.Cleanup(func() { _ = pub0.Close() })
 	objects, err := extraction.NewS3Objects(objEndpoint, "us-east-1", s3Bucket, s3User, s3Secret, false, true)
@@ -316,7 +319,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := &extraction.Service{Store: extraction.NewPostgres(rw), Publisher: pub0, Log: log,
+	svc := &extraction.Service{Store: extraction.NewPostgres(rw), Publisher: pub0, Objects: objects, Log: log,
 		Settings: extraction.Settings{MaxAttempts: 3, RetryBase: time.Second, RetryMax: 2 * time.Second,
 			SweepInterval: time.Second, DispatchGrace: 2 * time.Second,
 			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
@@ -324,14 +327,19 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	sweepCtx, stopSweep := context.WithCancel(context.Background())
 	t.Cleanup(stopSweep)
 	go svc.RunSweeper(sweepCtx, extraction.NewPostgres(rw))
-	eh := &extraction.Handler{Service: svc, Keys: keys, Limiter: extraction.NoLimit{}, Objects: objects,
+	authSvc := &auth.Service{Store: auth.NewPostgres(rw), Env: envKeys, Log: log,
+		Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
+		Settings: auth.Settings{CookieSecure: false, SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}
+	eh := &extraction.Handler{Service: svc, Auth: authSvc, Limiter: extraction.NoLimit{}, Objects: objects,
 		Policy: netguard.DefaultPolicy(), MaxURLsPerJob: 100, ArtifactTimeout: 30 * time.Second, Log: log}
-	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), Extraction: eh, Log: log})
+	routes := append(eh.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
+	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes,
+		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
 	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
-		pgIP: pgIP, startWorker: startWorker}
+		pgIP: pgIP, startWorker: startWorker, auth: authSvc, mc: mc}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -680,8 +688,8 @@ func TestExtractionPipeline(t *testing.T) {
 		seed := func(status string, attempts int, expiredLease bool) (jobID, sourceID string) {
 			err := e.pool.QueryRow(ctx, `
 				WITH j AS (
-					INSERT INTO extraction_jobs (job_id, api_key_id, request_hash, status, profile, render_mode, source_count, created_at)
-					VALUES (gen_random_uuid(), 'e2e', 'seeded', 'queued', 'auto', 'auto', 1, now() - interval '1 minute')
+					INSERT INTO extraction_jobs (job_id, owner, api_key_id, request_hash, status, profile, render_mode, source_count, created_at)
+					VALUES (gen_random_uuid(), 'key:e2e', 'e2e', 'seeded', 'queued', 'auto', 'auto', 1, now() - interval '1 minute')
 					RETURNING job_id)
 				INSERT INTO extraction_sources (source_id, job_id, position, submitted_url, normalized_url, status,
 					attempts, max_attempts, lease_owner, lease_expires_at, updated_at)
@@ -826,6 +834,8 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 			t.Errorf("renderer isolation (uid capEff capBnd no-sandbox direct): %q", b)
 		}
 	})
+
+	phase8Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

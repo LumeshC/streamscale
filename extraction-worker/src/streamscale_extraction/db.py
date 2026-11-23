@@ -45,6 +45,7 @@ class ResultFields:
     extracted_at: datetime
     final_url: str
     links: list[tuple[str, str | None, str | None, str]]
+    search_text: str = ""  # title + text, capped at SEARCH_TEXT_BYTES (Phase 8 full-text search)
 
 
 @dataclass
@@ -201,10 +202,11 @@ class DB:
                            source_type, content_type, profile, title, text_excerpt, text_length, structured_data,
                            metadata, warnings, link_count, content_hash, bytes_fetched, raw_object_key,
                            result_object_key, text_object_key, structured_object_key, connector_name,
-                           connector_version, extracted_at)
+                           connector_version, extracted_at, search_text, search_tsv)
                        VALUES (%(s)s, %(j)s, %(a)s, 'extraction-result/1', %(status)s, %(st)s, %(ct)s, %(profile)s,
                            %(title)s, %(excerpt)s, %(tlen)s, %(sd)s, %(meta)s, %(warn)s, %(lc)s, %(hash)s, %(bytes)s,
-                           %(raw)s, %(res)s, %(txt)s, %(sobj)s, %(cn)s, %(cv)s, %(at)s)
+                           %(raw)s, %(res)s, %(txt)s, %(sobj)s, %(cn)s, %(cv)s, %(at)s,
+                           %(search)s, to_tsvector('simple', %(search)s))
                        ON CONFLICT (source_id) DO UPDATE SET
                            attempt = EXCLUDED.attempt, status = EXCLUDED.status, source_type = EXCLUDED.source_type,
                            content_type = EXCLUDED.content_type, profile = EXCLUDED.profile, title = EXCLUDED.title,
@@ -216,7 +218,8 @@ class DB:
                            text_object_key = EXCLUDED.text_object_key,
                            structured_object_key = EXCLUDED.structured_object_key,
                            connector_name = EXCLUDED.connector_name, connector_version = EXCLUDED.connector_version,
-                           extracted_at = EXCLUDED.extracted_at
+                           extracted_at = EXCLUDED.extracted_at,
+                           search_text = EXCLUDED.search_text, search_tsv = EXCLUDED.search_tsv
                        WHERE EXCLUDED.attempt >= extraction_results.attempt""",
                     {
                         "s": source_id,
@@ -242,6 +245,7 @@ class DB:
                         "cn": r.connector_name,
                         "cv": r.connector_version,
                         "at": r.extracted_at,
+                        "search": r.search_text,
                     },
                 )
                 self._c().execute("DELETE FROM extracted_links WHERE source_id = %s", (source_id,))

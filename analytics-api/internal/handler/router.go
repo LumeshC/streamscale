@@ -3,9 +3,9 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 )
 
@@ -34,14 +34,8 @@ func (a *API) Routes() []Route {
 	}
 }
 
-// ExtractionRoutes lists the mounted /v1/extractions operations (empty if
-// extraction is not configured).
-func (a *API) ExtractionRoutes() []extraction.Route {
-	if a.extraction == nil {
-		return nil
-	}
-	return a.extraction.Routes()
-}
+// MethodRoutes lists the mounted method-qualified /v1 operations.
+func (a *API) MethodRoutes() []httpx.MethodRoute { return a.methodRoutes }
 
 // Router builds the full handler: routes + JSON 404/405 + middleware.
 func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
@@ -49,18 +43,53 @@ func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 	for _, rt := range a.Routes() {
 		mux.Handle(rt.Path, getOnly(rt.Handler))
 	}
-	var skip func(*http.Request) bool
-	if a.extraction != nil {
-		// Method-qualified routes; the read-only routes above are unchanged.
-		a.extraction.Register(mux)
-		skip = extraction.IsArtifactRequest
+	// Method-qualified /v1 routes; the read-only routes above are unchanged.
+	methods := map[string][]string{}
+	for _, rt := range a.methodRoutes {
+		mux.Handle(rt.Method+" "+rt.Path, rt.Handler)
+		if rt.Method == http.MethodGet {
+			mux.Handle(http.MethodHead+" "+rt.Path, rt.Handler)
+		}
+		methods[rt.Path] = append(methods[rt.Path], rt.Method)
+	}
+	if len(a.methodRoutes) > 0 {
+		mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+			for path, ms := range methods {
+				if templateMatch(path, r.URL.Path) {
+					w.Header().Set("Allow", strings.Join(ms, ", "))
+					httpx.WriteError(w, r, httpx.NewError(http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed,
+						r.Method+" is not allowed on this resource"))
+					return
+				}
+			}
+			httpx.WriteError(w, r, httpx.NotFound("no route for "+r.URL.Path))
+		})
 	}
 	// Exact-match fallback so unknown paths get the JSON error envelope
 	// instead of net/http's plain-text 404.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route for "+r.URL.Path))
 	})
-	return httpx.ChainSkipTimeout(mux, log, timeout, skip)
+	return httpx.ChainSkipTimeout(mux, log, timeout, a.skipTimeout)
+}
+
+func templateMatch(tmpl, path string) bool {
+	ts, ps := strings.Split(tmpl, "/"), strings.Split(path, "/")
+	if len(ts) != len(ps) {
+		return false
+	}
+	for i := range ts {
+		if strings.HasPrefix(ts[i], "{") {
+			if ps[i] == "" {
+				return false
+			}
+			continue
+		}
+		if ts[i] != ps[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func getOnly(h http.HandlerFunc) http.Handler {

@@ -3,6 +3,7 @@ package extraction
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -31,6 +32,7 @@ type Settings struct {
 type Service struct {
 	Store     Store
 	Publisher Publisher // nil when Kafka is disabled: sources stay pending_dispatch
+	Objects   Objects   // nil when S3 is not configured: purge deletes rows only
 	Settings  Settings
 	Log       *slog.Logger
 	Now       func() time.Time
@@ -62,10 +64,12 @@ type SubmitResult struct {
 // Submit persists the job and sources, then dispatches them. A Kafka failure
 // after the commit is not a client error: sources stay pending_dispatch and
 // the sweeper dispatches them later.
-func (s *Service) Submit(ctx context.Context, keyID, requestID string, sub *Submission) (*SubmitResult, error) {
+// Submit persists the job for owner (a principal ID) and dispatches it.
+// credential records which key/session submitted it (audit, Kafka api_key_id).
+func (s *Service) Submit(ctx context.Context, owner, credential, requestID string, sub *Submission) (*SubmitResult, error) {
 	now := s.now()
 	job := Job{
-		ID: s.newID(), APIKeyID: keyID, IdempotencyKey: sub.IdempotencyKey, RequestHash: sub.RequestHash,
+		ID: s.newID(), Owner: owner, APIKeyID: credential, IdempotencyKey: sub.IdempotencyKey, RequestHash: sub.RequestHash,
 		Status: contract.JobQueued, Profile: sub.Profile, RenderMode: sub.RenderMode, Options: sub.Options,
 		SourceCount: len(sub.URLs), RequestID: requestID, CreatedAt: now, UpdatedAt: now,
 	}
@@ -85,7 +89,7 @@ func (s *Service) Submit(ctx context.Context, keyID, requestID string, sub *Subm
 		if existing.RequestHash != sub.RequestHash {
 			return &SubmitResult{Conflict: true}, nil
 		}
-		j, srcs, err := s.Store.GetJob(ctx, keyID, existing.ID)
+		j, srcs, err := s.Store.GetJob(ctx, owner, existing.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -229,15 +233,58 @@ type Sweeper interface {
 		publish func(context.Context, []Outgoing) error) (int, error)
 }
 
-// SweepOnce runs one leader-elected sweep (H6). Returns counts handled.
-func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recovered int, err error) {
+// Retry re-queues failed sources (all, or sourceIDs) with a fresh attempt budget.
+func (s *Service) Retry(ctx context.Context, owner, jobID string, sourceIDs []string) (*Job, []Source, error) {
 	if s.Publisher == nil {
-		return 0, 0, nil
+		return nil, nil, errors.New("dispatch is unavailable (Kafka disabled)")
 	}
+	job, retried, err := s.Store.Retry(ctx, owner, jobID, sourceIDs, s.Settings.MaxAttempts)
+	if err != nil {
+		return nil, nil, err
+	}
+	msgs := make([]Outgoing, len(retried))
+	ids := make([]string, len(retried))
+	for i, src := range retried {
+		msgs[i] = s.jobMessage(*job, src, src.Attempts+1, nil, nil)
+		ids[i] = src.ID
+	}
+	if err := s.Publisher.Publish(ctx, msgs); err != nil {
+		// Committed as pending_dispatch: the sweeper re-dispatches after the grace period.
+		s.Log.Warn("retry dispatch failed; sweeper will retry", "job_id", jobID, "sources", len(ids), "err", err)
+	} else if err := s.Store.MarkDispatched(ctx, ids, s.now()); err != nil {
+		s.Log.Warn("mark dispatched failed", "job_id", jobID, "err", err)
+	}
+	return s.Store.GetJob(ctx, owner, jobID)
+}
+
+// Purger deletes jobs marked deleting (Phase 8).
+type Purger interface {
+	SweepDeleted(ctx context.Context, limit int, deleteObjects func(context.Context, string) error) (int, error)
+}
+
+// SweepOnce runs one leader-elected sweep (H6, plus Phase 8 purge). Returns counts handled.
+func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recovered int, err error) {
 	_, err = sw.WithLeaderLock(ctx, func(ctx context.Context) error {
+		if pg, ok := sw.(Purger); ok {
+			var del func(context.Context, string) error
+			if s.Objects != nil {
+				del = s.Objects.DeletePrefix
+			}
+			n, err := pg.SweepDeleted(ctx, 20, del)
+			if n > 0 {
+				s.Log.Info("extraction jobs purged", "jobs", n)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if s.Publisher == nil {
+			return nil
+		}
 		for {
 			n, err := sw.SweepPendingDispatch(ctx, s.Settings.DispatchGrace, 100,
-				func(ps PendingSource) Outgoing { return s.jobMessage(ps.Job, ps.Source, 1, nil, nil) },
+				// attempts+1: 1 for new submissions, n+1 for retried sources.
+				func(ps PendingSource) Outgoing { return s.jobMessage(ps.Job, ps.Source, ps.Attempts+1, nil, nil) },
 				s.Publisher.Publish)
 			dispatched += n
 			if err != nil || n < 100 {

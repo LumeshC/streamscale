@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
 	"github.com/LumeshC/streamscale/pkg/netguard"
@@ -25,10 +25,15 @@ const (
 	excerptLimit    = 4096
 )
 
-// Handler serves /v1/extractions.
+// Authorizer authenticates requests (auth.Service) and puts the principal in the context.
+type Authorizer interface {
+	Require(h http.HandlerFunc) http.HandlerFunc
+}
+
+// Handler serves /v1/extractions and /v1/search.
 type Handler struct {
 	Service         *Service
-	Keys            *Keys
+	Auth            Authorizer
 	Limiter         SubmitLimiter
 	Objects         Objects // nil when S3 is not configured
 	Policy          netguard.Policy
@@ -37,72 +42,33 @@ type Handler struct {
 	Log             *slog.Logger
 }
 
-// Route is a method-qualified route (for the router and the OpenAPI sync test).
-type Route struct {
-	Method  string
-	Path    string // OpenAPI-style path template
-	Handler http.HandlerFunc
-}
-
-// Routes lists every extraction operation.
-func (h *Handler) Routes() []Route {
-	return []Route{
-		{http.MethodPost, "/v1/extractions", h.Keys.RequireKey(h.submit)},
-		{http.MethodGet, "/v1/extractions", h.Keys.RequireKey(h.list)},
-		{http.MethodGet, "/v1/extractions/{job_id}", h.Keys.RequireKey(h.getJob)},
-		{http.MethodGet, "/v1/extractions/{job_id}/sources/{source_id}/result", h.Keys.RequireKey(h.getResult)},
-		{http.MethodGet, "/v1/extractions/{job_id}/sources/{source_id}/artifacts/{name}", h.Keys.RequireKey(h.getArtifact)},
+// Routes lists every extraction operation (all require a principal).
+func (h *Handler) Routes() []httpx.MethodRoute {
+	r := h.Auth.Require
+	return []httpx.MethodRoute{
+		{Method: http.MethodPost, Path: "/v1/extractions", Handler: r(h.submit)},
+		{Method: http.MethodGet, Path: "/v1/extractions", Handler: r(h.list)},
+		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}", Handler: r(h.getJob)},
+		{Method: http.MethodDelete, Path: "/v1/extractions/{job_id}", Handler: r(h.deleteJob)},
+		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/result", Handler: r(h.jobResult)},
+		{Method: http.MethodPost, Path: "/v1/extractions/{job_id}/retry", Handler: r(h.retry)},
+		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/download", Handler: r(h.download)},
+		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/sources/{source_id}/result", Handler: r(h.getResult)},
+		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/sources/{source_id}/artifacts/{name}", Handler: r(h.getArtifact)},
+		{Method: http.MethodGet, Path: "/v1/search", Handler: r(h.search)},
 	}
 }
 
-var artifactPath = regexp.MustCompile(`^/v1/extractions/[^/]+/sources/[^/]+/artifacts/[^/]+$`)
+var longRunning = regexp.MustCompile(`^/v1/extractions/[^/]+/(sources/[^/]+/artifacts/[^/]+|download)$`)
 
-// IsArtifactRequest exempts downloads from the global request deadline; the
-// artifact handler applies ArtifactTimeout itself.
-func IsArtifactRequest(r *http.Request) bool { return artifactPath.MatchString(r.URL.Path) }
+// IsArtifactRequest exempts downloads (artifacts and job exports) from the
+// global request deadline; those handlers apply ArtifactTimeout themselves.
+func IsArtifactRequest(r *http.Request) bool { return longRunning.MatchString(r.URL.Path) }
 
-// Register mounts the routes on mux, plus a JSON fallback for wrong methods.
-func (h *Handler) Register(mux *http.ServeMux) {
-	methods := map[string][]string{}
-	for _, rt := range h.Routes() {
-		mux.Handle(rt.Method+" "+rt.Path, rt.Handler)
-		if rt.Method == http.MethodGet {
-			mux.Handle(http.MethodHead+" "+rt.Path, rt.Handler)
-		}
-		methods[rt.Path] = append(methods[rt.Path], rt.Method)
-	}
-	fallback := func(w http.ResponseWriter, r *http.Request) {
-		for path, ms := range methods {
-			if templateMatch(path, r.URL.Path) {
-				w.Header().Set("Allow", strings.Join(ms, ", "))
-				httpx.WriteError(w, r, httpx.NewError(http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed,
-					r.Method+" is not allowed on this resource"))
-				return
-			}
-		}
-		httpx.WriteError(w, r, httpx.NotFound("no route for "+r.URL.Path))
-	}
-	mux.HandleFunc("/v1/extractions", fallback)
-	mux.HandleFunc("/v1/extractions/", fallback)
-}
-
-func templateMatch(tmpl, path string) bool {
-	ts, ps := strings.Split(tmpl, "/"), strings.Split(path, "/")
-	if len(ts) != len(ps) {
-		return false
-	}
-	for i := range ts {
-		if strings.HasPrefix(ts[i], "{") {
-			if ps[i] == "" {
-				return false
-			}
-			continue
-		}
-		if ts[i] != ps[i] {
-			return false
-		}
-	}
-	return true
+// owner returns the principal's ID (the data owner) and the credential used.
+func owner(r *http.Request) (string, string) {
+	p := auth.FromContext(r.Context())
+	return p.ID, p.Credential
 }
 
 // ---- response shapes ----
@@ -168,19 +134,19 @@ func viewJob(j *Job, sources []Source) jobView {
 // ---- handlers ----
 
 func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
-	keyID := KeyID(r.Context())
+	ownerID, credential := owner(r)
 	sub, err := ParseSubmission(r, h.Policy, h.MaxURLsPerJob)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if ok, wait := h.Limiter.Allow(r.Context(), keyID); !ok {
+	if ok, wait := h.Limiter.Allow(r.Context(), ownerID); !ok {
 		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
 		httpx.WriteError(w, r, httpx.NewError(http.StatusTooManyRequests, httpx.CodeRateLimited,
 			"submission rate limit exceeded for this API key"))
 		return
 	}
-	res, err := h.Service.Submit(r.Context(), keyID, httpx.RequestID(r.Context()), sub)
+	res, err := h.Service.Submit(r.Context(), ownerID, credential, httpx.RequestID(r.Context()), sub)
 	if err != nil {
 		httpx.WriteError(w, r, dbErr(err))
 		return
@@ -200,8 +166,20 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	q := httpx.ParseQuery(r, "limit", "cursor")
+	q := httpx.ParseQuery(r, "limit", "cursor", "status", "created_from", "created_to")
 	limit := q.Int("limit", 20, 1, 100)
+	var f JobFilter
+	f.Status = q.Enum("status", "", contract.JobQueued, contract.JobRunning, contract.JobSucceeded,
+		contract.JobPartiallySucceeded, contract.JobFailed)
+	if t, ok := q.Time("created_from"); ok {
+		f.CreatedFrom = &t
+	}
+	if t, ok := q.Time("created_to"); ok {
+		f.CreatedTo = &t
+	}
+	if f.CreatedFrom != nil && f.CreatedTo != nil && !f.CreatedFrom.Before(*f.CreatedTo) {
+		q.Fail("created_to", "must be after created_from")
+	}
 	var cur JobCursor
 	hasCursor := q.Cursor(&cur)
 	if err := q.Err(); err != nil {
@@ -212,7 +190,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if hasCursor {
 		after = &cur
 	}
-	jobs, err := h.Service.Store.ListJobs(r.Context(), KeyID(r.Context()), after, limit+1)
+	ownerID, _ := owner(r)
+	jobs, err := h.Service.Store.ListJobs(r.Context(), ownerID, f, after, limit+1)
 	if err != nil {
 		httpx.WriteError(w, r, dbErr(err))
 		return
@@ -244,7 +223,8 @@ func (h *Handler) getJob(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("extraction job not found"))
 		return
 	}
-	j, srcs, err := h.Service.Store.GetJob(r.Context(), KeyID(r.Context()), r.PathValue("job_id"))
+	ownerID, _ := owner(r)
+	j, srcs, err := h.Service.Store.GetJob(r.Context(), ownerID, r.PathValue("job_id"))
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NotFound("extraction job not found"))
 		return
@@ -271,8 +251,8 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobID, sourceID := r.PathValue("job_id"), r.PathValue("source_id")
-	keyID := KeyID(r.Context())
-	res, links, err := h.Service.Store.GetResult(r.Context(), keyID, jobID, sourceID)
+	ownerID, _ := owner(r)
+	res, links, err := h.Service.Store.GetResult(r.Context(), ownerID, jobID, sourceID)
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NotFound("result not found (the source may not have succeeded yet)"))
 		return
@@ -281,8 +261,14 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, dbErr(err))
 		return
 	}
+	httpx.WriteJSON(w, http.StatusOK, h.resultDoc(r.Context(), res, links))
+}
+
+// resultDoc assembles the extraction-result/1 document (+ artifacts) for one
+// stored result. Shared by the per-source result route and the job export.
+func (h *Handler) resultDoc(ctx context.Context, res *ResultRow, links []Link) map[string]any {
 	// Redirect chain, final URL and timings live in the stored result.json.
-	stored := h.storedResult(r.Context(), res.ResultObjectKey)
+	stored := h.storedResult(ctx, res.ResultObjectKey)
 
 	var text *string
 	truncated := res.TextLength > InlineTextLimit
@@ -291,7 +277,7 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 	case res.TextLength <= excerptLimit && res.TextExcerpt != nil:
 		text = res.TextExcerpt
 	case !truncated && res.TextObjectKey != nil && h.Objects != nil:
-		if rc, _, err := h.Objects.Get(r.Context(), *res.TextObjectKey); err == nil {
+		if rc, _, err := h.Objects.Get(ctx, *res.TextObjectKey); err == nil {
 			b, err := io.ReadAll(io.LimitReader(rc, InlineTextLimit*4+1))
 			rc.Close()
 			if err == nil {
@@ -313,7 +299,7 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 	if links == nil {
 		links = []Link{}
 	}
-	base := "/v1/extractions/" + jobID + "/sources/" + sourceID + "/artifacts/"
+	base := "/v1/extractions/" + res.JobID + "/sources/" + res.SourceID + "/artifacts/"
 	arts := []artifactView{}
 	add := func(name string, key *string) {
 		if key == nil {
@@ -321,7 +307,7 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 		}
 		av := artifactView{Name: name, Href: base + name}
 		if h.Objects != nil {
-			if n, err := h.Objects.Size(r.Context(), *key); err == nil {
+			if n, err := h.Objects.Size(ctx, *key); err == nil {
 				av.SizeBytes = &n
 			}
 		}
@@ -362,7 +348,7 @@ func (h *Handler) getResult(w http.ResponseWriter, r *http.Request) {
 		"timings":               stored["timings"],
 		"artifacts":             arts,
 	}
-	httpx.WriteJSON(w, http.StatusOK, doc)
+	return doc
 }
 
 func orEmpty(v any) any {
@@ -407,7 +393,8 @@ func (h *Handler) getArtifact(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("artifact not found"))
 		return
 	}
-	res, _, err := h.Service.Store.GetResult(ctx, KeyID(ctx), r.PathValue("job_id"), r.PathValue("source_id"))
+	ownerID, _ := owner(r)
+	res, _, err := h.Service.Store.GetResult(ctx, ownerID, r.PathValue("job_id"), r.PathValue("source_id"))
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteError(w, r, httpx.NotFound("artifact not found"))
 		return

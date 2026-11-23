@@ -5,8 +5,12 @@ import (
 	"log/slog"
 	"time"
 
+	"net/http"
+
+	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/config"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
+	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
@@ -16,19 +20,20 @@ import (
 // setupExtraction wires the Phase 7 /v1/extractions routes. Nothing here may
 // stop the existing API from starting: Kafka, S3 and Redis are optional at
 // runtime (submissions queue as pending_dispatch; downloads return 503).
-func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (*extraction.Handler, func(), error) {
+func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) ([]httpx.MethodRoute,
+	func(*http.Request) bool, func(), error) {
 	ec := cfg.Extraction
 	if !ec.Enabled {
 		log.Info("extraction disabled (API_EXTRACTION_ENABLED=false)")
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
-	keys, err := extraction.ParseKeys(ec.APIKeys)
+	envKeys, err := auth.ParseEnvKeys(ec.APIKeys)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ports, err := netguard.ParsePorts(ec.AllowedPorts)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	policy := netguard.Policy{AllowedPorts: ports, MaxURLLength: ec.MaxURLLength}
 
@@ -36,7 +41,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	store := extraction.NewPostgres(pool)
 	stops := []func(){pool.Close}
@@ -64,7 +69,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 	if ec.S3AccessKey != "" && ec.S3SecretKey != "" {
 		o, err := extraction.NewS3Objects(ec.S3Endpoint, ec.S3Region, ec.S3Bucket, ec.S3AccessKey, ec.S3SecretKey, ec.S3UseTLS, ec.S3PathStyle)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		objects = o
 	} else {
@@ -72,15 +77,23 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 	}
 
 	var limiter extraction.SubmitLimiter = extraction.NoLimit{}
+	local := &auth.MemoryThrottle{MaxFailures: cfg.Auth.LoginMaxFailures, Window: cfg.Auth.LoginWindow}
+	var throttle auth.Throttle = local
 	if cfg.RedisEnabled {
 		rc := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
 			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond})
 		stops = append(stops, func() { _ = rc.Close() })
 		limiter = &extraction.RedisSubmitLimiter{Client: rc, PerMinute: ec.SubmitPerMinute, Log: log}
+		throttle = &auth.RedisThrottle{Client: rc, MaxFailures: cfg.Auth.LoginMaxFailures, Window: cfg.Auth.LoginWindow,
+			Local: local, Log: log}
 	}
+	authStore := auth.NewPostgres(pool)
+	authSvc := &auth.Service{Store: authStore, Env: envKeys, Throttle: throttle, Log: log,
+		Settings: auth.Settings{CookieSecure: cfg.Auth.CookieSecure, SessionTTL: cfg.Auth.SessionTTL,
+			SessionIdle: cfg.Auth.SessionIdle}}
 
 	svc := &extraction.Service{
-		Store: store, Publisher: pub, Log: log,
+		Store: store, Publisher: pub, Objects: objects, Log: log,
 		Settings: extraction.Settings{
 			MaxAttempts: ec.MaxAttempts, RetryBase: ec.RetryBase, RetryMax: ec.RetryMax,
 			SweepInterval: ec.SweepInterval, DispatchGrace: ec.DispatchGrace,
@@ -89,21 +102,34 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 		},
 	}
 	sweepCtx, cancelSweep := context.WithCancel(ctx)
-	if pub != nil {
-		go svc.RunSweeper(sweepCtx, store)
-	}
+	go svc.RunSweeper(sweepCtx, store) // dispatch/lease recovery needs Kafka; job purge does not
+	go func() {                        // expired sessions
+		t := time.NewTicker(10 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-sweepCtx.Done():
+				return
+			case <-t.C:
+				if n, err := authStore.DeleteExpiredSessions(sweepCtx, time.Now().UTC()); err != nil {
+					log.Warn("session cleanup failed", "err", err)
+				} else if n > 0 {
+					log.Info("expired sessions removed", "sessions", n)
+				}
+			}
+		}
+	}()
 	stops = append([]func(){cancelSweep}, stops...)
 
-	if !keys.Configured() {
-		log.Warn("extraction: EXTRACTION_API_KEYS is empty; /v1/extractions returns 503 until keys are configured")
-	}
-	log.Info("extraction routes enabled", "keys", keys.Configured(), "kafka", pub != nil, "s3", objects != nil)
+	log.Info("extraction routes enabled", "env_keys", envKeys.Configured(), "kafka", pub != nil, "s3", objects != nil,
+		"cookie_secure", cfg.Auth.CookieSecure)
 
 	h := &extraction.Handler{
-		Service: svc, Keys: keys, Limiter: limiter, Objects: objects, Policy: policy,
+		Service: svc, Auth: authSvc, Limiter: limiter, Objects: objects, Policy: policy,
 		MaxURLsPerJob: ec.MaxURLsPerJob, ArtifactTimeout: ec.ArtifactTimeout, Log: log,
 	}
-	return h, func() {
+	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
+	return routes, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
 		}

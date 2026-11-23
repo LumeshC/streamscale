@@ -24,7 +24,21 @@ const (
 	CodeUnsupportedMediaType = "unsupported_media_type"
 	CodeIdempotencyConflict  = "idempotency_conflict"
 	CodeRateLimited          = "rate_limited"
+
+	// Phase 8.
+	CodeCSRFFailed     = "csrf_failed"
+	CodeForbidden      = "forbidden"
+	CodeNothingToRetry = "nothing_to_retry"
+	CodeRetryLimit     = "retry_limit"
 )
+
+// MethodRoute is a method-qualified route (Phase 7+ /v1 API). The OpenAPI sync
+// test compares these (METHOD path) pairs with the spec.
+type MethodRoute struct {
+	Method  string
+	Path    string // OpenAPI-style template, e.g. /v1/extractions/{job_id}
+	Handler http.HandlerFunc
+}
 
 // FieldError describes one invalid input.
 type FieldError struct {

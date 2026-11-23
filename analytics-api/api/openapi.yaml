@@ -1,17 +1,21 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
 
-    **Extraction** routes require `Authorization: Bearer <API key>` and only show
-    jobs created with the same key (others return `404`). URLs are validated at
+    **Extraction, search and key routes** require a principal: either a signed-in
+    session (`ss_session` cookie from `POST /v1/auth/login`) or `Authorization:
+    Bearer <API key>` (a per-user `ssk_…` key, or a Phase 7 service key). Data is
+    owned by the principal; other principals get `404`. Session-authenticated
+    `POST`/`DELETE` requests must send `X-CSRF-Token` (from the login response or
+    the `ss_csrf` cookie), otherwise `403 csrf_failed`. URLs are validated at
     submission (http/https, ports 80/443, no credentials, no private, loopback,
     link-local or internal destinations) and fetched asynchronously by workers
-    through an SSRF-enforcing egress proxy. With no keys configured these routes
-    return `503`. The metrics routes below are unchanged and unauthenticated.
+    through an SSRF-enforcing egress proxy. The metrics routes below are
+    unchanged and unauthenticated.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -49,6 +53,7 @@ tags:
   - name: anomalies
   - name: docs
   - name: extraction
+  - name: auth
 
 paths:
   /health:
@@ -392,7 +397,7 @@ paths:
         the original job with `200` and `Idempotent-Replayed: true`; the same key
         with a different body returns `409 idempotency_conflict`.
       operationId: submitExtraction
-      security: [{ bearerAuth: [] }]
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -433,11 +438,22 @@ paths:
       tags: [extraction]
       summary: List this key's extraction jobs (newest first)
       operationId: listExtractions
-      security: [{ bearerAuth: [] }]
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [queued, running, succeeded, partially_succeeded, failed] }
+        - name: created_from
+          in: query
+          description: Jobs created at or after this time (RFC 3339).
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          description: Jobs created before this time (RFC 3339).
+          schema: { type: string, format: date-time }
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
@@ -460,7 +476,7 @@ paths:
       tags: [extraction]
       summary: Job status with every source
       operationId: getExtraction
-      security: [{ bearerAuth: [] }]
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/JobID" }
       responses:
@@ -473,6 +489,306 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
+    delete:
+      tags: [extraction]
+      summary: Cancel and permanently delete a job
+      description: |
+        Cancels pending work and hides the job immediately (`202`, status `deleting`);
+        its database rows and stored files are then permanently deleted once no worker
+        can still write to them. Irreversible. Repeating the call is idempotent.
+      operationId: deleteExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "202":
+          description: Deletion accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string, format: uuid }
+                  status: { type: string, enum: [deleting] }
+                  message: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/result:
+    get:
+      tags: [extraction]
+      summary: Result summaries for every source of a job
+      operationId: getExtractionJobResult
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+      responses:
+        "200":
+          description: Per-source summaries (title, excerpt, counts, error, links to the full result and artifacts)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobResultSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}/retry:
+    post:
+      tags: [extraction]
+      summary: Retry failed sources
+      description: |
+        Re-queues `failed` sources (all, or `source_ids`) with a fresh attempt budget
+        (total attempts capped at 10). `409 nothing_to_retry` when no source failed,
+        `409 retry_limit` when every failed source is at the cap.
+      operationId: retryExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                source_ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+      responses:
+        "202":
+          description: Sources re-queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/download:
+    get:
+      tags: [extraction]
+      summary: Export a job's results
+      description: |
+        `format=json` (default): every source with its full `extraction-result/1`
+        document. `format=csv`: one row per source; cells starting with `= + - @` are
+        prefixed with `'` (CSV injection). Always an attachment with `nosniff`.
+      operationId: downloadExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        "200":
+          description: Export file
+          content:
+            application/json: { schema: { type: object } }
+            text/csv: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/search:
+    get:
+      tags: [extraction]
+      summary: Full-text search over your extraction results
+      description: |
+        PostgreSQL full-text search (web-search syntax: words, "quoted phrases", `or`,
+        `-excluded`) over titles and extracted text of the caller's results. Not
+        semantic search. Snippets mark matches with `[[` and `]]`. Results of deleted
+        jobs never appear. At most 500 results (offset cursor).
+      operationId: searchExtractions
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 200 }
+        - name: source_type
+          in: query
+          schema: { type: string, enum: [html, html_rendered, rest_api, json, xml, pdf, csv, xlsx, docx, image, zip] }
+        - name: job_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Ranked matches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, data, page]
+                properties:
+                  query: { type: string }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        job_id: { type: string, format: uuid }
+                        source_id: { type: string, format: uuid }
+                        url: { type: string }
+                        title: { type: string, nullable: true }
+                        source_type: { type: string }
+                        snippet: { type: string }
+                        rank: { type: number }
+                        extracted_at: { type: string, format: date-time }
+                        result_href: { type: string }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in (creates a session)
+      description: |
+        Sets the `ss_session` cookie (HttpOnly, SameSite=Lax) and the readable
+        `ss_csrf` cookie, and returns the CSRF token. Wrong email and wrong password
+        give the same `401`. After 5 failures for an email within 15 minutes: `429`.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+                  csrf_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Sign out (deletes the session)
+      operationId: logout
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "204": { description: Signed out; cookies cleared }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      summary: The current principal
+      operationId: me
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Principal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  principal: { type: string, description: "user:<uuid> or key:<id>" }
+                  user_id: { type: string, format: uuid, nullable: true }
+                  email: { type: string, nullable: true }
+                  role: { type: string, enum: [admin, user, service] }
+                  via: { type: string, enum: [session, api_key, env_key] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/auth/keys:
+    get:
+      tags: [auth]
+      summary: List your API keys (prefix only)
+      operationId: listApiKeys
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [auth]
+      summary: Create an API key (the token is shown once)
+      operationId: createApiKey
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "201":
+          description: Key created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { $ref: "#/components/schemas/ApiKey" }
+                  token: { type: string, description: "ssk_… — store it now; it is never shown again" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/auth/keys/{key_id}:
+    delete:
+      tags: [auth]
+      summary: Revoke an API key
+      operationId: revokeApiKey
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: key_id
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/extractions/{job_id}/sources/{source_id}/result:
     get:
@@ -483,7 +799,7 @@ paths:
         is `null`, `text_truncated` is `true`, and the full text is the `text`
         artifact. `404` until the source has succeeded.
       operationId: getExtractionResult
-      security: [{ bearerAuth: [] }]
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/JobID" }
         - { $ref: "#/components/parameters/SourceID" }
@@ -508,7 +824,7 @@ paths:
         so fetched HTML is never rendered by a browser. Downloads have their own
         time budget (`API_ARTIFACT_TIMEOUT_MS`, default 60 s).
       operationId: getExtractionArtifact
-      security: [{ bearerAuth: [] }]
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/JobID" }
         - { $ref: "#/components/parameters/SourceID" }
@@ -532,13 +848,26 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Extraction API key (see `make extraction-key`). Only SHA-256 hashes are configured server-side.
+      description: |
+        A per-user key (`ssk_…`, from `POST /v1/auth/keys`) or a Phase 7 service key
+        (`EXTRACTION_API_KEYS`). Only SHA-256 hashes are stored server-side.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ss_session
+      description: Session from `POST /v1/auth/login`. State-changing requests also need `X-CSRF-Token`.
   headers:
     RequestID:
       description: Request correlation ID (echoes a valid client `X-Request-ID`, otherwise generated).
       schema: { type: string }
 
   parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: Required when authenticating with the session cookie (not with Bearer keys).
+      schema: { type: string }
     JobID:
       name: job_id
       in: path
@@ -586,13 +915,20 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: Missing/invalid CSRF token for a session request (`csrf_failed`), or not allowed for this principal (`forbidden`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     NotFound:
-      description: Not found, or owned by another API key (`not_found`).
+      description: Not found, or owned by another principal (`not_found`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     Conflict:
-      description: Idempotency-Key reused with a different body (`idempotency_conflict`).
+      description: |
+        `idempotency_conflict` (Idempotency-Key reused with a different body),
+        `nothing_to_retry` or `retry_limit` (retry).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -643,6 +979,47 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    User:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        role: { type: string, enum: [admin, user] }
+    ApiKey:
+      type: object
+      properties:
+        key_id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+    JobResultSummary:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string }
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              source_id: { type: string, format: uuid }
+              position: { type: integer }
+              url: { type: string }
+              status: { type: string }
+              source_type: { type: string, nullable: true }
+              content_type: { type: string, nullable: true }
+              final_url: { type: string, nullable: true }
+              attempts: { type: integer }
+              title: { type: string, nullable: true }
+              text_excerpt: { type: string, nullable: true }
+              text_length: { type: integer }
+              link_count: { type: integer }
+              warnings_count: { type: integer }
+              error: { type: object, nullable: true }
+              result_href: { type: string, nullable: true }
+              artifacts: { type: array, items: { type: object } }
     ExtractionRequest:
       type: object
       additionalProperties: false
@@ -686,7 +1063,7 @@ components:
         position: { type: integer }
         url: { type: string }
         normalized_url: { type: string }
-        status: { type: string, enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed] }
+        status: { type: string, enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed, cancelled] }
         attempts: { type: integer }
         max_attempts: { type: integer }
         source_type: { type: string, nullable: true }
@@ -763,7 +1140,8 @@ components:
             code:
               type: string
               enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
-                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited]
+                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited,
+                     csrf_failed, forbidden, nothing_to_retry, retry_limit]
             message: { type: string }
             details:
               type: array

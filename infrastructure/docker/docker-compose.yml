@@ -157,8 +157,11 @@ services:
       KAFKA_GROUP_ID: streamscale-processor
       KAFKA_TOPIC: events
       LOG_LEVEL: info
-      # Phase 7 extraction. Empty keys => /v1/extractions returns 503 (see `make extraction-key`).
+      # Phase 7 service keys (optional; see `make extraction-key`). Phase 8 users sign in instead.
       EXTRACTION_API_KEYS: ${EXTRACTION_API_KEYS:-}
+      # Local development over http://localhost: the session cookie cannot be Secure.
+      # Production (HTTPS) must keep the default (true).
+      API_COOKIE_SECURE: "false"
       S3_ENDPOINT: http://objectstore:7070
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only

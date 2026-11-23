@@ -37,8 +37,8 @@ def new_source(dsn: str, max_attempts: int = 3) -> tuple[str, str]:
     job, src = str(uuid.uuid4()), str(uuid.uuid4())
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(
-            """INSERT INTO extraction_jobs (job_id, api_key_id, request_hash, status, profile, render_mode,
-                        source_count) VALUES (%s, 'k', 'h', 'queued', 'auto', 'auto', 1)""",
+            """INSERT INTO extraction_jobs (job_id, owner, api_key_id, request_hash, status, profile, render_mode,
+                        source_count) VALUES (%s, 'key:k', 'k', 'h', 'queued', 'auto', 'auto', 1)""",
             (job,),
         )
         conn.execute(
@@ -93,6 +93,7 @@ def result(source_type: str = "json") -> ResultFields:
         extracted_at=datetime.now(UTC),
         final_url="https://e.example/",
         links=[("https://e.example/b", "b", None, "anchor")],
+        search_text="Quarterly Floods\nRivers rose after record rainfall across the valley",
     )
 
 
@@ -202,3 +203,23 @@ def test_expired_lease_can_be_reclaimed_by_next_attempt_only(dsn: str) -> None:
     assert not db.claim(src, 1, "w2", 60).claimed  # same attempt number again: stale
     assert db.claim(src, 2, "w2", 60).claimed
     assert row(dsn, "SELECT attempts, lease_owner FROM extraction_sources WHERE source_id = %s", src) == (2, "w2")
+
+
+def test_persisted_result_is_full_text_searchable(dsn: str) -> None:
+    _, src = new_source(dsn)
+    db = DB(dsn)
+    assert db.claim(src, 1, "w1", 60).claimed
+    db.persist_success(src, 1, "w1", result(), attempt("succeeded"))
+    hit = row(
+        dsn,
+        """SELECT count(*) FROM extraction_results
+                      WHERE source_id = %s AND search_tsv @@ websearch_to_tsquery('simple', 'rainfall valley')""",
+        src,
+    )
+    miss = row(
+        dsn,
+        """SELECT count(*) FROM extraction_results
+                       WHERE source_id = %s AND search_tsv @@ websearch_to_tsquery('simple', 'desert')""",
+        src,
+    )
+    assert hit == (1,) and miss == (0,)
