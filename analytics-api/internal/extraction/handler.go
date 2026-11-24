@@ -14,6 +14,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
+	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/netguard"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -97,22 +98,23 @@ type sourceView struct {
 }
 
 type jobView struct {
-	JobID          string           `json:"job_id"`
-	Status         string           `json:"status"`
-	Profile        string           `json:"profile"`
-	Render         string           `json:"render"`
-	Options        contract.Options `json:"options"`
-	SourceCount    int              `json:"source_count"`
-	SucceededCount int              `json:"succeeded_count"`
-	FailedCount    int              `json:"failed_count"`
-	CreatedAt      time.Time        `json:"created_at"`
-	UpdatedAt      time.Time        `json:"updated_at"`
-	CompletedAt    *time.Time       `json:"completed_at"`
-	Sources        []sourceView     `json:"sources,omitempty"`
+	JobID          string                 `json:"job_id"`
+	Status         string                 `json:"status"`
+	Profile        string                 `json:"profile"`
+	Render         string                 `json:"render"`
+	Options        contract.Options       `json:"options"`
+	AI             *intelcontract.Options `json:"ai"`
+	SourceCount    int                    `json:"source_count"`
+	SucceededCount int                    `json:"succeeded_count"`
+	FailedCount    int                    `json:"failed_count"`
+	CreatedAt      time.Time              `json:"created_at"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+	CompletedAt    *time.Time             `json:"completed_at"`
+	Sources        []sourceView           `json:"sources,omitempty"`
 }
 
 func viewJob(j *Job, sources []Source) jobView {
-	v := jobView{JobID: j.ID, Status: j.Status, Profile: j.Profile, Render: j.RenderMode, Options: j.Options,
+	v := jobView{JobID: j.ID, Status: j.Status, Profile: j.Profile, Render: j.RenderMode, Options: j.Options, AI: j.AI,
 		SourceCount: j.SourceCount, SucceededCount: j.Succeeded, FailedCount: j.Failed,
 		CreatedAt: j.CreatedAt.UTC(), UpdatedAt: j.UpdatedAt.UTC(), CompletedAt: j.CompletedAt}
 	if sources != nil {

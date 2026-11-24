@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
+	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -27,6 +28,7 @@ type Job struct {
 	Profile        string
 	RenderMode     string
 	Options        contract.Options
+	AI             *intelcontract.Options // Phase 9 AI features; nil = none
 	SourceCount    int
 	Succeeded      int
 	Failed         int
@@ -140,21 +142,38 @@ func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 func jobCols(a string) string {
 	return fmt.Sprintf(`%[1]sjob_id::text, %[1]sowner, %[1]sapi_key_id, COALESCE(%[1]sidempotency_key,''), %[1]srequest_hash,
 	%[1]sstatus, %[1]sprofile, %[1]srender_mode, %[1]soptions, %[1]ssource_count, %[1]ssucceeded_count,
-	%[1]sfailed_count, COALESCE(%[1]srequest_id,''), %[1]screated_at, %[1]supdated_at, %[1]scompleted_at`, a)
+	%[1]sfailed_count, COALESCE(%[1]srequest_id,''), %[1]screated_at, %[1]supdated_at, %[1]scompleted_at,
+	%[1]sai_options`, a)
 }
 
 var jobColumns = jobCols("")
 
 func scanJob(row pgx.Row) (*Job, error) {
 	var j Job
-	var opts []byte
+	var opts, ai []byte
 	if err := row.Scan(&j.ID, &j.Owner, &j.APIKeyID, &j.IdempotencyKey, &j.RequestHash, &j.Status, &j.Profile,
 		&j.RenderMode, &opts, &j.SourceCount, &j.Succeeded, &j.Failed, &j.RequestID,
-		&j.CreatedAt, &j.UpdatedAt, &j.CompletedAt); err != nil {
+		&j.CreatedAt, &j.UpdatedAt, &j.CompletedAt, &ai); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(opts, &j.Options)
+	var err error
+	if j.AI, err = decodeAI(ai); err != nil {
+		return nil, err
+	}
 	return &j, nil
+}
+
+// decodeAI parses extraction_jobs.ai_options (NULL = no AI). Every scanner of jobCols uses it.
+func decodeAI(raw []byte) (*intelcontract.Options, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var o intelcontract.Options
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return nil, fmt.Errorf("ai_options: %w", err)
+	}
+	return &o, nil
 }
 
 func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source) (*Job, bool, error) {
@@ -173,13 +192,21 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source) (*J
 	if job.RequestID != "" {
 		reqID = job.RequestID
 	}
+	var ai any
+	if job.AI != nil {
+		b, err := json.Marshal(job.AI)
+		if err != nil {
+			return nil, false, err
+		}
+		ai = b
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO extraction_jobs (job_id, owner, api_key_id, idempotency_key, request_hash, status, profile,
-			render_mode, options, source_count, request_id, created_at, updated_at)
-		VALUES ($1, $11, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $10)
+			render_mode, options, source_count, request_id, created_at, updated_at, ai_options)
+		VALUES ($1, $11, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $10, $12)
 		ON CONFLICT (owner, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
 		job.ID, job.APIKeyID, idem, job.RequestHash, job.Profile, job.RenderMode, opts,
-		len(sources), reqID, job.CreatedAt, job.Owner)
+		len(sources), reqID, job.CreatedAt, job.Owner, ai)
 	if err != nil {
 		return nil, false, fmt.Errorf("insert job: %w", err)
 	}
@@ -496,14 +523,18 @@ func (p *Postgres) SweepExpiredLeases(ctx context.Context, limit int,
 
 func scanPending(rows pgx.Rows) (PendingSource, error) {
 	var ps PendingSource
-	var opts []byte
+	var opts, ai []byte
 	j := &ps.Job
 	err := rows.Scan(&ps.ID, &ps.JobID, &ps.Position, &ps.SubmittedURL, &ps.NormalizedURL, &ps.Status,
 		&ps.Attempts, &ps.MaxAttempts, &ps.SourceType, &ps.ContentType, &ps.FinalURL, &ps.LastErrorCode,
 		&ps.LastErrorClass, &ps.LastErrorMessage, &ps.NextAttemptAt, &ps.CompletedAt, &ps.HasResult,
 		&ps.CreatedAt, &ps.UpdatedAt,
 		&j.ID, &j.Owner, &j.APIKeyID, &j.IdempotencyKey, &j.RequestHash, &j.Status, &j.Profile, &j.RenderMode, &opts,
-		&j.SourceCount, &j.Succeeded, &j.Failed, &j.RequestID, &j.CreatedAt, &j.UpdatedAt, &j.CompletedAt)
+		&j.SourceCount, &j.Succeeded, &j.Failed, &j.RequestID, &j.CreatedAt, &j.UpdatedAt, &j.CompletedAt, &ai)
+	if err != nil {
+		return ps, err
+	}
 	_ = json.Unmarshal(opts, &j.Options)
+	j.AI, err = decodeAI(ai)
 	return ps, err
 }

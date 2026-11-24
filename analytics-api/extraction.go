@@ -11,7 +11,9 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/config"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
+	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
 	"github.com/redis/go-redis/v9"
@@ -55,6 +57,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 			ec.Topics.Jobs: ec.JobsPartitions, ec.Topics.Retry: ec.JobsPartitions,
 			ec.Topics.Completed: ec.EventPartitions, ec.Topics.Failed: ec.EventPartitions,
 			ec.Topics.Processed: ec.EventPartitions, ec.Topics.DLQ: ec.EventPartitions,
+			intelcontract.TopicRequests: ec.EventPartitions, intelcontract.TopicEvents: ec.EventPartitions,
+			intelcontract.TopicDLQ: ec.EventPartitions,
 		}
 		go func() { // background, non-fatal: the API must start without Kafka
 			if err := ktopic.EnsureMany(ctx, cfg.KafkaBrokers, topics, log); err != nil && ctx.Err() == nil {
@@ -128,10 +132,27 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 		Service: svc, Auth: authSvc, Limiter: limiter, Objects: objects, Policy: policy,
 		MaxURLsPerJob: ec.MaxURLsPerJob, ArtifactTimeout: ec.ArtifactTimeout, Log: log,
 	}
+	ai := &intelligence.Handler{Store: intelligence.NewPostgres(pool), Auth: authSvc,
+		Topic: intelcontract.TopicRequests, Log: log}
+	if pub != nil {
+		ai.Publisher = aiPublisher{pub}
+	}
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
+	routes = append(routes, ai.Routes()...)
 	return routes, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
 		}
 	}, nil
+}
+
+// aiPublisher adapts the extraction Kafka publisher (acks=all) for AI requests.
+type aiPublisher struct{ p extraction.Publisher }
+
+func (a aiPublisher) Publish(ctx context.Context, msgs []intelligence.Message) error {
+	out := make([]extraction.Outgoing, len(msgs))
+	for i, m := range msgs {
+		out[i] = extraction.Outgoing{Topic: m.Topic, Key: m.Key, Value: m.Value, Headers: m.Headers}
+	}
+	return a.p.Publish(ctx, out)
 }

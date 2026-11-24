@@ -1,6 +1,9 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # postgres:16-alpine plus pgvector (Phase 9); same libc and collation as before.
+    image: streamscale-postgres:16-pgvector
+    build:
+      context: postgres
     environment:
       POSTGRES_USER: streamscale
       POSTGRES_PASSWORD: streamscale
@@ -83,7 +86,7 @@ services:
         for t in extraction.jobs extraction.retry; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
         done
-        for t in extraction.completed extraction.failed extraction.processed extraction.dlq; do
+        for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
         done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events
@@ -346,6 +349,32 @@ services:
       EXTRACTION_RESPECT_ROBOTS: "true"
       LOG_LEVEL: info
     networks: [ss-backend, ss-egress]
+
+  # Phase 9: AI enrichment. Consumes extraction.processed / intelligence.requests and
+  # runs opt-in features with a local model (Ollama on the host, decision D2). It never
+  # fetches URLs; it is on the default network only to reach the model server.
+  intelligence-worker:
+    build:
+      context: ../..
+      dockerfile: intelligence-worker/Dockerfile
+      target: runtime
+    depends_on:
+      stream-processor:
+        condition: service_healthy # owns migrations (0007 adds the AI tables)
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      AI_OLLAMA_URL: ${AI_OLLAMA_URL:-http://host.docker.internal:11434}
+      AI_TEXT_MODEL: ${AI_TEXT_MODEL:-llama3.2:3b}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-nomic-embed-text}
+      AI_DAILY_TOKEN_LIMIT: ${AI_DAILY_TOKEN_LIMIT:-2000000}
+      LOG_LEVEL: info
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [ss-backend, default]
 
 volumes:
   streamscale_pg:

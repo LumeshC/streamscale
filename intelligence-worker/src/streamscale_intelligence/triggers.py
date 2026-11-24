@@ -1,0 +1,90 @@
+"""Kafka triggers → queued AI runs. Handles extraction.processed (a source finished) and
+intelligence.requests (POST …/ai on an existing job). Never calls a model, so it never
+slows the extraction pipeline: it only inserts idempotent ai_runs rows and commits."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from . import contract
+from .config import Config
+from .db import EnqueueTarget, NewRun
+from .features import SUPPORTED, identity
+
+log = logging.getLogger("intelligence-worker")
+
+
+class TargetStore(Protocol):
+    def enqueue_target(self, job_id: str, source_id: str) -> EnqueueTarget | None: ...
+    def enqueue(self, t: EnqueueTarget, runs: list[NewRun], max_attempts: int, *, reset_failed: bool) -> int: ...
+
+
+class DLQ(Protocol):
+    def send(self, messages: list[tuple[str, str, bytes, dict[str, str]]]) -> None: ...
+
+
+@dataclass(frozen=True)
+class Incoming:
+    topic: str
+    partition: int
+    offset: int
+    key: str | None
+    value: bytes
+
+
+def planned_runs(cfg: Config, provider: str, model: str, options: dict[str, Any]) -> list[NewRun]:
+    runs: list[NewRun] = []
+    for feature in options.get("features", []):
+        if feature not in SUPPORTED:
+            continue  # requested features this worker version cannot run yet
+        ident = identity(feature, provider, model, cfg.max_input_tokens, cfg.max_output_tokens)
+        runs.append(NewRun(feature, ident.config_hash, ident.provider, ident.model, ident.prompt_version, {}))
+    return runs
+
+
+class TriggerHandler:
+    def __init__(self, cfg: Config, store: TargetStore, dlq: DLQ, provider: str, model: str) -> None:
+        self.cfg, self.store, self.dlq = cfg, store, dlq
+        self.provider, self.model = provider, model
+
+    def handle(self, msg: Incoming) -> int:
+        """Returns the number of runs queued. Raises InfraError (do not commit) on DB/Kafka failure."""
+        try:
+            doc = contract.decode(self.cfg.contract_dir, msg.value)
+        except contract.SchemaError as exc:
+            self._dead_letter(msg, str(exc))
+            return 0
+        if doc["message_type"] == contract.TYPE_PROCESSED and doc["final_status"] != "succeeded":
+            return 0
+        explicit = doc["message_type"] == contract.TYPE_REQUEST
+        target = self.store.enqueue_target(doc["job_id"], doc["source_id"])
+        if target is None or not target.options or target.content_hash is None:
+            return 0
+        if target.job_status == "deleting" or target.source_status != "succeeded":
+            return 0
+        runs = planned_runs(self.cfg, self.provider, self.model, target.options)
+        n = self.store.enqueue(target, runs, self.cfg.max_attempts, reset_failed=explicit)
+        if n:
+            log.info(
+                "ai runs queued",
+                extra={
+                    "job_id": target.job_id,
+                    "source_id": target.source_id,
+                    "runs": n,
+                    "trigger": doc["message_type"],
+                },
+            )
+        return n
+
+    def _dead_letter(self, msg: Incoming, reason: str) -> None:
+        log.warning("malformed message sent to DLQ", extra={"topic": msg.topic, "offset": msg.offset, "reason": reason})
+        headers = {
+            "dlq.reason": "malformed_message",
+            "dlq.original_topic": msg.topic,
+            "dlq.partition": str(msg.partition),
+            "dlq.offset": str(msg.offset),
+            "dlq.error": reason[:500],
+        }
+        self.dlq.send([(self.cfg.topic_dlq, msg.key or "", msg.value, headers)])

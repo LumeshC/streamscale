@@ -24,8 +24,10 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/handler"
+	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
+	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
 	"github.com/docker/docker/api/types"
@@ -61,6 +63,7 @@ type xenv struct {
 	brokers  []string
 	pool     *pgxpool.Pool
 	worker   testcontainers.Container
+	intel    testcontainers.Container
 	renderer testcontainers.Container
 	proxy    testcontainers.Container
 	fixtures testcontainers.Container
@@ -127,7 +130,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Cleanup(func() { _ = c.Terminate(context.Background()) })
 	}
 
-	pg, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	pg, err := tcpostgres.Run(ctx, "streamscale-postgres:16-pgvector",
 		tcpostgres.WithDatabase("streamscale"), tcpostgres.WithUsername("streamscale"),
 		tcpostgres.WithPassword("streamscale"), tcpostgres.BasicWaitStrategies(),
 		network.WithNetwork([]string{"postgres", dbAliasPv}, pub),
@@ -156,7 +159,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	term(kc)
 	brokers, _ := kc.Brokers(ctx)
 	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6, contract.TopicCompleted: 3,
-		contract.TopicFailed: 3, contract.TopicProcessed: 3, contract.TopicDLQ: 3}
+		contract.TopicFailed: 3, contract.TopicProcessed: 3, contract.TopicDLQ: 3,
+		intelcontract.TopicRequests: 3, intelcontract.TopicEvents: 3, intelcontract.TopicDLQ: 3}
 	if err := ktopic.EnsureMany(ctx, brokers, topics, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatalf("topics: %v", err)
 	}
@@ -299,6 +303,28 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	wk := startWorker()
 
+	// Phase 9: the intelligence worker with the deterministic fake provider (no model).
+	iw, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			FromDockerfile: build("intelligence-worker/Dockerfile", "runtime"),
+			Env: map[string]string{
+				"KAFKA_BROKERS":     "kafka:9092",
+				"DATABASE_URL":      "postgresql://streamscale:streamscale@postgres:5432/streamscale",
+				"AI_PROVIDER":       "fake",
+				"AI_RETRY_BASE_S":   "1",
+				"AI_CONCURRENCY":    "2",
+				"AI_CONSUMER_GROUP": "streamscale-intelligence-e2e",
+			},
+			Networks:   []string{backend.Name},
+			WaitingFor: wait.ForLog("intelligence worker started").WithStartupTimeout(3 * time.Minute),
+		},
+		Started: true,
+	})
+	if err != nil {
+		t.Fatalf("intelligence worker: %v", err)
+	}
+	term(iw)
+
 	// analytics-api in process, wired exactly like main.go's setupExtraction.
 	ro, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 4, StatementTimeout: 10 * time.Second})
 	if err != nil {
@@ -333,16 +359,20 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	eh := &extraction.Handler{Service: svc, Auth: authSvc, Limiter: extraction.NoLimit{}, Objects: objects,
 		Policy: netguard.DefaultPolicy(), MaxURLsPerJob: 100, ArtifactTimeout: 30 * time.Second, Log: log}
 	routes := append(eh.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
+	aiH := &intelligence.Handler{Store: intelligence.NewPostgres(rw), Publisher: aiPub{pub0}, Auth: authSvc,
+		Topic: intelcontract.TopicRequests, Log: log}
+	routes = append(routes, aiH.Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		pgIP: pgIP, startWorker: startWorker, auth: authSvc, mc: mc}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
+			dumpLogs(t, context.Background(), "intelligence-worker", iw)
 			dumpLogs(t, context.Background(), "egress-proxy", px)
 			dumpLogs(t, context.Background(), "extraction-renderer", rd)
 		}
@@ -836,6 +866,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	})
 
 	phase8Subtests(t, ctx, e)
+	phase9Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

@@ -20,7 +20,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	pgC, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpostgres.Run(ctx, "streamscale-postgres:16-pgvector",
 		tcpostgres.WithDatabase("streamscale"),
 		tcpostgres.WithUsername("streamscale"),
 		tcpostgres.WithPassword("streamscale"),
@@ -46,6 +46,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
+		DROP TABLE ai_runs, ai_chunks, ai_usage;
 		DROP TABLE extracted_links, extraction_results, extraction_attempts, extraction_sources, extraction_jobs;
 		DROP FUNCTION extraction_recompute_job(UUID);
 		DROP TABLE api_keys, sessions, users;
@@ -83,8 +84,8 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), max(version) FROM schema_migrations`).Scan(&versions, &maxV); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 6 || maxV != 6 {
-		t.Fatalf("schema_migrations: %d rows, max %d; want 6 rows, max 6", versions, maxV)
+	if versions != 7 || maxV != 7 {
+		t.Fatalf("schema_migrations: %d rows, max %d; want 7 rows, max 7", versions, maxV)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events); err != nil {
 		t.Fatal(err)

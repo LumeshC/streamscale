@@ -24,7 +24,11 @@ def dsn() -> Iterator[str]:
     from testcontainers.postgres import PostgresContainer
 
     with PostgresContainer(
-        "postgres:16-alpine", username="streamscale", password="streamscale", dbname="streamscale", driver=None
+        "streamscale-postgres:16-pgvector",
+        username="streamscale",
+        password="streamscale",
+        dbname="streamscale",
+        driver=None,
     ) as pg:
         url = pg.get_connection_url()
         with psycopg.connect(url, autocommit=True) as conn:

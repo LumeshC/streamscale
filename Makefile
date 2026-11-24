@@ -1,6 +1,7 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users \
+	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -15,15 +16,20 @@ COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
 		export TESTCONTAINERS_RYUK_DISABLED=true; \
 	fi
 
+# PostgreSQL 16 (Alpine) with pgvector, used by Compose and by every test that starts PostgreSQL.
+POSTGRES_IMAGE := streamscale-postgres:16-pgvector
+postgres-image:
+	@$(COLIMA_ENV); docker build -q -t $(POSTGRES_IMAGE) infrastructure/docker/postgres >/dev/null
+
 # Existing integration suites. The Phase 7 full-pipeline test builds several
 # images and runs separately (make test-extraction-e2e).
-test-e2e:
+test-e2e: postgres-image
 	@$(COLIMA_ENV); \
 	go test ./stream-processor/e2e ./analytics-api/e2e -count=1 -timeout 15m -skip 'TestExtraction'
 
 # Phase 7: API -> Kafka -> egress-proxy -> Python worker -> PostgreSQL + object store,
 # against local fixture servers only (no external websites).
-test-extraction-e2e:
+test-extraction-e2e: postgres-image
 	@$(COLIMA_ENV); \
 	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v
 
@@ -35,7 +41,7 @@ bench:
 bench-extraction:
 	go test -run '^$$' -bench . -benchmem -count=3 ./pkg/netguard/ ./egress-proxy/internal/proxy/
 
-test-extraction-perf:
+test-extraction-perf: postgres-image
 	@$(COLIMA_ENV); \
 	EXTRACTION_PERF=1 EXTRACTION_PERF_OUT=$(CURDIR)/docs/benchmarks/phase-7-extraction.json \
 	go test ./analytics-api/e2e -run 'TestExtractionPerf' -count=1 -timeout 45m -v
@@ -79,7 +85,7 @@ api:
 	curl -s http://127.0.0.1:8082/metrics/overview; echo
 
 # Go + Python static checks.
-lint: worker-lint renderer-lint
+lint: worker-lint renderer-lint intelligence-lint
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: files need formatting" && exit 1)
 	go vet ./...
 
@@ -120,7 +126,7 @@ worker-test: worker-image
 	$(WORKER_RUN) pytest -q tests/unit
 
 # PostgreSQL/Kafka/object-store semantics of the worker against real containers.
-worker-test-integration: worker-image
+worker-test-integration: worker-image postgres-image
 	docker run --rm -v $(CURDIR):/repo -v /var/run/docker.sock:/var/run/docker.sock \
 		-e TESTCONTAINERS_RYUK_DISABLED=true -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
 		--add-host=host.docker.internal:host-gateway $(WORKER_TEST_IMAGE) pytest -q -m integration tests/integration
@@ -143,6 +149,25 @@ extraction-key:
 
 extraction-logs:
 	$(COMPOSE) logs -f analytics-api egress-proxy extraction-worker extraction-renderer
+
+# ---- AI content intelligence (Phase 9, Python in Docker) ----
+INTEL_TEST_IMAGE := streamscale-intelligence-worker-test
+INTEL_RUN := docker run --rm -v $(CURDIR):/repo $(INTEL_TEST_IMAGE)
+
+intelligence-image:
+	docker build -q --target test -t $(INTEL_TEST_IMAGE) -f intelligence-worker/Dockerfile . >/dev/null
+
+intelligence-lint: intelligence-image
+	$(INTEL_RUN) sh -c "ruff check src tests && ruff format --check src tests && mypy"
+
+intelligence-test: intelligence-image
+	$(INTEL_RUN) pytest -q tests/unit
+
+# Queue, lease and usage semantics against real PostgreSQL with pgvector.
+intelligence-test-integration: intelligence-image postgres-image
+	docker run --rm -v $(CURDIR):/repo -v /var/run/docker.sock:/var/run/docker.sock \
+		-e TESTCONTAINERS_RYUK_DISABLED=true -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+		--add-host=host.docker.internal:host-gateway $(INTEL_TEST_IMAGE) pytest -q -m integration tests/integration
 
 # ---- renderer (Playwright, in Docker) ----
 RENDERER_TEST_IMAGE := streamscale-renderer-test

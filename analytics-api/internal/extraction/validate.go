@@ -15,7 +15,9 @@ import (
 	"strings"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
+	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
+	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/netguard"
 )
 
@@ -26,10 +28,11 @@ var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // SubmitRequest is the POST /v1/extractions body.
 type SubmitRequest struct {
-	URLs    []string       `json:"urls"`
-	Profile *string        `json:"profile"`
-	Render  *string        `json:"render"`
-	Options *SubmitOptions `json:"options"`
+	URLs    []string              `json:"urls"`
+	Profile *string               `json:"profile"`
+	Render  *string               `json:"render"`
+	Options *SubmitOptions        `json:"options"`
+	AI      *intelligence.Request `json:"ai"`
 }
 
 // SubmitOptions are per-job connector options.
@@ -44,6 +47,7 @@ type Submission struct {
 	Profile        string
 	RenderMode     string
 	Options        contract.Options
+	AI             *intelcontract.Options // optional Phase 9 AI features
 	IdempotencyKey string
 	RequestHash    string
 }
@@ -101,6 +105,11 @@ func ParseSubmission(r *http.Request, policy netguard.Policy, maxURLs int) (*Sub
 	if req.Options != nil && req.Options.OCR != nil {
 		s.Options.OCR = *req.Options.OCR
 	}
+	if req.AI != nil {
+		ai, aiErrs := intelligence.Parse(req.AI, "ai.")
+		errs = append(errs, aiErrs...)
+		s.AI = ai
+	}
 
 	switch {
 	case req.URLs == nil:
@@ -134,12 +143,14 @@ func ParseSubmission(r *http.Request, policy netguard.Policy, maxURLs int) (*Sub
 }
 
 func requestHash(s *Submission) string {
+	// "ai" is omitted when absent, so hashes of requests without it are unchanged.
 	canon, _ := json.Marshal(struct {
-		URLs    []string         `json:"urls"`
-		Profile string           `json:"profile"`
-		Render  string           `json:"render"`
-		Options contract.Options `json:"options"`
-	}{s.NormalizedURLs, s.Profile, s.RenderMode, s.Options})
+		URLs    []string               `json:"urls"`
+		Profile string                 `json:"profile"`
+		Render  string                 `json:"render"`
+		Options contract.Options       `json:"options"`
+		AI      *intelcontract.Options `json:"ai,omitempty"`
+	}{s.NormalizedURLs, s.Profile, s.RenderMode, s.Options, s.AI})
 	sum := sha256.Sum256(canon)
 	return hex.EncodeToString(sum[:])
 }

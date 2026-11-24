@@ -70,7 +70,7 @@ func (s *Service) Submit(ctx context.Context, owner, credential, requestID strin
 	now := s.now()
 	job := Job{
 		ID: s.newID(), Owner: owner, APIKeyID: credential, IdempotencyKey: sub.IdempotencyKey, RequestHash: sub.RequestHash,
-		Status: contract.JobQueued, Profile: sub.Profile, RenderMode: sub.RenderMode, Options: sub.Options,
+		Status: contract.JobQueued, Profile: sub.Profile, RenderMode: sub.RenderMode, Options: sub.Options, AI: sub.AI,
 		SourceCount: len(sub.URLs), RequestID: requestID, CreatedAt: now, UpdatedAt: now,
 	}
 	sources := make([]Source, len(sub.URLs))

@@ -1,0 +1,5 @@
+# Runtime dependencies (exact pins). Licenses: Apache-2.0 / LGPL (psycopg) / BSD / MIT.
+confluent-kafka==2.10.0
+psycopg[binary]==3.2.9
+httpx==0.28.1
+jsonschema==4.23.0
