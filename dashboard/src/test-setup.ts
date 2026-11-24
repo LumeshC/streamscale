@@ -7,3 +7,6 @@ class RO {
   disconnect() {}
 }
 (globalThis as unknown as { ResizeObserver: typeof RO }).ResizeObserver ??= RO;
+
+// jsdom does not implement scrolling; the router resets scroll on navigation.
+window.scrollTo = () => {};

@@ -146,6 +146,11 @@ Every section has loading, error (with retry and request ID), empty, and "showin
 good data" states; charts have a table view; light and dark themes; responsive down to
 phone width. Details: [docs/phase-6.md](docs/phase-6.md).
 
+Phase 8 adds signed-in pages for extraction: submit one URL or a batch, follow job progress,
+retry failed URLs, preview results, export JSON or CSV, delete jobs, search extracted text,
+and manage personal API keys. Create the first account with `make create-user`. Details:
+[docs/phase-8.md](docs/phase-8.md#dashboard-82).
+
 ## Inspecting the backend directly
 
 ```bash
@@ -237,8 +242,8 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 
 ## Known limitations
 
-- No authentication or rate limiting on the metrics routes or the dashboard (local/internal use);
-  extraction routes use API keys.
+- No authentication or rate limiting on the metrics routes or the analytics dashboard
+  (local/internal use); extraction requires a signed-in session or an API key.
 - Extraction 7.1 limitations: see [docs/phase-7.md](docs/phase-7.md#known-limitations-71).
 - Totals and charts use closed windows, so they lag ~1–2 minutes; the live tiles come from Redis.
 - Consumer-lag history in the dashboard is session-local (the API reports point-in-time lag).

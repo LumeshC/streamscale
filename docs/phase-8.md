@@ -126,3 +126,52 @@ Both are attachments with `nosniff`, and both have the long-download time budget
 | worker | search text written and capped on a UTF-8 boundary; DB integration: a persisted result is full-text searchable |
 | e2e | new Phase 8 subtest (two users plus a service key): CSRF, ownership, search scoping, retry recovering a failed source on attempt 2, exports, per-user key, permanent delete of rows and objects, logout; plus every Phase 7 subtest |
 | migrations | 0006 on a v4 database with data and concurrent migrators; on the live database (3 jobs backfilled to `key:local`) |
+
+## Dashboard (8.2)
+
+The dashboard is still one React app served by nginx, which falls back to `index.html`
+for client-side routes. It calls only analytics-api through `/api/*`; there is no mock
+data at runtime.
+
+| Route | Sign-in | What it shows |
+|---|---|---|
+| `/` | no | Phase 6 analytics dashboard, unchanged |
+| `/login` | no | Email and password form; `?next=` returns you to the page you asked for |
+| `/extractions` | yes | Overview tiles (your 100 most recent jobs), submit form, history with status and date filters and "Load more" |
+| `/extractions/:job` | yes | Progress, every URL with status, type, attempts and error details; Retry failed, Export JSON/CSV, Cancel & delete |
+| `/extractions/:job/sources/:source` | yes | Result preview for the source type: metadata, warnings, article/product/table/sheet/archive/image views, text, links, downloads |
+| `/search` | yes | Full-text search; matches highlighted; the query and type filter live in the URL |
+| `/keys` | yes | Create (token shown once), list (prefix only) and revoke personal API keys |
+
+How it behaves:
+
+- **Session.** On load the app calls `/v1/auth/me`. Any 401 later (for example, an
+  expired session) sends you to sign-in with "Your session ended". Mutating requests send
+  the `ss_csrf` cookie value as `X-CSRF-Token`; the session cookie itself is HttpOnly and
+  never visible to scripts.
+- **Validation.** The submit form checks URLs with the same rules as the API (http(s)
+  only, no credentials, ports 80/443 only, no private, loopback or link-local addresses, no internal
+  hostnames, at most 100 per batch, duplicates flagged by line). Server field errors such as
+  `urls[3]` are shown as "Line 4: …". The server stays the authority.
+- **Polling.** A job page polls every 2 s for the first 10 polls, then 5 s until 30 polls,
+  then 10 s, and **stops** once the job is in a terminal state. The history list refreshes
+  every 5 s only while a job on screen is still running.
+- **Untrusted content.** Extracted text, titles, snippets and metadata are rendered as
+  React text, never as HTML. Search highlights come from `[[…]]` markers that are split
+  into `<mark>` elements, so HTML in the snippet stays literal text. Links are limited to
+  http(s), open in a new tab with `rel="noopener noreferrer nofollow"`, and remote images
+  are linked rather than loaded.
+- **Delete** asks for confirmation (focus starts on Cancel) and says the data cannot be
+  recovered.
+
+## Tests (8.2)
+
+| Suite | Covers |
+|---|---|
+| `lib/urls.test.ts` | URL policy (schemes, credentials, ports, IPv4/IPv6 private and loopback, hex IP forms, internal hostnames), batch parsing, duplicates, the 100-URL limit |
+| `api/extraction.test.ts` | CSRF header on mutations only, the 401 event, 204 handling, `/api` prefixing for download links |
+| `pages/phase8.test.tsx` | analytics stays open while extraction needs sign-in; login validation, generic failure and `?next=`; session-expiry notice; submit validation and server error mapping; job polling stops at a terminal status; error details, retry, delete confirmation; job load errors with request ID; result preview escaping and `javascript:` links not linked; article, product and CSV views; search highlighting without HTML injection, empty and validation states; key shown once, then revoked |
+
+Browser check against the live stack (`make up`): sign in, rejected metadata address,
+a real job on `https://example.com/` through to its result preview, search, the keys page,
+then 375 px in dark and light mode with no horizontal page scroll and no console errors.
