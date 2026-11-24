@@ -34,20 +34,36 @@ class Incoming:
     value: bytes
 
 
-def planned_runs(cfg: Config, provider: str, model: str, options: dict[str, Any]) -> list[NewRun]:
+def planned_runs(cfg: Config, provider: str, model: str, embed_model: str, options: dict[str, Any]) -> list[NewRun]:
     runs: list[NewRun] = []
     for feature in options.get("features", []):
         if feature not in SUPPORTED:
-            continue  # requested features this worker version cannot run yet
-        ident = identity(feature, provider, model, cfg.max_input_tokens, cfg.max_output_tokens)
-        runs.append(NewRun(feature, ident.config_hash, ident.provider, ident.model, ident.prompt_version, {}))
+            continue  # requested features this worker version cannot run
+        run_opts: dict[str, Any] = {}
+        schema_hash = ""
+        if feature == "structured":
+            if not isinstance(options.get("schema"), dict) or not options.get("schema_hash"):
+                continue  # the API never stores structured without a schema
+            schema_hash = str(options["schema_hash"])
+            run_opts = {"schema": options["schema"], "schema_hash": schema_hash}
+        ident = identity(
+            feature,
+            provider,
+            model,
+            cfg.max_input_tokens,
+            cfg.max_output_tokens,
+            embed_model=embed_model,
+            embed_dim=cfg.embed_dim,
+            schema_hash=schema_hash,
+        )
+        runs.append(NewRun(feature, ident.config_hash, ident.provider, ident.model, ident.prompt_version, run_opts))
     return runs
 
 
 class TriggerHandler:
-    def __init__(self, cfg: Config, store: TargetStore, dlq: DLQ, provider: str, model: str) -> None:
+    def __init__(self, cfg: Config, store: TargetStore, dlq: DLQ, provider: str, model: str, embed_model: str) -> None:
         self.cfg, self.store, self.dlq = cfg, store, dlq
-        self.provider, self.model = provider, model
+        self.provider, self.model, self.embed_model = provider, model, embed_model
 
     def handle(self, msg: Incoming) -> int:
         """Returns the number of runs queued. Raises InfraError (do not commit) on DB/Kafka failure."""
@@ -64,7 +80,7 @@ class TriggerHandler:
             return 0
         if target.job_status == "deleting" or target.source_status != "succeeded":
             return 0
-        runs = planned_runs(self.cfg, self.provider, self.model, target.options)
+        runs = planned_runs(self.cfg, self.provider, self.model, self.embed_model, target.options)
         n = self.store.enqueue(target, runs, self.cfg.max_attempts, reset_failed=explicit)
         if n:
             log.info(

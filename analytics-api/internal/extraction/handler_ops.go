@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
+	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
 	"github.com/google/uuid"
 )
@@ -238,15 +239,21 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 }
 
 type searchHitView struct {
-	JobID       string    `json:"job_id"`
-	SourceID    string    `json:"source_id"`
-	URL         string    `json:"url"`
-	Title       *string   `json:"title"`
-	SourceType  string    `json:"source_type"`
-	Snippet     string    `json:"snippet"`
-	Rank        float32   `json:"rank"`
-	ExtractedAt time.Time `json:"extracted_at"`
-	ResultHref  string    `json:"result_href"`
+	JobID       string     `json:"job_id"`
+	SourceID    string     `json:"source_id"`
+	URL         string     `json:"url"`
+	Title       *string    `json:"title"`
+	SourceType  string     `json:"source_type"`
+	Snippet     string     `json:"snippet"`
+	Rank        float32    `json:"rank"`
+	ExtractedAt time.Time  `json:"extracted_at"`
+	ResultHref  string     `json:"result_href"`
+	Match       *matchView `json:"match,omitempty"` // semantic: the best-matching chunk
+}
+
+type matchView struct {
+	CharStart int `json:"char_start"`
+	CharEnd   int `json:"char_end"`
 }
 
 type searchCursor struct {
@@ -257,7 +264,8 @@ type searchCursor struct {
 const MaxSearchResults = 500
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
-	q := httpx.ParseQuery(r, "q", "source_type", "job_id", "limit", "cursor")
+	q := httpx.ParseQuery(r, "q", "source_type", "job_id", "limit", "cursor", "mode")
+	mode := q.Enum("mode", "text", "text", "semantic")
 	text := strings.TrimSpace(q.String("q", ""))
 	if n := utf8.RuneCountInString(text); n < 2 || n > 200 {
 		q.Fail("q", "must be 2-200 characters")
@@ -281,6 +289,11 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ownerID, _ := owner(r)
+	if mode == "semantic" {
+		h.semanticSearch(w, r, ownerID, intelligence.SemanticQuery{Text: text, SourceType: sourceType, JobID: jobID,
+			Limit: limit + 1, Offset: cur.Offset}, limit, cur.Offset)
+		return
+	}
 	hits, err := h.Service.Store.Search(r.Context(), ownerID, SearchQuery{Text: text, SourceType: sourceType,
 		JobID: jobID, Limit: limit + 1, Offset: cur.Offset})
 	if err != nil {
@@ -300,5 +313,42 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			SourceType: h.SourceType, Snippet: h.Snippet, Rank: h.Rank, ExtractedAt: h.Extracted.UTC(),
 			ResultHref: "/v1/extractions/" + h.JobID + "/sources/" + h.SourceID + "/result"}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"query": text, "data": out, "page": page})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"query": text, "mode": "text", "data": out, "page": page})
+}
+
+// SemanticSearcher answers mode=semantic searches (Phase 9). nil: not configured.
+type SemanticSearcher interface {
+	Search(ctx context.Context, owner string, q intelligence.SemanticQuery) ([]intelligence.SemanticHit, error)
+}
+
+func (h *Handler) semanticSearch(w http.ResponseWriter, r *http.Request, ownerID string, q intelligence.SemanticQuery,
+	limit, offset int) {
+	if h.Semantic == nil {
+		httpx.WriteError(w, r, httpx.Unavailable("semantic search is not configured", nil))
+		return
+	}
+	hits, err := h.Semantic.Search(r.Context(), ownerID, q)
+	if errors.Is(err, intelligence.ErrEmbedUnavailable) {
+		httpx.WriteError(w, r, httpx.Unavailable("semantic search is unavailable: the AI service could not embed the query", err))
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, dbErr(err))
+		return
+	}
+	page := httpx.Page{Limit: limit}
+	if len(hits) > limit {
+		hits = hits[:limit]
+		if next := offset + limit; next < MaxSearchResults {
+			page.NextCursor = httpx.EncodeCursor(searchCursor{Offset: next})
+		}
+	}
+	out := make([]searchHitView, len(hits))
+	for i, x := range hits {
+		out[i] = searchHitView{JobID: x.JobID, SourceID: x.SourceID, URL: x.URL, Title: x.Title,
+			SourceType: x.SourceType, Snippet: x.Snippet, Rank: float32(x.Score), ExtractedAt: x.Extracted.UTC(),
+			ResultHref: "/v1/extractions/" + x.JobID + "/sources/" + x.SourceID + "/result",
+			Match:      &matchView{CharStart: x.CharStart, CharEnd: x.CharEnd}}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"query": q.Text, "mode": "semantic", "data": out, "page": page})
 }

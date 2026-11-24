@@ -25,6 +25,7 @@ end-to-end fixture server). No test may fetch external websites.
 | `product.html` | JSON-LD Product with offers, brand, GTIN, rating |
 | `product-microdata.html` | Microdata Product/Offer plus OpenGraph `product:*` price tags |
 | `spa.html` + `spa.js` | Empty `#root` filled by JavaScript; the script also tries loopback and an internal host (must be blocked by the proxy) |
+| `topic-baking.html`, `topic-astronomy.html`, `topic-sailing.html` | Phase 9: one topic each, for semantic-search relevance; the baking page has labelled facts (author, servings, oven temperature, vegan, ingredients) for schema extraction |
 | `zipslip.zip` | Entry named `../evil.txt`; must fail `archive_unsafe` |
 
 Binary fixtures are produced by `scripts/gen_fixtures.py` (see its docstring for the command).

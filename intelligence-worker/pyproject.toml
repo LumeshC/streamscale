@@ -21,7 +21,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "RUF"]
 ignore = ["S101", "S311", "RUF012"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106", "S108", "S104", "BLE001", "S113"]
+"tests/**" = ["S105", "S106", "S108", "S104", "BLE001", "S113", "S310"]
 
 [tool.mypy]
 python_version = "3.12"

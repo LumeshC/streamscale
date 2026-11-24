@@ -7,10 +7,12 @@ good; they exercise the pipeline."""
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..errors import Usage
 from ..features import keywords
 from ..features.model_features import verify_entities
+from ..features.structured import ground_answer
 from .base import Document, FeatureResult
 
 MODEL = "heuristic-v1"
@@ -79,3 +81,47 @@ class HeuristicFeatures:
     def topics(self, doc: Document) -> FeatureResult:
         terms = [str(k["term"]) for k in keywords.extract(doc.text, doc.title, limit=5)]
         return FeatureResult({"topics": terms[:5], "truncated_input": doc.stored_text_cut}, Usage())
+
+
+_LABEL = re.compile(r"^\s*([A-Za-z][A-Za-z _-]{1,60}?)\s*:\s*(.+?)\s*$", re.MULTILINE)
+_FIRST_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _convert(raw: str, sub: dict[str, Any]) -> Any:
+    t = sub.get("type")
+    if "enum" in sub:
+        return next((e for e in sub["enum"] if str(e).lower() == raw.lower()), None)
+    if t == "integer":
+        m = _FIRST_NUMBER.search(raw)
+        return int(float(m.group(0))) if m else None
+    if t == "number":
+        m = _FIRST_NUMBER.search(raw)
+        return float(m.group(0)) if m else None
+    if t == "boolean":
+        low = raw.lower().rstrip(".")
+        return True if low in ("yes", "true") else False if low in ("no", "false") else None
+    if t == "array":
+        items = sub.get("items", {})
+        vals = [_convert(p.strip().rstrip("."), items) for p in raw.split(",") if p.strip()]
+        return [v for v in vals if v is not None] or None
+    if t == "string":
+        return raw.rstrip(".")
+    return None
+
+
+class HeuristicStructured:
+    """Fills fields from "Label: value" lines whose label matches the field name
+    ("oven_temperature" matches "Oven temperature: 230 °C"). Same grounding as model output."""
+
+    def extract_structured(self, doc: Document, schema: dict[str, Any]) -> FeatureResult:
+        lines = {
+            m.group(1).strip().lower().replace("-", " "): (m.group(2), m.group(0).strip())
+            for m in _LABEL.finditer(doc.text)
+        }
+        answer: dict[str, Any] = {}
+        for name, sub in schema["properties"].items():
+            key = name.lower().replace("_", " ")
+            hit = next((v for label, v in lines.items() if label == key or label.startswith(key)), None)
+            value = _convert(hit[0], sub) if hit else None
+            answer[name] = {"value": value, "quote": hit[1] if hit and value is not None else ""}
+        return FeatureResult(ground_answer(doc.text, schema, answer, truncated=doc.stored_text_cut), Usage())

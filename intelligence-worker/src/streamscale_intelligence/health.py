@@ -1,14 +1,29 @@
-"""/healthz and /readyz, same contract as pkg/health."""
+"""/healthz and /readyz (same contract as pkg/health) and POST /internal/embed, which
+analytics-api calls to embed a search query with the configured embedding model. The port
+is not published; only containers on the stack's networks reach it."""
 
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from .errors import AIError
+
+log = logging.getLogger("intelligence-worker")
+
+MAX_QUERY_CHARS = 1000
+MAX_BODY_BYTES = 8192
+
+Embed = Callable[[str], dict[str, Any]]
 
 
-def serve(addr: str, ready: Callable[[], tuple[bool, dict[str, str]]]) -> ThreadingHTTPServer:
+def serve(
+    addr: str, ready: Callable[[], tuple[bool, dict[str, str]]], embed: Embed | None = None
+) -> ThreadingHTTPServer:
     host, _, port = addr.rpartition(":")
 
     class H(BaseHTTPRequestHandler):
@@ -21,7 +36,32 @@ def serve(addr: str, ready: Callable[[], tuple[bool, dict[str, str]]]) -> Thread
             else:
                 self._send(404, {"error": "not_found"})
 
-        def _send(self, code: int, body: dict[str, object]) -> None:
+        def do_POST(self) -> None:
+            if self.path != "/internal/embed" or embed is None:
+                self._send(404, {"error": "not_found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= MAX_BODY_BYTES:
+                self._send(400, {"error": "bad_request", "message": "body must be 1-8192 bytes of JSON"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length))
+                text = body["text"] if isinstance(body, dict) else None
+            except (ValueError, KeyError):
+                text = None
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_QUERY_CHARS:
+                self._send(400, {"error": "bad_request", "message": "text must be 1-1000 characters"})
+                return
+            try:
+                self._send(200, embed(text))
+            except AIError as exc:
+                status = 503 if exc.retryable else 502
+                self._send(status, {"error": exc.code, "message": exc.message[:300]})
+
+        def _send(self, code: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")

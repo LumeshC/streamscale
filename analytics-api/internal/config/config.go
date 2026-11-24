@@ -85,6 +85,11 @@ type Extraction struct {
 	S3SecretKey string
 	S3UseTLS    bool
 	S3PathStyle bool
+
+	// Phase 9: the intelligence worker's query-embedding endpoint (semantic search).
+	// Empty: mode=semantic returns 503.
+	AIEmbedURL     string
+	AIEmbedTimeout time.Duration
 }
 
 // ExtractionTopics are the Kafka topic names (H1).
@@ -138,12 +143,14 @@ func Load() (Config, error) {
 			Processed: envcfg.String("EXTRACTION_TOPIC_PROCESSED", "extraction.processed"),
 			DLQ:       envcfg.String("EXTRACTION_TOPIC_DLQ", "extraction.dlq"),
 		},
-		S3Endpoint:  envcfg.String("S3_ENDPOINT", "http://localhost:7070"),
-		S3Region:    envcfg.String("S3_REGION", "us-east-1"),
-		S3Bucket:    envcfg.String("S3_BUCKET", "streamscale-extraction"),
-		S3AccessKey: envcfg.String("S3_ACCESS_KEY_ID", ""),
-		S3SecretKey: envcfg.String("S3_SECRET_ACCESS_KEY", ""),
-		S3PathStyle: envcfg.String("S3_FORCE_PATH_STYLE", "true") != "false",
+		S3Endpoint:     envcfg.String("S3_ENDPOINT", "http://localhost:7070"),
+		S3Region:       envcfg.String("S3_REGION", "us-east-1"),
+		S3Bucket:       envcfg.String("S3_BUCKET", "streamscale-extraction"),
+		S3AccessKey:    envcfg.String("S3_ACCESS_KEY_ID", ""),
+		S3SecretKey:    envcfg.String("S3_SECRET_ACCESS_KEY", ""),
+		S3PathStyle:    envcfg.String("S3_FORCE_PATH_STYLE", "true") != "false",
+		AIEmbedURL:     envcfg.String("API_AI_EMBED_URL", ""),
+		AIEmbedTimeout: ms("API_AI_EMBED_TIMEOUT_MS", 20*time.Second),
 	}
 	if err := c.Extraction.validate(); err != nil {
 		return Config{}, err

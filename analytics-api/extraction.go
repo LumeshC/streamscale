@@ -132,6 +132,14 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 		Service: svc, Auth: authSvc, Limiter: limiter, Objects: objects, Policy: policy,
 		MaxURLsPerJob: ec.MaxURLsPerJob, ArtifactTimeout: ec.ArtifactTimeout, Log: log,
 	}
+	if ec.AIEmbedURL != "" {
+		h.Semantic = &intelligence.Semantic{
+			Embedder: &intelligence.EmbedClient{URL: ec.AIEmbedURL, Timeout: ec.AIEmbedTimeout},
+			Store:    intelligence.NewPostgres(pool),
+		}
+	} else {
+		log.Warn("semantic search disabled: API_AI_EMBED_URL is not set")
+	}
 	ai := &intelligence.Handler{Store: intelligence.NewPostgres(pool), Auth: authSvc,
 		Topic: intelcontract.TopicRequests, Log: log}
 	if pub != nil {

@@ -747,12 +747,20 @@ paths:
   /v1/search:
     get:
       tags: [extraction]
-      summary: Full-text search over your extraction results
+      summary: Full-text or semantic search over your extraction results
       description: |
-        PostgreSQL full-text search (web-search syntax: words, "quoted phrases", `or`,
-        `-excluded`) over titles and extracted text of the caller's results. Not
-        semantic search. Snippets mark matches with `[[` and `]]`. Results of deleted
-        jobs never appear. At most 500 results (offset cursor).
+        `mode=text` (default): PostgreSQL full-text search (web-search syntax: words,
+        "quoted phrases", `or`, `-excluded`) over titles and extracted text of the caller's
+        results. Snippets mark matches with `[[` and `]]`.
+
+        `mode=semantic` (Phase 9): the query is embedded with the configured embedding model
+        and compared (cosine) with the chunks of sources that ran the `embeddings` AI
+        feature; each source appears once, with its best-matching chunk as the snippet,
+        `match` offsets into its extracted text, and `rank` = cosine similarity. Only vectors
+        from the current embedding model and version are compared. `503` when the AI
+        service cannot embed the query.
+
+        Results of deleted jobs never appear. At most 500 results (offset cursor).
       operationId: searchExtractions
       security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
@@ -769,6 +777,9 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [text, semantic], default: text }
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
@@ -777,9 +788,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [query, data, page]
+                required: [query, mode, data, page]
                 properties:
                   query: { type: string }
+                  mode: { type: string, enum: [text, semantic] }
                   data:
                     type: array
                     items:
@@ -794,6 +806,12 @@ paths:
                         rank: { type: number }
                         extracted_at: { type: string, format: date-time }
                         result_href: { type: string }
+                        match:
+                          type: object
+                          description: semantic only — the best-matching chunk's span in the extracted text
+                          properties:
+                            char_start: { type: integer }
+                            char_end: { type: integer }
                   page: { $ref: "#/components/schemas/Page" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -1196,14 +1214,35 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [summary, entities, classification, topics, keywords] }
-          description: structured and embeddings arrive in a later release.
+          items: { type: string, enum: [summary, entities, classification, topics, keywords, structured, embeddings] }
+          description: |
+            `structured` needs `schema`. `embeddings` makes the job's sources findable with
+            `GET /v1/search?mode=semantic`.
+        schema:
+          type: object
+          description: |
+            JSON Schema (draft 2020-12 subset) of the data to extract; required with `structured`.
+            Root `type: object` with `properties`; keywords type, properties, required, items, enum,
+            description, title, format, minItems, maxItems, additionalProperties (false only). Types
+            object, array, string, number, integer, boolean. At most 16 KiB, 5 levels, 50 properties;
+            no `$ref`. Each top-level property is a field: the result reports it as found (with
+            evidence from the source), uncertain (proposed but not supported by the text; not in
+            `data`) or missing.
+          example:
+            type: object
+            properties:
+              author: { type: string }
+              servings: { type: integer }
+              vegan: { type: boolean }
+            required: [author]
     AIOptions:
       type: object
       required: [version, features]
       properties:
         version: { type: integer, enum: [1] }
         features: { type: array, items: { type: string } }
+        schema: { type: object, description: The canonical user schema (structured) }
+        schema_hash: { type: string, example: "sha256:…" }
     AISource:
       type: object
       required: [source_id, position, url, status, features]
@@ -1238,7 +1277,10 @@ components:
             evidence is exact source text with character offsets into the extracted text (source:
             "quote" when the model's quote was verified, "located" when the worker found it). classification: {label, confidence,
             taxonomy, truncated_input}. topics: {topics, truncated_input}. keywords: {keywords:
-            [{term, score}], method, truncated_input}. skipped runs: {skipped: reason}.
+            [{term, score}], method, truncated_input}. structured: {data, fields: {name: {status:
+            found|uncertain|missing, value, evidence}}, missing, uncertain, schema_valid,
+            truncated_input}; `data` holds only found values. embeddings: {chunks, model, version,
+            dim, truncated_input}. skipped runs: {skipped: reason}.
         error:
           type: object
           nullable: true

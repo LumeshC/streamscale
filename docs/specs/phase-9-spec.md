@@ -90,7 +90,7 @@ AI status is separate from extraction status: a job can be `succeeded` while its
 
 ## 4. Semantic search
 
-- Text is split into chunks of about 800 tokens with 100 tokens of overlap, on paragraph
+- Text is split into chunks of about 2000 characters (~650 tokens) with 250 characters of overlap (amended in 9.2: nomic-embed-text's context), on paragraph
   boundaries where possible. Each chunk is stored in `ai_chunks` with: `chunk_id`
   (`{source_id}:{content_hash}:{index}`), owner, job and source IDs, character offsets,
   `content_hash`, `embedding_model`, `embedding_version`, `embedding vector(768)`.
@@ -98,7 +98,7 @@ AI status is separate from extraction status: a job can be `succeeded` while its
   `embedding_model` and `embedding_version` (vectors from different models are never
   compared) and by optional `source_type` or `job_id`.
 - `GET /v1/search?mode=semantic&q=…` returns the best chunk per source with its text
-  (snippet), distance and offsets. `mode=text` (default) is the Phase 8 full-text search,
+  (snippet), cosine similarity (`rank`) and offsets. `mode=text` (default) is the Phase 8 full-text search,
   unchanged.
 
 ## 5. Data model (migration `0007_intelligence.sql`, additive)

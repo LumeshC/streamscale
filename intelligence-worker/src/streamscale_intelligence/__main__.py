@@ -14,6 +14,7 @@ from . import WORKER_VERSION, contract
 from .config import Config
 from .db import DB, Terminal
 from .errors import AIError, InfraError
+from .features.embeddings import EMBED_VERSION
 from .health import serve
 from .kafka_io import OutboundProducer, make_consumer, tp
 from .log import setup
@@ -100,7 +101,14 @@ def main() -> None:
             return False, checks
         return True, checks
 
-    serve(cfg.health_addr, ready)
+    def embed_query(text: str) -> dict[str, Any]:
+        # Query embeddings are small and interactive: no queueing, but they share the rate
+        # limiter with runs so searches cannot starve the model server.
+        limiter.acquire()
+        vec = kit.embeddings.embed_query(text)
+        return {"model": kit.embed_model, "version": EMBED_VERSION, "dim": len(vec), "vector": vec}
+
+    serve(cfg.health_addr, ready, embed_query)
 
     def on_signal(*_: object) -> None:
         stop.set()
@@ -109,7 +117,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, on_signal)
 
     trigger_db = DB(cfg.database_url)
-    handler = TriggerHandler(cfg, trigger_db, producer, kit.provider, kit.text_model)
+    handler = TriggerHandler(cfg, trigger_db, producer, kit.provider, kit.text_model, kit.embed_model)
     consumer = make_consumer(cfg.kafka_brokers, cfg.consumer_group)
 
     def on_assign(_c: Any, parts: list[Any]) -> None:
@@ -122,6 +130,7 @@ def main() -> None:
             "version": WORKER_VERSION,
             "provider": cfg.provider,
             "text_model": kit.text_model,
+            "embed_model": kit.embed_model,
             "concurrency": cfg.concurrency,
             "worker_id": cfg.worker_id,
         },

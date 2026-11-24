@@ -75,7 +75,7 @@ class DLQ:
 
 def handler(store: Store) -> tuple[TriggerHandler, DLQ]:
     dlq = DLQ()
-    return TriggerHandler(Config(), store, dlq, "ollama", "llama3.2:3b"), dlq
+    return TriggerHandler(Config(), store, dlq, "ollama", "llama3.2:3b", "nomic-embed-text"), dlq
 
 
 def msg(value: bytes, topic: str = "extraction.processed") -> Incoming:
@@ -83,11 +83,11 @@ def msg(value: bytes, topic: str = "extraction.processed") -> Incoming:
 
 
 def test_processed_success_queues_supported_features() -> None:
-    s = Store({"version": 1, "features": ["summary", "keywords", "structured"]})
+    s = Store({"version": 1, "features": ["summary", "keywords", "structured"]})  # structured without schema
     h, dlq = handler(s)
     assert h.handle(msg(processed())) == 2
     runs, reset = s.calls[0]
-    assert [r.feature for r in runs] == ["summary", "keywords"]  # structured arrives in 9.2
+    assert [r.feature for r in runs] == ["summary", "keywords"]  # the API never stores structured without one
     assert reset is False and dlq.sent == []
     summary = runs[0]
     assert summary.config_hash == identity("summary", "ollama", "llama3.2:3b", 6000, 1024).config_hash
@@ -137,3 +137,23 @@ def test_config_hash_changes_with_model_prompt_and_limits() -> None:
     assert a != identity("entities", "ollama", "llama3.2:3b", 6000, 1024).config_hash
     # keywords do not depend on the model at all
     assert identity("keywords", "ollama", "a", 1, 1) == identity("keywords", "fake", "b", 2, 2)
+    # structured depends on the user schema; embeddings on the embedding model, not the text model
+    s1 = identity("structured", "ollama", "m", 6000, 1024, schema_hash="sha256:1").config_hash
+    assert s1 != identity("structured", "ollama", "m", 6000, 1024, schema_hash="sha256:2").config_hash
+    e1 = identity("embeddings", "ollama", "llama3.2:3b", 6000, 1024, embed_model="nomic-embed-text")
+    assert e1.model == "nomic-embed-text" and e1.prompt_version.startswith("chunks-")
+    assert e1 == identity("embeddings", "ollama", "other-text-model", 1, 1, embed_model="nomic-embed-text")
+    assert e1 != identity("embeddings", "ollama", "llama3.2:3b", 6000, 1024, embed_model="mxbai-embed-large")
+
+
+def test_structured_and_embeddings_runs_carry_their_options() -> None:
+    schema = {"type": "object", "properties": {"author": {"type": "string"}}}
+    s = Store(
+        {"version": 1, "features": ["structured", "embeddings"], "schema": schema, "schema_hash": "sha256:" + "f" * 64}
+    )
+    h, _ = handler(s)
+    assert h.handle(msg(processed())) == 2
+    structured, emb = s.calls[0][0]
+    assert structured.options == {"schema": schema, "schema_hash": "sha256:" + "f" * 64}
+    assert structured.model == "llama3.2:3b" and structured.prompt_version == "structured/v2"
+    assert emb.model == "nomic-embed-text" and emb.options == {}

@@ -315,8 +315,10 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 				"AI_CONCURRENCY":    "2",
 				"AI_CONSUMER_GROUP": "streamscale-intelligence-e2e",
 			},
-			Networks:   []string{backend.Name},
-			WaitingFor: wait.ForLog("intelligence worker started").WithStartupTimeout(3 * time.Minute),
+			// pub only so the in-process API can reach /internal/embed through a mapped port.
+			Networks:     []string{backend.Name, pub.Name},
+			ExposedPorts: []string{"8086/tcp"},
+			WaitingFor:   wait.ForLog("intelligence worker started").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
 	})
@@ -324,6 +326,11 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatalf("intelligence worker: %v", err)
 	}
 	term(iw)
+	iwHost, _ := iw.Host(ctx)
+	iwPort, err := iw.MappedPort(ctx, "8086/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// analytics-api in process, wired exactly like main.go's setupExtraction.
 	ro, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 4, StatementTimeout: 10 * time.Second})
@@ -357,7 +364,10 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
 		Settings: auth.Settings{CookieSecure: false, SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}
 	eh := &extraction.Handler{Service: svc, Auth: authSvc, Limiter: extraction.NoLimit{}, Objects: objects,
-		Policy: netguard.DefaultPolicy(), MaxURLsPerJob: 100, ArtifactTimeout: 30 * time.Second, Log: log}
+		Policy: netguard.DefaultPolicy(), MaxURLsPerJob: 100, ArtifactTimeout: 30 * time.Second, Log: log,
+		Semantic: &intelligence.Semantic{
+			Embedder: &intelligence.EmbedClient{URL: "http://" + iwHost + ":" + iwPort.Port(), Timeout: 10 * time.Second},
+			Store:    intelligence.NewPostgres(rw)}}
 	routes := append(eh.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	aiH := &intelligence.Handler{Store: intelligence.NewPostgres(rw), Publisher: aiPub{pub0}, Auth: authSvc,
 		Topic: intelcontract.TopicRequests, Log: log}

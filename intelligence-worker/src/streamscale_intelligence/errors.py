@@ -19,6 +19,8 @@ CODES: dict[str, str] = {
     "invalid_model_output": PERMANENT,  # still invalid after one repair request
     "output_truncated": PERMANENT,  # the model hit its output-token limit twice
     "usage_limit": PERMANENT,  # AI_DAILY_TOKEN_LIMIT reached; request again later
+    "invalid_schema": PERMANENT,  # the user schema is outside the supported subset
+    "embedding_dimension": PERMANENT,  # the embedding model's vectors do not fit the column
     "worker_lost": TRANSIENT,  # lease expired (worker crashed or hung)
     "internal": PERMANENT,
 }

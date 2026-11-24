@@ -8,9 +8,11 @@ from typing import Any
 
 from streamscale_intelligence.db import ClaimedRun, SourceText, Terminal
 from streamscale_intelligence.errors import AIError, LeaseLost, Usage
+from streamscale_intelligence.features.embeddings import EmbeddingFeature, HashingEmbeddingModel
 from streamscale_intelligence.features.keywords import StatisticalKeywords
 from streamscale_intelligence.features.model_features import ModelFeatures
-from streamscale_intelligence.providers.base import Toolkit
+from streamscale_intelligence.features.structured import ModelStructured
+from streamscale_intelligence.providers.base import Chunk, Toolkit
 from streamscale_intelligence.runner import RateLimiter, Runner, backoff
 
 from .helpers import ScriptedModel, doc
@@ -98,6 +100,9 @@ class Store:
     def skip(self, r: ClaimedRun, w: str, reason: str) -> None:
         self.outcome = ("skipped", reason)
 
+    def save_chunks(self, r: ClaimedRun, w: str, chunks: list[Chunk]) -> None:
+        self.chunks = chunks
+
 
 class CountingLimiter(RateLimiter):
     def __init__(self) -> None:
@@ -112,7 +117,18 @@ class CountingLimiter(RateLimiter):
 def runner(store: Store, model: ScriptedModel, limit: int = 0) -> tuple[Runner, list[Terminal], CountingLimiter]:
     events: list[Terminal] = []
     f = ModelFeatures(model, 6000, 512)
-    kit = Toolkit("scripted", "scripted-1", f, f, f, StatisticalKeywords())
+    emb = EmbeddingFeature(HashingEmbeddingModel(), 768)
+    kit = Toolkit(
+        "scripted",
+        "scripted-1",
+        f,
+        f,
+        f,
+        StatisticalKeywords(),
+        ModelStructured(model, 6000, 512),
+        emb,
+        "hash-embed-v1",
+    )
     lim = CountingLimiter()
     r = Runner(
         store,

@@ -132,9 +132,21 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: %v", field, errs)
 		}
 	}
-	_, errs = Parse(&Request{Features: []string{"structured"}, Schema: json.RawMessage(`{"type":"object"}`)}, "")
-	if len(errs) != 2 || !strings.Contains(errs[0].Reason, "not available yet") || errs[1].Field != "schema" {
-		t.Errorf("9.2 features must be rejected clearly: %v", errs)
+	// structured needs a schema; a schema needs structured
+	if _, errs := Parse(&Request{Features: []string{"structured"}}, ""); len(errs) != 1 || errs[0].Field != "schema" {
+		t.Errorf("structured without schema: %v", errs)
+	}
+	if _, errs := Parse(&Request{Features: []string{"summary"}, Schema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)}, ""); len(errs) != 1 {
+		t.Errorf("schema without structured: %v", errs)
+	}
+	o, errs = Parse(&Request{Features: []string{"structured", "embeddings"},
+		Schema: json.RawMessage(`{ "properties": {"author": {"type": "string"}}, "type": "object" }`)}, "ai.")
+	if len(errs) != 0 || string(o.Schema) != `{"properties":{"author":{"type":"string"}},"type":"object"}` ||
+		!strings.HasPrefix(o.SchemaHash, "sha256:") {
+		t.Errorf("valid structured: %+v %v", o, errs)
+	}
+	if _, errs := Parse(&Request{Features: []string{"structured"}, Schema: json.RawMessage(`{"type":"object","properties":{"a":{"$ref":"#/x"}}}`)}, "ai."); len(errs) == 0 || errs[0].Field != "ai.schema" {
+		t.Errorf("bad schema: %v", errs)
 	}
 }
 

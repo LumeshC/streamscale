@@ -16,6 +16,7 @@ VERSIONS = {
     "classification": "classification/v2",
     "topics": "topics/v1",
     "keywords": "keywords/v1",
+    "structured": "structured/v2",
 }
 
 TAXONOMY_VERSION = "taxonomy/v1"
@@ -133,4 +134,13 @@ def topics_prompt(doc: str) -> str:
     return (
         "Give up to 5 short topic labels (1 to 4 words each, lower case) describing what the document is "
         "about, most important first.\n\n" + doc
+    )
+
+
+def structured_prompt(doc: str, fields: str) -> str:
+    return (
+        "Extract these fields from the document:\n" + fields + "\n\n"
+        "For each field give its value and a short quote of 3 to 20 words copied exactly from the document that "
+        "states it. If the document does not state a field, give null as the value and an empty quote. Never "
+        "guess, infer or use outside knowledge: only values the document states.\n\n" + doc
     )

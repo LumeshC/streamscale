@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .errors import AIError, InfraError, LeaseLost, Usage
-from .providers.base import Document
+from .providers.base import Chunk, Document
 
 T = TypeVar("T")
 
@@ -360,6 +360,48 @@ class DB:
             sets = "status = 'failed', completed_at = now(), error_code = %s, error_class = %s, error_message = %s"
             params = (err.code, err.error_class, err.message[:1024])
         return self._one(lambda cur: self._finish(cur, run, worker_id, sets, params, err.usage, duration_ms))
+
+    def save_chunks(self, run: ClaimedRun, worker_id: str, chunks: list[Chunk]) -> None:
+        """Store a source's chunks (idempotent) and drop its chunks from older content or
+        configurations, in one transaction, only while this worker holds the run's lease."""
+
+        def q(cur: psycopg.Cursor[dict[str, Any]]) -> None:
+            cur.execute(
+                "SELECT 1 FROM ai_runs WHERE run_id = %s AND status = 'running' AND lease_owner = %s AND attempts = %s"
+                " FOR UPDATE",
+                (run.run_id, worker_id, run.attempts),
+            )
+            if cur.fetchone() is None:
+                raise LeaseLost(run.run_id)
+            cur.execute(
+                """DELETE FROM ai_chunks WHERE source_id = %s
+                     AND NOT (content_hash = %s AND embedding_model = %s AND embedding_version = %s)""",
+                (run.source_id, run.content_hash, run.model, run.prompt_version),
+            )
+            prefix = f"{run.source_id}:{run.content_hash.removeprefix('sha256:')[:16]}:{run.model}@{run.prompt_version}"
+            for c in chunks:
+                cur.execute(
+                    """INSERT INTO ai_chunks (chunk_id, job_id, source_id, owner, chunk_index, char_start, char_end,
+                                              text, content_hash, embedding_model, embedding_version, embedding)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
+                       ON CONFLICT (chunk_id) DO NOTHING""",
+                    (
+                        f"{prefix}:{c.index}",
+                        run.job_id,
+                        run.source_id,
+                        run.owner,
+                        c.index,
+                        c.start,
+                        c.end,
+                        c.text[:16384],
+                        run.content_hash,
+                        run.model,
+                        run.prompt_version,
+                        "[" + ",".join(f"{x:.7g}" for x in c.vector) + "]",
+                    ),
+                )
+
+        self._one(q)
 
     def skip(self, run: ClaimedRun, worker_id: str, reason: str) -> None:
         self._one(

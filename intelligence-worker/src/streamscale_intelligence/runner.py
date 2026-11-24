@@ -13,7 +13,7 @@ from typing import Protocol
 
 from .db import ClaimedRun, SourceText, Terminal
 from .errors import AIError, InfraError, LeaseLost, Usage
-from .providers.base import Document, FeatureResult, Toolkit
+from .providers.base import Chunk, Document, FeatureResult, Toolkit
 
 log = logging.getLogger("intelligence-worker")
 
@@ -32,6 +32,7 @@ class RunStore(Protocol):
         self, run: ClaimedRun, worker_id: str, err: AIError, retry_at: datetime | None, duration_ms: int
     ) -> Terminal | None: ...
     def skip(self, run: ClaimedRun, worker_id: str, reason: str) -> None: ...
+    def save_chunks(self, run: ClaimedRun, worker_id: str, chunks: list[Chunk]) -> None: ...
 
 
 class RateLimiter:
@@ -129,7 +130,9 @@ class Runner:
                         "usage_limit", f"the daily AI token limit ({self.limit}) is reached; request again tomorrow"
                     )
                 self.limiter.acquire()
-            result = self._dispatch(run.feature, src.document)
+            result = self._dispatch(run, src.document)
+            if run.feature == "embeddings":
+                self.store.save_chunks(run, self.worker_id, result.chunks)
         except AIError as err:
             self._failed(run, err, started)
             return
@@ -156,9 +159,9 @@ class Runner:
         if term is not None:
             self.publish(term)
 
-    def _dispatch(self, feature: str, doc: Document) -> FeatureResult:
+    def _dispatch(self, run: ClaimedRun, doc: Document) -> FeatureResult:
         k = self.kit
-        match feature:
+        match run.feature:
             case "summary":
                 return k.summarizer.summarize(doc)
             case "entities":
@@ -169,7 +172,11 @@ class Runner:
                 return k.classifier.topics(doc)
             case "keywords":
                 return k.keywords.keywords(doc)
-        raise AIError("internal", f"feature {feature!r} is not supported by this worker version")
+            case "structured":
+                return k.structured.extract_structured(doc, run.options.get("schema") or {})
+            case "embeddings":
+                return k.embeddings.embed_document(doc)
+        raise AIError("internal", f"feature {run.feature!r} is not supported by this worker version")
 
     def _failed(self, run: ClaimedRun, err: AIError, started: float) -> None:
         retry_at = None

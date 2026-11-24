@@ -40,6 +40,7 @@ type Handler struct {
 	Policy          netguard.Policy
 	MaxURLsPerJob   int
 	ArtifactTimeout time.Duration
+	Semantic        SemanticSearcher // Phase 9 semantic search; nil when not configured
 	Log             *slog.Logger
 }
 
@@ -62,9 +63,12 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 
 var longRunning = regexp.MustCompile(`^/v1/extractions/[^/]+/(sources/[^/]+/artifacts/[^/]+|download)$`)
 
-// IsArtifactRequest exempts downloads (artifacts and job exports) from the
-// global request deadline; those handlers apply ArtifactTimeout themselves.
-func IsArtifactRequest(r *http.Request) bool { return longRunning.MatchString(r.URL.Path) }
+// IsArtifactRequest exempts downloads (artifacts and job exports) and semantic searches
+// from the global request deadline; those handlers apply their own timeouts
+// (ArtifactTimeout; the embed client's timeout, which covers a model load).
+func IsArtifactRequest(r *http.Request) bool {
+	return longRunning.MatchString(r.URL.Path) || (r.URL.Path == "/v1/search" && r.URL.Query().Get("mode") == "semantic")
+}
 
 // owner returns the principal's ID (the data owner) and the credential used.
 func owner(r *http.Request) (string, string) {

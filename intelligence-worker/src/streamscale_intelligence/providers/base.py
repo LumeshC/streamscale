@@ -32,10 +32,22 @@ class Document:
         return self.text_length > len(self.text)
 
 
+@dataclass(frozen=True)
+class Chunk:
+    """A span of the document text with its embedding."""
+
+    index: int
+    start: int
+    end: int
+    text: str
+    vector: list[float]
+
+
 @dataclass
 class FeatureResult:
     output: dict[str, Any]
     usage: Usage = field(default_factory=Usage)
+    chunks: list[Chunk] = field(default_factory=list)  # embeddings only
 
 
 @dataclass(frozen=True)
@@ -86,6 +98,16 @@ class KeywordExtractor(Protocol):
     def keywords(self, doc: Document) -> FeatureResult: ...
 
 
+class StructuredExtractor(Protocol):
+    def extract_structured(self, doc: Document, schema: dict[str, Any]) -> FeatureResult: ...
+
+
+class DocumentEmbedder(Protocol):
+    def embed_document(self, doc: Document) -> FeatureResult: ...
+
+    def embed_query(self, text: str) -> list[float]: ...
+
+
 @dataclass(frozen=True)
 class Toolkit:
     """The capabilities a configured provider offers, plus what identifies its output."""
@@ -96,3 +118,6 @@ class Toolkit:
     entities: EntityExtractor
     classifier: Classifier
     keywords: KeywordExtractor
+    structured: StructuredExtractor
+    embeddings: DocumentEmbedder
+    embed_model: str

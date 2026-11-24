@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,6 +226,117 @@ func phase9Subtests(t *testing.T, ctx context.Context, e *xenv) {
 				t.Fatalf("AI runs not purged: %d", e.aiRuns(t, ctx, jobID))
 			}
 			time.Sleep(time.Second)
+		}
+	})
+
+	t.Run("phase 9.2: schema extraction with grounded fields and semantic search", func(t *testing.T) {
+		carol, dave := e.login(t, "carol@example.com"), e.login(t, "dave@example.com")
+		schema := map[string]any{
+			"type":     "object",
+			"required": []string{"author"},
+			"properties": map[string]any{
+				"author":           map[string]any{"type": "string"},
+				"servings":         map[string]any{"type": "integer"},
+				"oven_temperature": map[string]any{"type": "number"},
+				"vegan":            map[string]any{"type": "boolean"},
+				"cuisine":          map[string]any{"type": "string"},
+			},
+		}
+		// Invalid schemas are rejected at submission.
+		code, bad := carol.json(t, "POST", "/v1/extractions", map[string]any{
+			"urls": []string{fx + "/fixtures/topic-baking.html"},
+			"ai":   map[string]any{"features": []string{"structured"}, "schema": map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"$ref": "#/x"}}}},
+		})
+		if code != 400 {
+			t.Fatalf("bad schema accepted: %d %v", code, bad)
+		}
+
+		pages := []string{"topic-baking.html", "topic-astronomy.html", "topic-sailing.html"}
+		urls := make([]string, len(pages))
+		for i, p := range pages {
+			urls[i] = fx + "/fixtures/" + p
+		}
+		code, job := carol.json(t, "POST", "/v1/extractions", map[string]any{
+			"urls": urls, "ai": map[string]any{"features": []string{"structured", "embeddings"}, "schema": schema},
+		})
+		if code != 202 {
+			t.Fatalf("submit %d %v", code, job)
+		}
+		jobID := job["job_id"].(string)
+		carol.waitTerminal(t, jobID)
+		st := carol.waitAI(t, jobID, 6)
+		byURL := map[string]map[string]any{}
+		for _, x := range st["sources"].([]any) {
+			src := x.(map[string]any)
+			byURL[src["url"].(string)] = src["features"].(map[string]any)
+		}
+		for _, u := range urls {
+			for _, f := range []string{"structured", "embeddings"} {
+				if r, _ := byURL[u][f].(map[string]any); r == nil || r["status"] != "succeeded" {
+					t.Fatalf("%s %s: %v", u, f, byURL[u][f])
+				}
+			}
+		}
+		baking := byURL[urls[0]]["structured"].(map[string]any)["output"].(map[string]any)
+		data := baking["data"].(map[string]any)
+		if data["author"] != "Grace Baker" || data["servings"].(float64) != 8 || data["vegan"] != true {
+			t.Errorf("baking data %v", data)
+		}
+		fields := baking["fields"].(map[string]any)
+		if fields["cuisine"].(map[string]any)["status"] != "missing" || baking["schema_valid"] != true {
+			t.Errorf("baking fields %v", fields)
+		}
+		ev := fields["author"].(map[string]any)["evidence"].([]any)[0].(map[string]any)
+		if ev["quote"] == "" || ev["end"].(float64) <= ev["start"].(float64) {
+			t.Errorf("author evidence %v", ev)
+		}
+		astro := byURL[urls[1]]["structured"].(map[string]any)["output"].(map[string]any)
+		if astro["data"].(map[string]any)["author"] != nil || astro["schema_valid"] != false {
+			t.Errorf("astronomy page must not invent an author: %v", astro)
+		}
+		if n := byURL[urls[2]]["embeddings"].(map[string]any)["output"].(map[string]any)["chunks"].(float64); n < 1 {
+			t.Errorf("sailing chunks %v", n)
+		}
+
+		// Semantic search ranks the matching page first (deterministic hashing embedder).
+		for query, want := range map[string]string{
+			"how long to bake bread dough with flour and yeast": urls[0],
+			"which planets can I see through a telescope":       urls[1],
+			"tacking a sailboat against the wind":               urls[2],
+		} {
+			code, res := carol.json(t, "GET", "/v1/search?mode=semantic&job_id="+jobID+"&q="+strings.ReplaceAll(query, " ", "+"), nil)
+			if code != 200 || res["mode"] != "semantic" {
+				t.Fatalf("semantic search %d %v", code, res)
+			}
+			hits := res["data"].([]any)
+			if len(hits) != 3 || hits[0].(map[string]any)["url"] != want {
+				t.Errorf("%q: first hit %v, want %s", query, hits, want)
+			}
+			if hits[0].(map[string]any)["match"] == nil {
+				t.Errorf("%q: no match span", query)
+			}
+		}
+		if _, res := dave.json(t, "GET", "/v1/search?mode=semantic&q=bake+bread", nil); len(res["data"].([]any)) != 0 {
+			t.Errorf("dave sees carol's chunks: %v", res["data"])
+		}
+		var chunks int
+		_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM ai_chunks WHERE job_id = $1`, jobID).Scan(&chunks)
+		if code, _ := carol.json(t, "DELETE", "/v1/extractions/"+jobID, nil); code != 202 || chunks < 3 {
+			t.Fatalf("delete %d (chunks %d)", code, chunks)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM ai_chunks WHERE job_id = $1`, jobID).Scan(&chunks)
+			if chunks == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("chunks not purged: %d", chunks)
+			}
+			time.Sleep(time.Second)
+		}
+		if _, res := carol.json(t, "GET", "/v1/search?mode=semantic&q=bake+bread", nil); len(res["data"].([]any)) != 0 {
+			t.Errorf("deleted job still searchable: %v", res["data"])
 		}
 	})
 }

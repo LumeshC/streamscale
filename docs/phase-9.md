@@ -1,8 +1,8 @@
 # Phase 9 — AI Content Intelligence
 
 Optional AI enrichment of extraction results: summaries, named entities, classification,
-topics and keywords (milestone 9.1); schema-based extraction and semantic search follow in
-9.2. Specification and decisions: [specs/phase-9-spec.md](specs/phase-9-spec.md).
+topics and keywords (milestone 9.1), extraction against a user-supplied JSON Schema with
+grounded fields, and semantic search over embeddings in PostgreSQL with pgvector (9.2). Specification and decisions: [specs/phase-9-spec.md](specs/phase-9-spec.md).
 
 Models are free and local: [Ollama](https://ollama.com) runs on the host and serves
 `llama3.2:3b` (text) and `nomic-embed-text` (embeddings). No API keys, no per-token cost,
@@ -37,8 +37,8 @@ analytics-api POST …/ai ─intelligence.requests┘        │   executor thre
 ### Provider-independent interfaces
 
 `providers/base.py` defines the capabilities the pipeline uses (`Summarizer`,
-`EntityExtractor`, `Classifier`, `KeywordExtractor`; `StructuredExtractor` and `Embedder`
-in 9.2) and the backend interfaces a model provider implements (`TextModel`: JSON-schema
+`EntityExtractor`, `Classifier`, `KeywordExtractor`, `StructuredExtractor`,
+`DocumentEmbedder`) and the backend interfaces a model provider implements (`TextModel`: JSON-schema
 constrained generation; `EmbeddingModel`). The prompt-based capability implementations
 (`features/model_features.py`) work with any `TextModel`, so adding a provider means
 implementing those two backend interfaces. Two providers ship:
@@ -46,12 +46,12 @@ implementing those two backend interfaces. Two providers ship:
 | `AI_PROVIDER` | What it is |
 |---|---|
 | `ollama` (default) | Local open models through Ollama's `/api/chat` (with a JSON Schema `format`) and `/api/embed` |
-| `fake` | Deterministic heuristics, no model and no network. Used by the end-to-end tests and handy for demos; outputs pass the same validation and evidence checks but are not meant to be good |
+| `fake` | Deterministic heuristics, no model and no network: "Label: value" lines for structured extraction and a hashed bag-of-words embedder (lexical, not semantic). Used by the end-to-end tests and handy for demos; outputs pass the same validation and evidence checks but are not meant to be good |
 
 Keywords never use a model: a deterministic statistical scorer (frequency, early first
 occurrence, 1–3 word phrases, English stopwords) is free, fast and reproducible.
 
-## Features (9.1)
+## Features
 
 | Feature | Output |
 |---|---|
@@ -60,6 +60,8 @@ occurrence, 1–3 word phrases, English stopwords) is free, fast and reproducibl
 | `classification` | `{label, confidence, taxonomy, truncated_input}` — one label from `taxonomy/v1`: news, blog, product, documentation, reference, forum, legal, financial, scientific, government, other |
 | `topics` | `{topics, truncated_input}` — up to 5 short lower-case labels |
 | `keywords` | `{keywords: [{term, score}], method, truncated_input}` — up to 15, scores normalized to 0–1 |
+| `structured` (9.2) | `{data, fields: {name: {status, value, evidence}}, missing, uncertain, schema_valid, truncated_input}` — see below |
+| `embeddings` (9.2) | `{chunks, model, version, dim, truncated_input}` — chunks stored in `ai_chunks` for semantic search |
 
 `truncated_input: true` means the model did not see all of the text: the input budget
 (`AI_MAX_INPUT_TOKENS`) or the stored copy (the first 256 KiB of extracted text) was smaller.
@@ -85,6 +87,73 @@ occurrence, 1–3 word phrases, English stopwords) is free, fast and reproducibl
   instruction cannot add unverified entities. A summary can still be steered by text in the
   document; treat summaries as untrusted text too (the dashboard renders them as text).
 
+## Structured extraction (9.2)
+
+Request it with a JSON Schema; the API rejects schemas outside the supported subset at
+submission (`400`, every problem listed):
+
+```json
+{"urls": ["https://en.wikipedia.org/wiki/Ada_Lovelace"],
+ "ai": {"features": ["structured"], "schema": {"type": "object", "required": ["full_name"],
+   "properties": {"full_name": {"type": "string"}, "birth_year": {"type": "integer"},
+                  "spouse": {"type": "string"}, "known_for": {"type": "array", "items": {"type": "string"}},
+                  "nobel_prize": {"type": "boolean"}}}}}
+```
+
+- **Supported subset:** root `type: object`; keywords `type`, `properties`, `required`,
+  `items`, `enum`, `description`, `title`, `format`, `minItems`, `maxItems`,
+  `additionalProperties` (false only); types object, array, string, number, integer,
+  boolean; at most 16 KiB, 5 levels, 50 properties, 50 enum values; property names
+  `[A-Za-z_][A-Za-z0-9_]*`. No `$ref`, `anyOf`, patterns or remote references.
+- **Each top-level property is a field.** The model returns a value (or null) and a short
+  quote for each, constrained by a JSON Schema built from the user's; wrong types get the
+  single repair request.
+- **The worker decides what to trust, per field:**
+  - `found`: every scalar in the value occurs in the source text: strings as whole words
+    (any case and spacing), numbers by value whatever the formatting (`1,250.50` matches
+    `1250.5`). Booleans and enum labels cannot be located, so they need the model's quote to
+    occur in the text. Evidence is the model's quote when it occurs in the text and mentions
+    the value, otherwise the sentence around the value (`source: "located"`).
+  - `uncertain`: the model proposed a value the text does not support (an invented name, a
+    wrong number, a boolean without a verifiable quote). The proposal is shown in `fields`
+    but **not** put into `data`.
+  - `missing`: the model said the document does not state it.
+- `data` holds only found values (others null) and always validates against the schema with
+  nullable fields; `schema_valid` says whether the found values also satisfy the strict
+  schema (every required field found).
+- Nested objects and arrays are grounded as a whole: every scalar inside must be found.
+- The schema is part of the run's config hash: a new schema is a new run; the same one is
+  never run twice.
+
+## Semantic search (9.2)
+
+**Why pgvector:** vectors live next to the rows they describe in the PostgreSQL the stack
+already runs, so owner scoping, job deletion (cascade) and backups need no second system.
+At this project's scale (thousands of documents) an HNSW index in PostgreSQL is fast; a
+dedicated vector database would add a service to secure, back up and keep consistent.
+
+- **Chunks:** about 2000 characters (~650 tokens) with 250 characters of overlap, split on
+  paragraph or sentence boundaries, at most 160 per document (the stored 256 KiB needs about
+  150). Each row in `ai_chunks` stores the chunk ID
+  (`{source_id}:{content hash}:{model}@{version}:{index}`), owner, job and source IDs,
+  character offsets, text, content hash, `embedding_model`, `embedding_version`
+  (`chunks-2000-250/v1`) and the 768-dimensional vector. New content or another
+  configuration replaces a source's old chunks in the same transaction.
+- **Query:** `GET /v1/search?mode=semantic&q=…` (also `source_type`, `job_id`, `limit`,
+  `cursor`). analytics-api asks the intelligence worker to embed the query
+  (`POST /internal/embed`, internal networks only, sharing the model rate limiter), then
+  takes the 1000 nearest chunks of the caller's documents from the HNSW index (cosine;
+  `hnsw.iterative_scan = relaxed_order` so filters do not starve the result), keeps the best
+  chunk per source and ranks sources by similarity. Each hit has the chunk as `snippet`
+  (≤ 300 characters), `match` offsets into the extracted text, and `rank` = cosine
+  similarity. Only vectors with the current model and version are compared.
+- **Failure:** if the worker or Ollama cannot embed the query, the search returns `503`;
+  `mode=text` (Phase 8) keeps working. Semantic searches have their own 20 s budget
+  (`API_AI_EMBED_TIMEOUT_MS`) instead of the API's global 5 s, because the first query after
+  the embedding model was unloaded waits for it to load.
+- **Relevance:** results are ranked, not filtered: an unrelated query still returns the
+  closest documents, with low scores (see the live check).
+
 ## Reliability
 
 | Concern | Behavior |
@@ -103,11 +172,12 @@ occurrence, 1–3 word phrases, English stopwords) is free, fast and reproducibl
 
 | Route | Purpose |
 |---|---|
-| `POST /v1/extractions` | + optional `ai: {features}` |
+| `POST /v1/extractions` | + optional `ai: {features, schema}` |
 | `POST /v1/extractions/{id}/ai` | add features to an existing job; `202 {job_id, ai, requested_sources}` |
 | `GET /v1/extractions/{id}/ai` | latest run per source and feature: status, output, error, attempts, usage; `totals` by status |
 | `GET /v1/extractions/{id}/sources/{sid}/ai` | the same for one source |
 | `GET /v1/ai/usage?days=7` | runs, model calls and tokens per day and model (admins: `&scope=all`) |
+| `GET /v1/search?mode=semantic&q=…` | semantic search over sources that ran `embeddings` (9.2) |
 
 All routes are owner-scoped like Phase 8 (another principal gets `404`). OpenAPI 1.3.0
 documents them.
@@ -133,6 +203,9 @@ curl -s -X POST $API/v1/extractions/<job_id>/ai -H "$H" -H 'Content-Type: applic
 | `AI_MAX_ATTEMPTS` / `AI_RETRY_BASE_S` | `3` / `10` |
 | `AI_PROVIDER_RPS` / `AI_CONCURRENCY` | `2` / `1` |
 | `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |
+| `API_AI_EMBED_URL` (analytics-api) | empty = semantic search off; Compose sets `http://intelligence-worker:8086` |
+| `API_AI_EMBED_TIMEOUT_MS` (analytics-api) | `20000` |
+| `AI_EMBED_DIM` | `768`; must match the `ai_chunks.embedding` column (another width needs a migration) |
 
 Token counts are estimated at 3 characters per token when budgeting input, so prompts stay
 inside the model context (`num_ctx` = input + output + 1024). Ollama silently drops the
@@ -170,8 +243,9 @@ be budgeted, and `AI_DAILY_TOKEN_LIMIT` caps it.
 ## Prompt and schema versioning
 
 Each feature has a prompt version (`summary/v1`, `entities/v4`, `classification/v2`,
-`topics/v1`, `keywords/v1` in `features/prompts.py`), and
-classification has a taxonomy version (`taxonomy/v1`). Any change to a prompt's text, its
+`topics/v1`, `keywords/v1`, `structured/v2` in `features/prompts.py`), classification has a
+taxonomy version (`taxonomy/v1`), and embeddings a chunking version
+(`chunks-2000-250/v1`, stored with every vector). User schemas are versioned by their hash. Any change to a prompt's text, its
 output schema or its validation must bump that version. Versions are part of the config
 hash, so outputs from different versions are never mixed, and a new version runs again when
 requested. Kafka messages are versioned like Phase 7 (`schema_version: 1`, JSON Schemas in
@@ -188,6 +262,12 @@ requested. Kafka messages are versioned like Phase 7 (`schema_version: 1`, JSON 
   `truncated_input` says when that happened.
 - Only the first 256 KiB of each document's text is stored for AI and search.
 - Keywords use English stopwords.
+- Structured extraction reads the extracted text only (not JSON-LD or other structured data
+  the connector found), and only the first ≈ 18,000 characters; fields stated later are
+  reported missing with `truncated_input: true`.
+- Booleans and enum labels are only as reliable as the quote the model gives for them; the
+  worker can check that the quote is real, not that it implies the value.
+- Semantic quality depends on the embedding model; `nomic-embed-text` is English-centric.
 
 ## Live check (9.1, 2026-11-24)
 
@@ -220,11 +300,48 @@ retried with backoff and failed after 3 attempts as `provider_unavailable` (`/re
 so); requesting it again re-queued the same run, which then succeeded; usage figures from
 `GET /v1/ai/usage` matched `ai_runs`.
 
-## Tests (9.1)
+## Live check (9.2, 2026-11-24)
+
+Same setup (Ollama 0.40.17, Apple M5). Single runs; the times are orders of magnitude.
+
+**Structured extraction** on the Wikipedia "Ada Lovelace" page with an 8-field schema that
+includes two fields the page does not state (`nobel_prize`, `favourite_food`):
+
+| Field | Result | Evidence |
+|---|---|---|
+| full_name | found: "Augusta Ada King, Countess of Lovelace" | located |
+| birth_year / death_year | found: 1815 / 1852 | quote / located |
+| father | found: "Lord Byron" | located: "…only legitimate child of poet Lord Byron…" |
+| spouse | found: "William King" | located: "She married William King in 1835." |
+| known_for | found: ["Mathematics", "computing"] | quote |
+| nobel_prize, favourite_food | missing (not invented) | — |
+
+One model call, 4,030 input and 320 output tokens, 7.6–18 s. `structured/v1` attached the
+model's quote even when it did not mention the value (for `father` it quoted a sentence
+about Byron's half-sister); `structured/v2` uses the quote only when it mentions the value
+and otherwise locates the value's own sentence.
+
+**Semantic search** over four Wikipedia pages (Sourdough, Refracting telescope,
+Tacking (sailing), Ada Lovelace), embedded in 0.2–1.5 s each, with paraphrased queries that
+avoid the pages' wording:
+
+| Query | First result | Similarity (first / best other) |
+|---|---|---|
+| fermented bread made with wild yeast and lactobacilli | Sourdough | 0.758 / 0.505 |
+| lens-based instrument for looking at stars | Refracting telescope | 0.760 / 0.532 |
+| turning a boat through the wind to go upwind | Tacking (sailing) | 0.774 / 0.575 |
+| first computer program written by a woman | Ada Lovelace | 0.741 / 0.517 |
+| zebra migration across the savanna (unrelated) | — | 0.530 best |
+
+4 of 4 correct, with search latency 70–390 ms. The unrelated query's best score (0.53) is
+below every correct match and close to the "other" scores, which is why results are ranked
+but not filtered: choosing a cut-off needs the larger evaluation in 9.3.
+
+## Tests
 
 | Suite | Covers |
 |---|---|
-| Python unit (`make intelligence-test`, 47) | summary, entities, classification and topics against a scripted model: valid output, one repair, invalid output twice, cut-off output, provider errors keeping usage, long-document map-reduce; entity verification (quoted and located evidence, offsets, whole-word matching, implausible entities); keywords; fake provider; Ollama client request shape and every failure mapping (timeout, unreachable, 404 model, 429/503, 5xx, 4xx, bad shape); runner retries with backoff, max attempts, permanent failures, daily limit, rate limiter, skips, lease loss, feature crashes; triggers, DLQ and config hashes |
-| Python integration (`make intelligence-test-integration`, 5) | real PostgreSQL + pgvector: idempotent enqueue and re-queue of failures, concurrent claims never sharing a run, lease guard, retry scheduling, expired-lease recovery, usage accounting, cascading deletes |
-| Go unit | AI request validation, the four handlers (merge, publish one valid message per finished source, Kafka down, ownership, views, usage scope), submit-time `ai` validation, request hashes of jobs without `ai` unchanged, contract schemas and feature lists in sync with the migration, OpenAPI in sync with the router |
-| e2e (`make test-extraction-e2e`) | new Phase 9 subtest with the real worker image and the fake provider: features at submission, evidence offsets against the real text, run events, a re-delivered `extraction.processed` and repeated requests creating no new runs, AI on an existing job, ownership, usage, DLQ, delete purge; every Phase 7 and 8 subtest |
+| Python unit (`make intelligence-test`, 63) | 9.2: schema subset rules; grounding (found by string, by number value across formats, by quote for booleans and enums; uncertain for invented values, wrong numbers, unverifiable booleans and invented list items; missing); `data` excludes uncertain values; `schema_valid`; wrong types repaired once then `invalid_model_output`; invalid schemas fail without a model call; quotes that do not mention the value replaced by located evidence; fake structured on the baking fixture; chunking and batching; dimension mismatch; hashing-embedder relevance on the three topic fixtures; `/internal/embed` (success, bad input, provider errors). 9.1: summary, entities, classification and topics against a scripted model: valid output, one repair, invalid output twice, cut-off output, provider errors keeping usage, long-document map-reduce; entity verification (quoted and located evidence, offsets, whole-word matching, implausible entities); keywords; fake provider; Ollama client request shape and every failure mapping (timeout, unreachable, 404 model, 429/503, 5xx, 4xx, bad shape); runner retries with backoff, max attempts, permanent failures, daily limit, rate limiter, skips, lease loss, feature crashes; triggers, DLQ and config hashes |
+| Python integration (`make intelligence-test-integration`, 6) | real PostgreSQL + pgvector: chunk storage under the lease guard, idempotent chunk inserts, replacement on new content, cosine ranking of the topic fixtures in SQL; idempotent enqueue and re-queue of failures, concurrent claims never sharing a run, lease guard, retry scheduling, expired-lease recovery, usage accounting, cascading deletes |
+| Go unit | schema subset (15 rejected shapes), structured/schema request rules, embed client (timeouts, errors, bad responses), semantic search (snippets, unavailable embedder, `mode` validation, paging, timeout exemption); AI request validation, the four handlers (merge, publish one valid message per finished source, Kafka down, ownership, views, usage scope), submit-time `ai` validation, request hashes of jobs without `ai` unchanged, contract schemas and feature lists in sync with the migration, OpenAPI in sync with the router |
+| e2e (`make test-extraction-e2e`) | 9.2 subtest: invalid schema rejected; structured on the baking page (found fields with evidence, `cuisine` missing) and on the astronomy page (no invented author); semantic search ranks each topic page first for its query; another user sees nothing; chunks purged on delete. 9.1 subtest with the real worker image and the fake provider: features at submission, evidence offsets against the real text, run events, a re-delivered `extraction.processed` and repeated requests creating no new runs, AI on an existing job, ownership, usage, DLQ, delete purge; every Phase 7 and 8 subtest |

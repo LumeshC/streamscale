@@ -203,3 +203,62 @@ def test_source_text_and_cascading_delete(dsn: str) -> None:
     assert count(dsn, "SELECT count(*) FROM ai_runs WHERE job_id = %s", t.job_id) == 0
     assert count(dsn, "SELECT count(*) FROM ai_chunks WHERE job_id = %s", t.job_id) == 0
     db.close()
+
+
+def test_chunks_lease_guard_replacement_and_cosine_ranking(dsn: str) -> None:
+    import re as _re
+
+    from streamscale_intelligence.features.embeddings import EMBED_VERSION, HashingEmbeddingModel
+    from streamscale_intelligence.providers.base import Chunk
+
+    fixtures = Path(__file__).resolve().parents[3] / "testdata" / "extraction"
+    emb = HashingEmbeddingModel()
+    db = DB(dsn)
+    owner_sources: dict[str, str] = {}
+    for name in ("topic-baking.html", "topic-astronomy.html", "topic-sailing.html"):
+        text = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", (fixtures / name).read_text())).strip()
+        t = seed(dsn, text=text)
+        db.enqueue(t, [NewRun("embeddings", "sha256:emb", "fake", emb.model, EMBED_VERSION, {})], 3, reset_failed=False)
+        run = db.claim("w1", 60)
+        while run is not None and run.source_id != t.source_id:
+            run = db.claim("w1", 60)
+        assert run is not None
+        chunk = Chunk(0, 0, len(text), text, emb.embed([text], "document").vectors[0])
+        with pytest.raises(LeaseLost):
+            db.save_chunks(run, "intruder", [chunk])
+        db.save_chunks(run, "w1", [chunk])
+        db.save_chunks(run, "w1", [chunk])  # idempotent
+        owner_sources[name] = t.source_id
+        db.succeed(run, "w1", {"chunks": 1}, Usage(), 1)
+    assert (
+        count(dsn, "SELECT count(*) FROM ai_chunks WHERE source_id = ANY(%s::uuid[])", list(owner_sources.values()))
+        == 3
+    )
+
+    q = emb.embed(["bake bread dough with flour and yeast"], "query").vectors[0]
+    lit = "[" + ",".join(f"{x:.7g}" for x in q) + "]"
+    with psycopg.connect(dsn) as c:
+        rows = c.execute(
+            """SELECT source_id::text FROM ai_chunks
+                WHERE source_id = ANY(%s::uuid[]) AND embedding_model = %s AND embedding_version = %s
+                ORDER BY embedding <=> %s::vector""",
+            (list(owner_sources.values()), emb.model, EMBED_VERSION, lit),
+        ).fetchall()
+    assert rows[0][0] == owner_sources["topic-baking.html"]
+
+    # New content for the baking source: its old chunks are replaced, not mixed.
+    src = owner_sources["topic-baking.html"]
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("UPDATE extraction_results SET content_hash = %s WHERE source_id = %s", ("sha256:" + "b" * 64, src))
+        job = c.execute("SELECT job_id::text FROM extraction_sources WHERE source_id = %s", (src,)).fetchone()
+    assert job is not None
+    t2 = EnqueueTarget(job[0], src, "user:u1", None, "succeeded", "succeeded", "sha256:" + "b" * 64)
+    db.enqueue(t2, [NewRun("embeddings", "sha256:emb", "fake", emb.model, EMBED_VERSION, {})], 3, reset_failed=False)
+    run = db.claim("w1", 60)
+    while run is not None and run.content_hash != "sha256:" + "b" * 64:
+        run = db.claim("w1", 60)
+    assert run is not None
+    db.save_chunks(run, "w1", [Chunk(0, 0, 4, "new!", emb.embed(["new!"], "document").vectors[0])])
+    assert count(dsn, "SELECT count(*) FROM ai_chunks WHERE source_id = %s", src) == 1
+    assert count(dsn, "SELECT count(*) FROM ai_chunks WHERE source_id = %s AND text = 'new!'", src) == 1
+    db.close()
