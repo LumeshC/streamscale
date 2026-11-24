@@ -1,4 +1,4 @@
-# StreamScale — Phases 1–8
+# StreamScale — Phases 1–9
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
 URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
@@ -31,6 +31,7 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 7.3 | Isolated JavaScript renderer (Playwright, Chromium sandbox on); `render=auto\|never\|always`; news and ecommerce profiles |
 | 7.4 | Performance measurements, docs consistency, acceptance review |
 | 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
+| 9 | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, schema-based extraction with evidence, semantic search (pgvector); AI panels in the dashboard |
 
 Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS.
 
@@ -196,6 +197,37 @@ retry failed URLs, preview results, export JSON or CSV, delete jobs, search extr
 and manage personal API keys. Create the first account with `make create-user`. Details:
 [docs/phase-8.md](docs/phase-8.md#dashboard-82).
 
+### AI features (Phase 9)
+
+Optional, per job, with free local models. Install [Ollama](https://ollama.com) on the host
+and keep it running while you use AI features (extraction works without it):
+
+```bash
+brew install ollama
+```
+
+```bash
+ollama serve
+```
+
+```bash
+ollama pull llama3.2:3b && ollama pull nomic-embed-text
+```
+
+Then tick AI features on the submit form, or add them on a job page: summary, named
+entities, classification, topics, keywords, fields from a JSON Schema (each value backed by
+evidence from the text, never invented), and "searchable by meaning" for semantic search
+(Search → Meaning). With `curl`:
+
+```bash
+curl -s -X POST $API/v1/extractions -H "$H" -H 'Content-Type: application/json' \
+  -d '{"urls":["https://example.com/"],"ai":{"features":["summary","entities","embeddings"]}}'
+curl -s $API/v1/extractions/<job_id>/ai -H "$H"
+curl -s "$API/v1/search?mode=semantic&q=documentation+examples" -H "$H"
+```
+
+Details, limitations and measured evaluation: [docs/phase-9.md](docs/phase-9.md).
+
 ## Inspecting the backend directly
 
 ```bash
@@ -266,6 +298,9 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
 | `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
 | `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
+| `AI_PROVIDER` / `AI_OLLAMA_URL` | `ollama` / `http://host.docker.internal:11434` (`fake` = no model, for tests) |
+| `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
+| `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |
 
 Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 
@@ -279,6 +314,8 @@ make bench            # analytics engine microbenchmark
 make test-extraction-e2e     # Phase 7 + 8 full pipeline against local fixture servers (Docker)
 make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Docker)
 make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
+make intelligence-lint intelligence-test intelligence-test-integration  # AI worker (Docker; pgvector)
+make ai-eval                 # Phase 9 evaluation against the local models (needs Ollama)
 ```
 
 With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test`.
@@ -295,6 +332,8 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/specs/phase-7-cursor-spec.md` — Phase 7 specification and acceptance criteria
 - `docs/phase-8.md` — accounts, sessions, extraction operations, search, dashboard pages
 - `docs/specs/phase-8-spec.md` — Phase 8 specification and acceptance criteria
+- `docs/phase-9.md` — AI content intelligence: architecture, providers, validation, semantic search, evaluation
+- `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
 
 ## Known limitations
 

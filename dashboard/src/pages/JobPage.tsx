@@ -4,6 +4,7 @@ import { api, type Job, type JobResult, TERMINAL_JOB } from "../api/extraction";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
+import { JobAICard } from "../components/extraction/ai";
 import { JobStatusBadge, SourceStatusBadge, typeLabel } from "../components/extraction/badges";
 import { ErrorState, LoadingState } from "../components/States";
 import { backoffDelay, useResource } from "../hooks/useResource";
@@ -146,6 +147,9 @@ export function JobPage({ jobId }: { jobId: string }) {
             ) : null}
           </div>
         </Card>
+      </div>
+      <div className="span-12">
+        <JobAICard jobId={jobId} />
       </div>
       <div className="span-12">
         <Card title="URLs" subtitle="Open a URL to preview its extracted content" id="job-sources">

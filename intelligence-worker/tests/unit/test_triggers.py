@@ -155,5 +155,5 @@ def test_structured_and_embeddings_runs_carry_their_options() -> None:
     assert h.handle(msg(processed())) == 2
     structured, emb = s.calls[0][0]
     assert structured.options == {"schema": schema, "schema_hash": "sha256:" + "f" * 64}
-    assert structured.model == "llama3.2:3b" and structured.prompt_version == "structured/v2"
+    assert structured.model == "llama3.2:3b" and structured.prompt_version == "structured/v3"
     assert emb.model == "nomic-embed-text" and emb.options == {}

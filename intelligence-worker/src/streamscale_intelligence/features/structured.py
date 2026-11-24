@@ -31,7 +31,18 @@ from .text import budget_chars, head
 _NUMBER = re.compile("\\d[\\d,.\u202f\u00a0 ]*\\d|\\d")
 
 
+_SMALL = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty"
+).split()
+_TENS = {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100}
+_WORD_NUMBERS = {w: i for i, w in enumerate(_SMALL)} | _TENS
+_NUMBER_WORD = re.compile(r"\b(" + "|".join(_WORD_NUMBERS) + r")\b", re.IGNORECASE)
+
+
 def _numbers(text: str) -> list[tuple[float, int, int]]:
+    """Every number in the text with its span: digits (any grouping) and English number
+    words up to twenty plus round tens ("ten working days", "forty minutes")."""
     out: list[tuple[float, int, int]] = []
     for m in _NUMBER.finditer(text):
         raw = re.sub("[,\u202f\u00a0 ]", "", m.group(0))
@@ -39,6 +50,8 @@ def _numbers(text: str) -> list[tuple[float, int, int]]:
             out.append((float(raw), m.start(), m.end()))
         except ValueError:
             continue
+    for m in _NUMBER_WORD.finditer(text):
+        out.append((float(_WORD_NUMBERS[m.group(1).lower()]), m.start(), m.end()))
     return out
 
 

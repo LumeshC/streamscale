@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { ApiError } from "../../api/client";
 import { api, type Profile, type RenderMode } from "../../api/extraction";
 import { MAX_URLS, parseUrlList, urlProblem } from "../../lib/urls";
+import { AIChoices, aiRequestFrom, emptyChoices } from "./ai";
 import { useRouter } from "../../lib/router";
 
 type Mode = "single" | "batch";
@@ -15,6 +16,7 @@ export function SubmitForm() {
   const [profile, setProfile] = useState<Profile>("auto");
   const [render, setRender] = useState<RenderMode>("auto");
   const [ocr, setOcr] = useState(false);
+  const [ai, setAi] = useState(emptyChoices);
   const [problems, setProblems] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,10 +45,15 @@ export function SubmitForm() {
       }
       urls = parsed.urls;
     }
+    const { request: aiRequest, problem: aiProblem } = aiRequestFrom(ai);
+    if (aiProblem) {
+      setProblems([aiProblem]);
+      return;
+    }
     setProblems([]);
     setBusy(true);
     try {
-      const job = await api.submit({ urls, profile, render, options: { ocr } });
+      const job = await api.submit({ urls, profile, render, options: { ocr }, ...(aiRequest ? { ai: aiRequest } : {}) });
       navigate(`/extractions/${job.job_id}`);
     } catch (err) {
       const ae = err instanceof ApiError ? err : null;
@@ -142,6 +149,7 @@ export function SubmitForm() {
           <input type="checkbox" checked={ocr} onChange={(e) => setOcr(e.target.checked)} /> OCR images
         </label>
       </div>
+      <AIChoices value={ai} onChange={setAi} idPrefix="submit" />
       {problems.length ? (
         <ul id="submit-problems" className="field-errors" role="alert">
           {problems.map((p, i) => (

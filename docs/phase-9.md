@@ -154,6 +154,26 @@ dedicated vector database would add a service to secure, back up and keep consis
 - **Relevance:** results are ranked, not filtered: an unrelated query still returns the
   closest documents, with low scores (see the live check).
 
+## Dashboard (9.3)
+
+- **Submit form:** an optional "AI features" group with one checkbox per feature; choosing
+  "Fields from a schema" shows a JSON Schema box (checked for valid JSON with a root object
+  before submitting; the API checks the rest and its field errors are shown).
+- **Job page:** an "AI features" card with what was requested and how many runs are done,
+  in progress or failed, and a form to add features to the job (already requested features
+  are shown checked; a new schema replaces the old one).
+- **Result page:** an "AI analysis" panel with every feature's status (queued, running,
+  retrying n/3, succeeded, failed with the reason, skipped), its output, and the model,
+  prompt version, tokens and time. Entities and schema fields show their evidence; schema
+  fields show Found / Uncertain / Missing, and uncertain values are labelled as proposals.
+  The panel refreshes every 3 s while something is running (then every 10 s) and stops when
+  nothing is.
+- **Search:** "Words" (full-text, Phase 8) or "Meaning" (semantic); the choice is in the URL.
+  Meaning results show a match percentage and the best passage as plain text; when the AI
+  service cannot embed the query the page says so and that search by words still works.
+- **Safety:** model output and quotes are untrusted and rendered as React text only (a test
+  renders a summary containing an `<img onerror>` tag as text). No HTML from models.
+
 ## Reliability
 
 | Concern | Behavior |
@@ -243,7 +263,7 @@ be budgeted, and `AI_DAILY_TOKEN_LIMIT` caps it.
 ## Prompt and schema versioning
 
 Each feature has a prompt version (`summary/v1`, `entities/v4`, `classification/v2`,
-`topics/v1`, `keywords/v1`, `structured/v2` in `features/prompts.py`), classification has a
+`topics/v1`, `keywords/v1`, `structured/v3` in `features/prompts.py`), classification has a
 taxonomy version (`taxonomy/v1`), and embeddings a chunking version
 (`chunks-2000-250/v1`, stored with every vector). User schemas are versioned by their hash. Any change to a prompt's text, its
 output schema or its validation must bump that version. Versions are part of the config
@@ -268,6 +288,8 @@ requested. Kafka messages are versioned like Phase 7 (`schema_version: 1`, JSON 
 - Booleans and enum labels are only as reliable as the quote the model gives for them; the
   worker can check that the quote is real, not that it implies the value.
 - Semantic quality depends on the embedding model; `nomic-embed-text` is English-centric.
+- Measured weak spots (see Evaluation): classification confuses documentation and
+  government pages with product pages; entities include quantities and common nouns.
 
 ## Live check (9.1, 2026-11-24)
 
@@ -337,11 +359,118 @@ avoid the pages' wording:
 below every correct match and close to the "other" scores, which is why results are ranked
 but not filtered: choosing a cut-off needs the larger evaluation in 9.3.
 
+## Evaluation
+
+**Method.** `make ai-eval` runs the worker's own capability classes (prompts, validation,
+the repair request and the evidence checks) against the configured models, without Kafka
+or PostgreSQL, and writes every prediction and score to
+[benchmarks/phase-9-eval.json](benchmarks/phase-9-eval.json). The dataset
+(`intelligence-worker/eval/dataset.py`) is **12 short synthetic documents written for this
+project** (fictional people, companies and places; 10 categories), each labelled with its
+category, its named entities, a schema with gold values (including 16 fields the documents
+do not state, to measure invention), and two paraphrased search queries; plus 4 unrelated
+queries. Scoring:
+
+- classification: exact label match;
+- entities: a prediction matches a gold entity when the lower-cased names are equal or one
+  contains the other; precision, recall, and type accuracy among matches;
+- schema fields: stated in the text → correct / wrong / uncertain / missed; not stated →
+  abstained (correct) / flagged (proposed but kept out of `data`) / invented (in `data`).
+  Strings match case-insensitively by equality or containment, numbers within 10⁻⁶;
+- summaries: success and length only. There is no automatic quality score; quality was
+  judged by reading them in the live checks;
+- semantic search: rank of the right document for each query (best chunk per document,
+  cosine); recall@1, recall@3, MRR, and the best scores of unrelated queries.
+
+**Results** (2026-11-24, `llama3.2:3b` + `nomic-embed-text` on Ollama 0.40.17, Apple M5;
+prompt versions in the JSON; two runs gave identical predictions, so the outputs are
+reproducible at temperature 0):
+
+| Feature | Result |
+|---|---|
+| Classification | 83.3 % (10/12). The CLI installation guide and the parking-permit page were both labelled `product` |
+| Entities | recall 98.0 %, precision 61.2 %, type accuracy 73.1 % among matches |
+| Schema fields, stated (50) | 98.0 % correct (49); 1 value judged wrong: `tidewater-cli` (the package name, which does occur in the text) instead of "Tidewater CLI" |
+| Schema fields, not stated (16) | 16 abstained; **0 invented**, 0 flagged |
+| Summaries | 12/12 valid, 50 words on average |
+| Semantic search (24 queries) | recall@1 100 %, recall@3 100 %, MRR 1.000 |
+| Unrelated queries (4) | best score 0.557; the weakest correct match scored 0.548 |
+| Median time per document | classification 0.5 s, summary 2.1 s, schema fields 4.2 s, entities 19.1 s, embeddings 0.05 s |
+| Tokens (whole run) | 15,402 input, 9,875 output |
+
+**What the numbers say, and their limits.**
+
+- Schema extraction is the strongest feature: almost every stated value is right, and
+  nothing absent was invented. On this dataset the model itself never proposed a value for an
+  absent field, so the grounding step did not have to remove one here. The unit tests, the
+  e2e test and the Ada Lovelace live check exercise that path instead.
+- The first run (`structured/v2`) scored 96.0 %: "processed within **ten** working days"
+  could not be grounded, because numbers were matched only as digits. `structured/v3` also
+  matches English number words up to twenty and round tens.
+- Entity recall is high and precision is low, mostly because of quantities and common nouns
+  the model lists as entities ("1.7 litres", "120 mm", "green tea", weekdays, bare years).
+  The gold labels exclude those, which makes the precision figure strict. Every listed entity
+  does occur in the text; they are just not all useful.
+- Semantic search found the right document first for every paraphrased query. A
+  fixed relevance cut-off is **not** safe: an unrelated query (0.557) outscored the weakest
+  correct match (0.548). So results are ranked, not filtered.
+- Twelve short synthetic documents are a small sample: the figures show behaviour and
+  catch regressions; they are not a benchmark of the models. Re-run `make ai-eval` after
+  changing a model, prompt or validation rule, and compare the JSON.
+
 ## Tests
 
 | Suite | Covers |
 |---|---|
-| Python unit (`make intelligence-test`, 63) | 9.2: schema subset rules; grounding (found by string, by number value across formats, by quote for booleans and enums; uncertain for invented values, wrong numbers, unverifiable booleans and invented list items; missing); `data` excludes uncertain values; `schema_valid`; wrong types repaired once then `invalid_model_output`; invalid schemas fail without a model call; quotes that do not mention the value replaced by located evidence; fake structured on the baking fixture; chunking and batching; dimension mismatch; hashing-embedder relevance on the three topic fixtures; `/internal/embed` (success, bad input, provider errors). 9.1: summary, entities, classification and topics against a scripted model: valid output, one repair, invalid output twice, cut-off output, provider errors keeping usage, long-document map-reduce; entity verification (quoted and located evidence, offsets, whole-word matching, implausible entities); keywords; fake provider; Ollama client request shape and every failure mapping (timeout, unreachable, 404 model, 429/503, 5xx, 4xx, bad shape); runner retries with backoff, max attempts, permanent failures, daily limit, rate limiter, skips, lease loss, feature crashes; triggers, DLQ and config hashes |
+| Python unit (`make intelligence-test`, 66) | 9.3: the evaluation harness end to end (fake provider) and its matching rules; numbers written as words. 9.2: schema subset rules; grounding (found by string, by number value across formats, by quote for booleans and enums; uncertain for invented values, wrong numbers, unverifiable booleans and invented list items; missing); `data` excludes uncertain values; `schema_valid`; wrong types repaired once then `invalid_model_output`; invalid schemas fail without a model call; quotes that do not mention the value replaced by located evidence; fake structured on the baking fixture; chunking and batching; dimension mismatch; hashing-embedder relevance on the three topic fixtures; `/internal/embed` (success, bad input, provider errors). 9.1: summary, entities, classification and topics against a scripted model: valid output, one repair, invalid output twice, cut-off output, provider errors keeping usage, long-document map-reduce; entity verification (quoted and located evidence, offsets, whole-word matching, implausible entities); keywords; fake provider; Ollama client request shape and every failure mapping (timeout, unreachable, 404 model, 429/503, 5xx, 4xx, bad shape); runner retries with backoff, max attempts, permanent failures, daily limit, rate limiter, skips, lease loss, feature crashes; triggers, DLQ and config hashes |
 | Python integration (`make intelligence-test-integration`, 6) | real PostgreSQL + pgvector: chunk storage under the lease guard, idempotent chunk inserts, replacement on new content, cosine ranking of the topic fixtures in SQL; idempotent enqueue and re-queue of failures, concurrent claims never sharing a run, lease guard, retry scheduling, expired-lease recovery, usage accounting, cascading deletes |
 | Go unit | schema subset (15 rejected shapes), structured/schema request rules, embed client (timeouts, errors, bad responses), semantic search (snippets, unavailable embedder, `mode` validation, paging, timeout exemption); AI request validation, the four handlers (merge, publish one valid message per finished source, Kafka down, ownership, views, usage scope), submit-time `ai` validation, request hashes of jobs without `ai` unchanged, contract schemas and feature lists in sync with the migration, OpenAPI in sync with the router |
+| Dashboard (`make dashboard-test`, 67) | 9.3: AI choices and schema validation on submit (body sent), AI panel (outputs as text, `<img onerror>` stays text, entity and field evidence, Found/Uncertain/Missing, failed runs, polling stops when nothing runs), adding features to a job, search by meaning (mode in the URL, match %, plain snippets, unavailable message) |
 | e2e (`make test-extraction-e2e`) | 9.2 subtest: invalid schema rejected; structured on the baking page (found fields with evidence, `cuisine` missing) and on the astronomy page (no invented author); semantic search ranks each topic page first for its query; another user sees nothing; chunks purged on delete. 9.1 subtest with the real worker image and the fake provider: features at submission, evidence offsets against the real text, run events, a re-delivered `extraction.processed` and repeated requests creating no new runs, AI on an existing job, ownership, usage, DLQ, delete purge; every Phase 7 and 8 subtest |
+
+## Regression (9.3, 2026-11-24)
+
+All suites run one after another on the 2-vCPU Colima VM; every one exited 0.
+
+| Suite | Result |
+|---|---|
+| `make test-unit` | 27 Go packages ok |
+| `make lint` | ruff + `mypy --strict` clean for the extraction worker, renderer and intelligence worker (incl. `eval/`); gofmt and go vet clean |
+| `make intelligence-test` / `intelligence-test-integration` | 66 passed / 6 passed (PostgreSQL + pgvector) |
+| `make worker-test` / `worker-test-integration` / `renderer-test` | 159 / 6 / 15 passed |
+| `make dashboard-test` | typecheck + 67 passed |
+| `make test-e2e` | stream-processor e2e ok (83.4 s), analytics-api e2e ok (55.1 s) |
+| `make test-extraction-e2e` | 10/10 subtests, including Phase 9 and 9.2 (85.1 s) |
+| `make ai-eval` | measured results above (275 s) |
+
+## Acceptance review (spec §9)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Extraction unaffected; with AI off or Ollama down, extraction results and timings unchanged | Met | Phase 7 and 8 suites pass; jobs without `ai` create no runs (e2e); live: with the model server unreachable a job extracted in 1 s as usual |
+| 2 | AI is asynchronous, on its own service and consumer group | Met | `intelligence-worker`, group `streamscale-intelligence`, triggered by `extraction.processed`; the extraction worker is unchanged; submission returns 202 at once |
+| 3 | AI status observable separately | Met | `GET …/ai` per job and source (status, attempts, errors, usage), `ai_runs`, `intelligence.events`, JSON logs, `/readyz` with Ollama status; dashboard AI card and panel |
+| 4 | Outputs validated; invalid output repaired once, then `invalid_model_output` | Met | unit tests (scripted model) for every feature; live: `entities/v1` overflow failed cleanly as `output_truncated` |
+| 5 | Entities and fields cite verified evidence; unverifiable values dropped or `uncertain`; absent `missing` | Met | unit tests; e2e (offsets checked against the real text); live checks; evaluation: 0 of 16 absent fields invented |
+| 6 | User schemas validated at submission; output validated against them | Met | Go and Python schema-subset tests; e2e `400` for a `$ref` schema; `data` validated against the nullable schema, `schema_valid` against the strict one |
+| 7 | Timeouts, unavailability and rate limits handled with bounded retries and backoff | Met | Ollama client failure-mapping tests; runner retry/backoff/max-attempt tests; live outage: 3 attempts with backoff, then `provider_unavailable`; re-request recovered |
+| 8 | Duplicate events, redeliveries and repeated requests create no duplicate runs or model calls | Met | e2e (re-delivered `extraction.processed`, repeated `POST …/ai`); integration (idempotent enqueue, concurrent claims never share a run); live: re-requests created runs only for changed prompt versions |
+| 9 | Token usage per run and per day; daily limit enforced | Met | `ai_runs` / `ai_usage`; `GET /v1/ai/usage` matched the database live; unit test: limit blocks model runs, not keywords |
+| 10 | Semantic search returns the expected sources first on controlled fixtures; owner-scoped; filtered by model and version | Met | e2e (hashing embedder, three topic pages, another user sees nothing); integration (pgvector ranking); evaluation with the real model: recall@1 100 % on 24 queries; live Wikipedia check 4/4 |
+| 11 | Long documents chunked; oversized input reduced and reported | Met | map-reduce summaries (≤ 6 parts) and chunking tests; `truncated_input` on every output; live long page summarized in 4 parts |
+| 12 | Provider and model are configuration; logic depends only on interfaces | Met | `providers/base.py` interfaces, `toolkit.py` selection (`ollama`, `fake`); the same features ran with both providers |
+| 13 | Deleting a job removes its AI rows and chunks | Met | e2e (runs and chunks purged with the job); integration (cascades) |
+| 14 | OpenAPI documents every new route and field; sync test passes | Met | OpenAPI 1.3.0; router/spec sync test in `make test-unit` |
+| 15 | Tests: Python unit and integration (pgvector), Go unit and e2e, frontend | Met | regression table above |
+| 16 | Docs: architecture, providers, limitations, cost, privacy, versioning, evaluation with measured results | Met | this document; `docs/benchmarks/phase-9-eval.json` |
+| 17 | No secrets in the repo; prompts and outputs not logged at info | Met | tracked-file scan found no passwords, tokens or keys; logs carry IDs, counts and timings only |
+| 18 | Nothing from the exclusions | Met | no Kubernetes, autoscaling, paid provider, fine-tuning, chat/Q&A, re-ranking or dashboard redesign; Ollama is not part of `make up` |
+
+### Carried forward
+
+- Classification confuses documentation and government pages with product pages (83 %);
+  entity precision is low because of quantities and common nouns. Both are prompt or model
+  choices to revisit with `make ai-eval` (for example a larger model such as `qwen2.5:7b`).
+- Semantic results are ranked, not filtered (no safe fixed cut-off on the evaluation set).
+- Ollama runs on the host and is started by the user (`ollama serve`); it is not supervised
+  by the stack.

@@ -161,3 +161,21 @@ def test_fake_structured_on_the_baking_fixture() -> None:
     assert out["data"]["oven_temperature"] == 230.0 and out["data"]["vegan"] is True
     assert out["fields"]["cuisine"]["status"] == "missing"
     assert "500 g bread flour" in out["data"]["ingredients"]
+
+
+def test_numbers_written_as_words_are_grounded() -> None:
+    text = "Applications are processed within ten working days. Bake for forty minutes. Costs 3 dollars."
+    schema = {
+        "type": "object",
+        "properties": {"days": {"type": "integer"}, "minutes": {"type": "integer"}, "nine": {"type": "integer"}},
+    }
+    out = ground_answer(
+        text,
+        schema,
+        {"days": {"value": 10, "quote": ""}, "minutes": {"value": 40, "quote": ""}, "nine": {"value": 9, "quote": ""}},
+        truncated=False,
+    )
+    f = out["fields"]
+    assert f["days"]["status"] == "found" and "ten working days" in f["days"]["evidence"][0]["quote"]
+    assert f["minutes"]["status"] == "found"
+    assert f["nine"]["status"] == "uncertain"  # "nine" is not in the text

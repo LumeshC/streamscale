@@ -16,7 +16,7 @@ VERSIONS = {
     "classification": "classification/v2",
     "topics": "topics/v1",
     "keywords": "keywords/v1",
-    "structured": "structured/v2",
+    "structured": "structured/v3",
 }
 
 TAXONOMY_VERSION = "taxonomy/v1"

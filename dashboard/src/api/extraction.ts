@@ -31,6 +31,68 @@ export const SOURCE_TYPES = [
   "zip",
 ] as const;
 
+// ---- Phase 9: AI content intelligence ----
+
+export const AI_FEATURES = [
+  "summary",
+  "entities",
+  "classification",
+  "topics",
+  "keywords",
+  "structured",
+  "embeddings",
+] as const;
+export type AIFeature = (typeof AI_FEATURES)[number];
+export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "skipped";
+export const ACTIVE_RUN: ReadonlySet<string> = new Set(["queued", "running"]);
+
+export interface AIOptions {
+  version: number;
+  features: AIFeature[];
+  schema?: Record<string, unknown>;
+  schema_hash?: string;
+}
+
+export interface AIRequest {
+  features: AIFeature[];
+  schema?: Record<string, unknown>;
+}
+
+export interface AIRun {
+  run_id: string;
+  status: RunStatus;
+  attempts: number;
+  max_attempts: number;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  output: Record<string, unknown> | null;
+  error: { code: string; class: string | null; message: string | null } | null;
+  usage: { model_calls: number; input_tokens: number; output_tokens: number };
+  duration_ms: number | null;
+  next_attempt_at: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export type FeatureRuns = Partial<Record<AIFeature, AIRun>>;
+
+export interface SourceAI {
+  job_id: string;
+  source_id: string;
+  url: string;
+  status: SourceStatus;
+  ai: AIOptions | null;
+  features: FeatureRuns;
+}
+
+export interface JobAI {
+  job_id: string;
+  ai: AIOptions | null;
+  totals: Record<RunStatus, number>;
+  sources: { source_id: string; position: number; url: string; status: SourceStatus; features: FeatureRuns }[];
+}
+
 export interface User {
   user_id: string;
   email: string;
@@ -80,6 +142,7 @@ export interface Job {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  ai?: AIOptions | null;
   sources?: Source[];
 }
 
@@ -163,10 +226,14 @@ export interface SearchHit {
   snippet: string;
   rank: number;
   extracted_at: string;
+  match?: { char_start: number; char_end: number }; // semantic mode only
 }
+
+export type SearchMode = "text" | "semantic";
 
 export interface SearchResponse {
   query: string;
+  mode?: SearchMode;
   data: SearchHit[];
   page: Page;
 }
@@ -185,6 +252,7 @@ export interface SubmitRequest {
   profile: Profile;
   render: RenderMode;
   options: { ocr: boolean };
+  ai?: AIRequest;
 }
 
 /** Browser URL for an API href (artifact/export downloads ride the session cookie). */
@@ -217,6 +285,15 @@ export const api = {
   exportHref: (id: string, format: "json" | "csv") => apiHref(`/v1/extractions/${id}/download?format=${format}`),
 
   search: (query: Query, signal?: AbortSignal) => request<SearchResponse>("/v1/search", { query, signal }),
+
+  jobAI: (id: string, signal?: AbortSignal) => request<JobAI>(`/v1/extractions/${id}/ai`, { signal }),
+  sourceAI: (jobId: string, sourceId: string, signal?: AbortSignal) =>
+    request<SourceAI>(`/v1/extractions/${jobId}/sources/${sourceId}/ai`, { signal }),
+  requestAI: (id: string, body: AIRequest) =>
+    request<{ job_id: string; ai: AIOptions; requested_sources: number; message: string }>(
+      `/v1/extractions/${id}/ai`,
+      { method: "POST", body },
+    ),
 
   listKeys: (signal?: AbortSignal) => request<{ data: ApiKey[] }>("/v1/auth/keys", { signal }),
   createKey: (name: string) =>

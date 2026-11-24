@@ -14,20 +14,21 @@ where = ["src"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "eval"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "RUF"]
 ignore = ["S101", "S311", "RUF012"]
 
 [tool.ruff.lint.per-file-ignores]
+"eval/**" = ["S101"]
 "tests/**" = ["S105", "S106", "S108", "S104", "BLE001", "S113", "S310"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = "src"
-packages = ["streamscale_intelligence"]
+mypy_path = "src:."
+packages = ["streamscale_intelligence", "eval"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { ApiError } from "../api/client";
-import { api, type SearchHit, SOURCE_TYPES } from "../api/extraction";
+import { api, type SearchHit, type SearchMode, SOURCE_TYPES } from "../api/extraction";
 import { Card } from "../components/Card";
 import { typeLabel } from "../components/extraction/badges";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
@@ -24,8 +24,10 @@ export function SearchPage() {
   const { location, navigate } = useRouter();
   const q = location.search.get("q") ?? "";
   const type = location.search.get("type") ?? "";
+  const mode: SearchMode = location.search.get("mode") === "semantic" ? "semantic" : "text";
   const [draft, setDraft] = useState(q);
   const [draftType, setDraftType] = useState(type);
+  const [draftMode, setDraftMode] = useState<SearchMode>(mode);
   const [inputError, setInputError] = useState<string | null>(null);
   const [more, setMore] = useState<SearchHit[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -35,12 +37,12 @@ export function SearchPage() {
   const state = useResource(
     async (signal) => {
       if (!active) return null;
-      const r = await api.search({ q, source_type: type || undefined, limit: 20 }, signal);
+      const r = await api.search({ q, source_type: type || undefined, limit: 20, mode }, signal);
       setMore([]);
       setCursor(r.page.next_cursor);
       return r;
     },
-    `${q}|${type}`,
+    `${q}|${type}|${mode}`,
   );
 
   const submit = (e: FormEvent) => {
@@ -53,13 +55,14 @@ export function SearchPage() {
     setInputError(null);
     const params = new URLSearchParams({ q: t });
     if (draftType) params.set("type", draftType);
+    if (draftMode === "semantic") params.set("mode", "semantic");
     navigate(`/search?${params.toString()}`);
   };
 
   const loadMore = async () => {
     if (!cursor) return;
     try {
-      const r = await api.search({ q, source_type: type || undefined, limit: 20, cursor });
+      const r = await api.search({ q, source_type: type || undefined, limit: 20, cursor, mode });
       setMore((m) => [...m, ...r.data]);
       setCursor(r.page.next_cursor);
       setMoreError(null);
@@ -71,7 +74,15 @@ export function SearchPage() {
   const hits = [...(state.data?.data ?? []), ...more];
   return (
     <main>
-      <Card title="Search" subtitle="Full-text search over your extracted titles and text" id="search">
+      <Card
+        title="Search"
+        subtitle={
+          mode === "semantic"
+            ? "Search by meaning over pages that ran “Searchable by meaning”"
+            : "Full-text search over your extracted titles and text"
+        }
+        id="search"
+      >
         <form className="row wrap search-form" onSubmit={submit} role="search" noValidate>
           <label className="field grow">
             <span className="sr-only">Search terms</span>
@@ -84,6 +95,20 @@ export function SearchPage() {
               aria-describedby={inputError ? "search-err" : undefined}
             />
           </label>
+          <div className="segmented" role="radiogroup" aria-label="Search mode">
+            {(["text", "semantic"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={draftMode === m}
+                aria-pressed={draftMode === m}
+                onClick={() => setDraftMode(m)}
+              >
+                {m === "text" ? "Words" : "Meaning"}
+              </button>
+            ))}
+          </div>
           <label className="field inline">
             <span className="sr-only">Source type</span>
             <select className="select" value={draftType} onChange={(e) => setDraftType(e.target.value)}>
@@ -109,9 +134,29 @@ export function SearchPage() {
         ) : state.loading ? (
           <LoadingState height={160} label="Searching" />
         ) : state.error && !state.data ? (
-          <ErrorState error={state.error} onRetry={state.reload} />
+          mode === "semantic" && state.error.code === "unavailable" ? (
+            <div className="state" role="alert">
+              <strong>Search by meaning is unavailable right now.</strong>
+              <small>
+                The AI service could not process the query (is the local model running?). Search by words still
+                works.
+              </small>
+              <button className="btn" onClick={state.reload}>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <ErrorState error={state.error} onRetry={state.reload} />
+          )
         ) : hits.length === 0 ? (
-          <EmptyState title={`No results for “${q}”`} hint="Try fewer or different words." />
+          <EmptyState
+            title={`No results for “${q}”`}
+            hint={
+              mode === "semantic"
+                ? "Only URLs that ran the “Searchable by meaning” AI feature can be found this way."
+                : "Try fewer or different words."
+            }
+          />
         ) : (
           <>
             <ol className="hits" aria-label="Search results">
@@ -121,12 +166,15 @@ export function SearchPage() {
                     {h.title || h.url}
                   </Link>
                   <div className="hit-meta">
-                    <span className="pill">{typeLabel(h.source_type)}</span> <span title={h.url}>{h.url}</span> ·{" "}
-                    {formatDateTime(h.extracted_at)}
+                    <span className="pill">{typeLabel(h.source_type)}</span>{" "}
+                    {mode === "semantic" ? (
+                      <span className="pill" title="cosine similarity between the query and the best passage">
+                        {Math.round(h.rank * 100)}% match
+                      </span>
+                    ) : null}{" "}
+                    <span title={h.url}>{h.url}</span> · {formatDateTime(h.extracted_at)}
                   </div>
-                  <p className="snippet">
-                    <Highlighted text={h.snippet} />
-                  </p>
+                  <p className="snippet">{mode === "semantic" ? h.snippet : <Highlighted text={h.snippet} />}</p>
                 </li>
               ))}
             </ol>

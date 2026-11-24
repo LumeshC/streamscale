@@ -1,6 +1,7 @@
 import { api } from "../api/extraction";
 import { Card } from "../components/Card";
 import { ResultView } from "../components/extraction/ResultView";
+import { AIPanel } from "../components/extraction/ai";
 import { ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { Link } from "../lib/router";
@@ -21,6 +22,7 @@ export function SourcePage({ jobId, sourceId }: { jobId: string; sourceId: strin
           <ErrorState error={state.error} onRetry={state.reload} />
         ) : null}
       </Card>
+      <AIPanel jobId={jobId} sourceId={sourceId} />
     </main>
   );
 }

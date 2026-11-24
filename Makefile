@@ -1,7 +1,7 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users \
-	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration
+	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -158,7 +158,7 @@ intelligence-image:
 	docker build -q --target test -t $(INTEL_TEST_IMAGE) -f intelligence-worker/Dockerfile . >/dev/null
 
 intelligence-lint: intelligence-image
-	$(INTEL_RUN) sh -c "ruff check src tests && ruff format --check src tests && mypy"
+	$(INTEL_RUN) sh -c "ruff check src tests eval && ruff format --check src tests eval && mypy"
 
 intelligence-test: intelligence-image
 	$(INTEL_RUN) pytest -q tests/unit
@@ -168,6 +168,13 @@ intelligence-test-integration: intelligence-image postgres-image
 	docker run --rm -v $(CURDIR):/repo -v /var/run/docker.sock:/var/run/docker.sock \
 		-e TESTCONTAINERS_RYUK_DISABLED=true -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
 		--add-host=host.docker.internal:host-gateway $(INTEL_TEST_IMAGE) pytest -q -m integration tests/integration
+
+# Phase 9 evaluation against the local models (Ollama on the host); writes measured results.
+ai-eval: intelligence-image
+	docker run --rm -v $(CURDIR):/repo --add-host=host.docker.internal:host-gateway \
+		-e AI_OLLAMA_URL=$(or $(AI_OLLAMA_URL),http://host.docker.internal:11434) \
+		-e AI_TEXT_MODEL=$(or $(AI_TEXT_MODEL),llama3.2:3b) -e AI_EMBED_MODEL=$(or $(AI_EMBED_MODEL),nomic-embed-text) \
+		$(INTEL_TEST_IMAGE) python -m eval.run_eval --out /repo/docs/benchmarks/phase-9-eval.json
 
 # ---- renderer (Playwright, in Docker) ----
 RENDERER_TEST_IMAGE := streamscale-renderer-test
