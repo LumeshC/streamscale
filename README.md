@@ -1,7 +1,7 @@
-# StreamScale — Phases 1–7 (7: milestones 7.1–7.3)
+# StreamScale — Phases 1–8
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
-URL/document extraction engine (Phase 7).
+URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
 
 ```
 Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
@@ -13,7 +13,7 @@ Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (du
                                         dashboard (React + TypeScript, :3000)
 
 Phase 7 extraction (same Kafka, PostgreSQL, Redis and API):
-client ─Bearer key→ analytics-api /v1/extractions → Kafka extraction.jobs → extraction-worker (Python)
+client ─session or key→ analytics-api /v1/extractions → Kafka extraction.jobs → extraction-worker (Python)
                                                                               │ all HTTP via egress-proxy (SSRF policy)
                                                     PostgreSQL extraction_* ←─┴→ object store (S3 API: raw + artifacts)
 ```
@@ -29,8 +29,10 @@ client ─Bearer key→ analytics-api /v1/extractions → Kafka extraction.jobs 
 | 7.1 | Extraction foundation: `/v1/extractions` (API keys), egress-proxy, Python worker, html/rest_api/json/xml/csv connectors, retries/DLQ, object storage |
 | 7.2 | Document connectors: PDF, DOCX, XLSX, images (+ optional OCR), ZIP; sandboxed parsers; archive safety rules |
 | 7.3 | Isolated JavaScript renderer (Playwright, Chromium sandbox on); `render=auto\|never\|always`; news and ecommerce profiles |
+| 7.4 | Performance measurements, docs consistency, acceptance review |
+| 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
 
-Not yet: Phase 7.4 (performance measurements, final review), user authentication (8), Kubernetes, Prometheus/Grafana, autoscaling, AWS.
+Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS.
 
 ## Prerequisites
 
@@ -57,7 +59,7 @@ everything healthy (about a minute on first build):
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
 | event-generator health | http://localhost:8080/healthz |
-| extraction API | http://localhost:8082/v1/extractions (needs an API key; see below) |
+| extraction API | http://localhost:8082/v1/extractions (needs a session or an API key; see below) |
 
 Compose also starts `egress-proxy`, `extraction-worker`, `extraction-renderer` and `objectstore`. None of them
 publish host ports: the worker sits on internal-only networks and reaches the internet
@@ -84,8 +86,51 @@ curl -s localhost:8082/v1/extractions/<job_id>/sources/<source_id>/result -H "Au
 make extraction-logs
 ```
 
-Without `EXTRACTION_API_KEYS`, the extraction routes return `503`; everything else
-works as before. Details: [docs/phase-7.md](docs/phase-7.md).
+Service keys in `EXTRACTION_API_KEYS` are optional since Phase 8; requests without a
+session or a key get `401`. Everything else works as before. Details:
+[docs/phase-7.md](docs/phase-7.md).
+
+### Accounts and the extraction workflow (Phase 8)
+
+```bash
+make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password (12+ characters)
+make list-users
+```
+
+Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
+or up to 100, follow progress (the page refreshes itself until the job finishes), open
+each URL's result, retry failed URLs, export JSON or CSV, delete a job (pending work is
+cancelled and the data permanently removed), search extracted text, and create personal
+API keys for scripts.
+
+The same steps with `curl` and a session (cookies plus the CSRF token for changes):
+
+```bash
+API=http://localhost:8082; JAR=$(mktemp)
+read -rs PW   # your password, kept out of shell history
+curl -s -c $JAR -X POST $API/v1/auth/login -H 'Content-Type: application/json' \
+  -d "{\"email\":\"you@example.com\",\"password\":\"$PW\"}"         # returns csrf_token
+CSRF=<csrf_token>
+curl -s -b $JAR -X POST $API/v1/auth/keys -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/json' -d '{"name":"scripts"}'          # token shown once
+```
+
+With a personal key (`ssk_…`) no CSRF token is needed:
+
+```bash
+KEY=<ssk_ token>; H="Authorization: Bearer $KEY"
+curl -s -X POST $API/v1/extractions -H "$H" -H 'Content-Type: application/json' \
+  -d '{"urls":["https://example.com/"],"profile":"auto"}'              # 202 + job_id
+curl -s "$API/v1/extractions?status=failed&limit=20" -H "$H"           # history, filters, cursor
+curl -s $API/v1/extractions/<job_id>/result -H "$H"                     # per-URL summary
+curl -s -X POST $API/v1/extractions/<job_id>/retry -H "$H"              # re-queue failed URLs
+curl -s -OJ "$API/v1/extractions/<job_id>/download?format=csv" -H "$H"  # or format=json
+curl -s "$API/v1/search?q=rainfall&source_type=html" -H "$H"            # full-text search
+curl -s -X DELETE $API/v1/extractions/<job_id> -H "$H"                  # cancel + delete
+```
+
+Every route and field is in [analytics-api/api/openapi.yaml](analytics-api/api/openapi.yaml).
+Details: [docs/phase-8.md](docs/phase-8.md).
 
 ### Option B — dashboard dev server (hot reload) against the Docker backend
 
@@ -196,6 +241,12 @@ DLQ, deterministic message IDs, and S3-compatible artifact storage.
 [Kafka](docs/extraction/kafka.md), [schema](docs/extraction/schema.md),
 [security](docs/extraction/security.md)
 
+**Phase 8 — accounts and extraction in the dashboard.** Local accounts created by an
+admin CLI (Argon2id passwords, HttpOnly session cookie, CSRF token, login throttling),
+per-user API keys, per-owner access to every extraction route, retry, cancel + permanent
+delete, JSON/CSV export with CSV-injection guarding, PostgreSQL full-text search, and the
+dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
+
 ## Configuration
 
 | Variable | Default |
@@ -209,11 +260,14 @@ DLQ, deterministic message IDs, and S3-compatible artifact storage.
 | `API_REQUEST_TIMEOUT_MS` | `5000` |
 | `API_KAFKA_ENABLED` | `true` |
 | `API_LATENCY_MAX_RANGE_MINUTES` | `180` |
-| `EXTRACTION_API_KEYS` | empty (extraction returns 503) |
+| `EXTRACTION_API_KEYS` | empty (optional service keys; users sign in or use personal keys) |
 | `EXTRACTION_MAX_ATTEMPTS` / `EXTRACTION_FETCH_TIMEOUT_S` | `3` / `30` |
 | `EGRESS_DOMAIN_RPS` / `EGRESS_DOMAIN_BURST` | `5` / `20` |
+| `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
+| `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
+| `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
 
-Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md).
+Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 
 ## Tests
 
@@ -222,7 +276,7 @@ make test-unit        # Go unit tests (no Docker)
 make test-e2e         # Go integration tests with testcontainers (needs Docker)
 make dashboard-test   # dashboard typecheck + Vitest (Node in Docker)
 make bench            # analytics engine microbenchmark
-make test-extraction-e2e     # Phase 7 full pipeline against local fixture servers (Docker)
+make test-extraction-e2e     # Phase 7 + 8 full pipeline against local fixture servers (Docker)
 make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Docker)
 make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
 ```
@@ -239,6 +293,8 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-6.md` — dashboard and the operational endpoints
 - `docs/phase-7.md` — extraction engine; `docs/extraction/` — connectors, Kafka, schema, security, ADR
 - `docs/specs/phase-7-cursor-spec.md` — Phase 7 specification and acceptance criteria
+- `docs/phase-8.md` — accounts, sessions, extraction operations, search, dashboard pages
+- `docs/specs/phase-8-spec.md` — Phase 8 specification and acceptance criteria
 
 ## Known limitations
 

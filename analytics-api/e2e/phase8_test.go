@@ -206,6 +206,54 @@ func phase8Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			t.Errorf("alice's key cannot read her job: %d", code)
 		}
 
+		// List filters and keyset pagination against PostgreSQL: three jobs paged one at a time.
+		mine := map[string]bool{jobID: true}
+		for i := 0; i < 2; i++ {
+			code, more := alice.json(t, "POST", "/v1/extractions", map[string]any{"urls": []string{fmt.Sprintf("%s/fixtures/news.html?u=alice-%d", fx, i)}})
+			if code != 202 {
+				t.Fatalf("submit %d %v", code, more)
+			}
+			id := more["job_id"].(string)
+			mine[id] = true
+			alice.waitTerminal(t, id)
+		}
+		seen := map[string]int{}
+		cursor := ""
+		for page := 0; page < 10; page++ {
+			path := "/v1/extractions?limit=1&status=succeeded"
+			if cursor != "" {
+				path += "&cursor=" + cursor
+			}
+			code, lst := alice.json(t, "GET", path, nil)
+			if code != 200 {
+				t.Fatalf("list %d %v", code, lst)
+			}
+			for _, d := range lst["data"].([]any) {
+				seen[d.(map[string]any)["job_id"].(string)]++
+			}
+			next, _ := lst["page"].(map[string]any)["next_cursor"].(string)
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		if len(seen) != len(mine) {
+			t.Errorf("paged list returned %v, want alice's %v", seen, mine)
+		}
+		for id, n := range seen {
+			if !mine[id] || n != 1 {
+				t.Errorf("paged list: job %s seen %d times (alice's: %v)", id, n, mine[id])
+			}
+		}
+		for _, q := range []string{"status=failed", "created_from=" + time.Now().Add(time.Hour).UTC().Format(time.RFC3339)} {
+			if code, lst := alice.json(t, "GET", "/v1/extractions?"+q, nil); code != 200 || len(lst["data"].([]any)) != 0 {
+				t.Errorf("list ?%s: %d %v", q, code, lst["data"])
+			}
+		}
+		if _, lst := bob.json(t, "GET", "/v1/extractions", nil); len(lst["data"].([]any)) != 0 {
+			t.Errorf("bob's list shows other users' jobs: %v", lst["data"])
+		}
+
 		// Delete: hidden at once, then rows and stored objects are purged.
 		prefix := "extraction/v1/" + jobID + "/"
 		before := 0

@@ -57,6 +57,30 @@ describe("routing and sign-in", () => {
     expect(screen.getByRole("link", { name: "Analytics" })).toBeInTheDocument();
   });
 
+  it("serves the analytics dashboard at / without signing in", async () => {
+    const { calls } = mockApi((c) =>
+      c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined,
+    );
+    renderAt("/");
+    expect(await screen.findByText("Real-time event analytics")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+    await waitFor(() => expect(calls.some((c) => c.path.startsWith("/metrics/") || c.path === "/health")).toBe(true));
+  });
+
+  it("keeps what was typed into the sign-in form while the page sits idle", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    mockApi((c) =>
+      c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined,
+    );
+    renderAt("/extractions");
+    await user.type(await screen.findByLabelText("Email"), "ada@example.com");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.getByLabelText("Email")).toHaveValue("ada@example.com");
+  });
+
   it("validates the sign-in form and reports wrong credentials generically", async () => {
     const user = userEvent.setup();
     mockApi((c) => {

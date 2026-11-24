@@ -124,7 +124,7 @@ Both are attachments with `nosniff`, and both have the long-download time budget
 | `internal/extraction` | Phase 7 suite on the new principal model, plus list filters, result summary, retry (409s, attempt n+1, validation, ownership), retry with Kafka down + sweeper attempt number, delete (ownership, hidden, idempotent), CSV injection guard and JSON export, search (paging, validation, scoping, auth) |
 | OpenAPI sync | every `/v1` operation documented, with success and 401 responses; spec validates |
 | worker | search text written and capped on a UTF-8 boundary; DB integration: a persisted result is full-text searchable |
-| e2e | new Phase 8 subtest (two users plus a service key): CSRF, ownership, search scoping, retry recovering a failed source on attempt 2, exports, per-user key, permanent delete of rows and objects, logout; plus every Phase 7 subtest |
+| e2e | new Phase 8 subtest (two users plus a service key): CSRF, ownership, search scoping, retry recovering a failed source on attempt 2, exports, per-user key, list filters and keyset paging (added in 8.3), permanent delete of rows and objects, logout; plus every Phase 7 subtest |
 | migrations | 0006 on a v4 database with data and concurrent migrators; on the live database (3 jobs backfilled to `key:local`) |
 
 ## Dashboard (8.2)
@@ -175,3 +175,68 @@ How it behaves:
 Browser check against the live stack (`make up`): sign in, rejected metadata address,
 a real job on `https://example.com/` through to its result preview, search, the keys page,
 then 375 px in dark and light mode with no horizontal page scroll and no console errors.
+
+## Hardening (8.3)
+
+- **Response headers for the dashboard** (`dashboard/security-headers.conf`, included in
+  nginx's page and asset locations): a strict Content-Security-Policy (`default-src 'self'`,
+  scripts and styles only from the same origin, no inline scripts, no objects,
+  `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`),
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Cross-Origin-Opener-Policy: same-origin` and a restrictive `Permissions-Policy`.
+  `/api/*` responses keep the API's own headers; downloads are already served as
+  sandboxed attachments with `nosniff`. Checked in the browser: charts, inline style
+  values (progress bars) and every page render with no CSP violations.
+- **Code splitting.** The analytics page (with the chart library) and the extraction
+  pages are loaded on first use. Main bundle: 156 KB (51 KB gzip), down from 624 KB; the
+  analytics chunk is 445 KB and the extraction pages 30 KB. The Vite size warning is gone.
+- **README** now covers accounts, the extraction workflow in the dashboard and with
+  `curl` (session + CSRF, personal keys), and the auth settings. Every documented call was
+  run against the live stack.
+
+## Regression (8.3, 2026-11-23)
+
+All suites were run one after another on the 2-vCPU Colima VM; every one exited 0.
+
+| Suite | Result |
+|---|---|
+| `make test-unit` | 25 Go packages ok, including `internal/auth` and `internal/extraction` |
+| `make test-e2e` | stream-processor e2e ok (80.7 s), analytics-api e2e ok (53.6 s) |
+| `make test-extraction-e2e` | 8/8 subtests pass, including Phase 8; re-run after adding the list checks (61.8 s) |
+| `make worker-test` / `worker-test-integration` | 159 passed / 6 passed |
+| `make renderer-test` | 15 passed |
+| `make lint` | ruff and `mypy --strict` clean (worker and renderer) |
+| `make dashboard-test` | typecheck + 61 tests passed |
+
+## Acceptance review (spec §6)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Analytics routes unchanged and open; existing suites pass | Met | analytics-api and stream-processor e2e pass; `/` renders without sign-in (frontend test + browser). Changes to existing tests: the migration test now drops the 0006 tables when downgrading and expects 6 versions; `App.test.tsx` imports `Dashboard` from its new module (one line) |
+| 2 | Phase 7 env-key clients keep working | Met, with two documented changes | Phase 7 e2e subtests pass with env keys. Without any credential the routes now return `401` instead of `503`, and `DELETE` on a job is now a real operation instead of `405` |
+| 3 | Login, logout, me, throttling, expiry, cookie flags | Met | `internal/auth` tests; e2e logout; live check (HttpOnly cookie, 200/401) |
+| 4 | CSRF on session mutations; Bearer unaffected | Met | auth unit tests; e2e submit without the token → 403; README `curl` run with a personal key |
+| 5 | Per-user keys shown once, prefix only, revoke → 401, hashes only | Met | auth unit tests; Keys page test; live check: revoked key → 401 |
+| 6 | Ownership on every route | Met | unit ownership tests; e2e: other user and service key → 404, search and list scoped |
+| 7 | Single and batch submission, 202 | Met | SubmitForm tests; browser: a real job ran end to end |
+| 8 | Auto-refresh stops at terminal states | Met | JobPage fake-timer test (no requests after the terminal status) |
+| 9 | Results per source type | Met | ResultView tests (text, article, product, CSV, links, warnings); browser preview of a real result |
+| 10 | Safe downloads and exports | Met | handler tests (attachment, `nosniff`, CSV injection guard); e2e exports; live CSV download |
+| 11 | Retry re-processes failed sources | Met | e2e: the flaky source succeeds on attempt 2 |
+| 12 | Delete cancels work and removes rows and objects | Met | e2e checks PostgreSQL rows and the object store after the purge |
+| 13 | Search returns only the caller's results, with snippets | Met | e2e: Alice gets snippets with markers, Bob gets nothing |
+| 14 | List filters and pagination (unit + e2e) | Met | `TestListFilters` and cursor unit tests; e2e paging added in 8.3 |
+| 15 | OpenAPI complete and valid | Met | OpenAPI sync test in `make test-unit` |
+| 16 | Dashboard states, labels, responsive, no runtime mocks | Met | page tests (loading, empty, error with request ID, validation); browser at 375 px dark and light; the app calls only `/api/*` |
+| 17 | Test coverage across layers | Met | see the regression table |
+| 18 | No secrets in the repo; nothing sensitive logged | Met | tracked-file scan found no passwords, tokens or private keys; `.env` is git-ignored; auth tests assert passwords and tokens are not logged |
+| 19 | Docs: setup, environment, API examples, workflow | Met | README "Accounts and the extraction workflow" and Configuration; every `curl` call there was run against the live stack |
+| 20 | Nothing from the exclusions | Met | no new services, no SSO, no sign-up or e-mail reset, no WebSockets/SSE, no AI or semantic search |
+
+### Observations (not Phase 8 regressions)
+
+- A URL whose domain does not exist is reported by the egress proxy as `connect_failed`,
+  which the worker treats as transient, so it fails only after every retry instead of
+  at once. Classifying DNS "no such host" as permanent would be a small Phase 7 change.
+- The 2-hour idle limit signs people out overnight; the dashboard shows the sign-in page
+  (the "session ended" notice appears only when a session expires while a page is open).

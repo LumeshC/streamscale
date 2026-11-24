@@ -1,48 +1,18 @@
-import type { ReactElement } from "react";
+import { lazy, type ReactElement, Suspense } from "react";
 import { AuthProvider } from "./auth/AuthContext";
 import { Shell } from "./components/Shell";
-import { Toolbar } from "./components/Toolbar";
-import { DashboardProvider } from "./hooks/useDashboard";
-import { ActiveUsers } from "./sections/ActiveUsers";
-import { ConsumerLag } from "./sections/ConsumerLag";
-import { EventTypes, Regions } from "./sections/Distribution";
-import { Latency } from "./sections/Latency";
-import { Payments } from "./sections/Payments";
-import { RecentErrors } from "./sections/RecentErrors";
-import { Revenue } from "./sections/Revenue";
-import { SystemOverview } from "./sections/SystemOverview";
-import { Throughput } from "./sections/Throughput";
-import { ExtractionsPage } from "./pages/ExtractionsPage";
-import { JobPage } from "./pages/JobPage";
-import { KeysPage } from "./pages/KeysPage";
-import { LoginPage, RequireAuth } from "./pages/LoginPage";
-import { SearchPage } from "./pages/SearchPage";
-import { SourcePage } from "./pages/SourcePage";
 import { matchPath, RouterProvider, useRouter } from "./lib/router";
+import { LoginPage, RequireAuth } from "./pages/LoginPage";
 
-/** The Phase 6 analytics dashboard (unchanged content; open, no sign-in). */
-export function Dashboard() {
-  return (
-    <>
-      <div className="topbar">
-        <p className="page-intro">Real-time event analytics</p>
-        <Toolbar />
-      </div>
-      <main className="grid">
-        <div className="span-12"><SystemOverview /></div>
-        <div className="span-8"><Throughput /></div>
-        <div className="span-4"><ConsumerLag /></div>
-        <div className="span-6"><Latency /></div>
-        <div className="span-6"><ActiveUsers /></div>
-        <div className="span-6"><Revenue /></div>
-        <div className="span-6"><Payments /></div>
-        <div className="span-6"><Regions /></div>
-        <div className="span-6"><EventTypes /></div>
-        <div className="span-12"><RecentErrors /></div>
-      </main>
-    </>
-  );
-}
+// Code-split: the analytics page carries the chart library, the extraction pages
+// are only for signed-in users; neither loads until it is opened.
+const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+const pages = () => import("./pages/extractionRoutes");
+const ExtractionsPage = lazy(() => pages().then((m) => ({ default: m.ExtractionsPage })));
+const JobPage = lazy(() => pages().then((m) => ({ default: m.JobPage })));
+const KeysPage = lazy(() => pages().then((m) => ({ default: m.KeysPage })));
+const SearchPage = lazy(() => pages().then((m) => ({ default: m.SearchPage })));
+const SourcePage = lazy(() => pages().then((m) => ({ default: m.SourcePage })));
 
 function NotFound() {
   return (
@@ -55,17 +25,20 @@ function NotFound() {
   );
 }
 
+function PageLoading() {
+  return (
+    <main className="narrow" role="status" aria-live="polite">
+      <span className="sr-only">Loading page…</span>
+      <div className="skeleton" style={{ height: 180 }} aria-hidden />
+    </main>
+  );
+}
+
 /** Route table. Extraction pages require sign-in (decision D2); analytics stays open. */
 export function Routes() {
   const { location } = useRouter();
   const path = location.path.replace(/\/+$/, "") || "/";
-  if (path === "/") {
-    return (
-      <DashboardProvider>
-        <Dashboard />
-      </DashboardProvider>
-    );
-  }
+  if (path === "/") return <AnalyticsPage />;
   if (path === "/login") return <LoginPage next={location.search.get("next") ?? "/extractions"} />;
   const qs = location.search.toString();
   const guarded = (el: ReactElement) => <RequireAuth path={location.path + (qs ? `?${qs}` : "")}>{el}</RequireAuth>;
@@ -84,7 +57,9 @@ export default function App() {
     <RouterProvider>
       <AuthProvider>
         <Shell>
-          <Routes />
+          <Suspense fallback={<PageLoading />}>
+            <Routes />
+          </Suspense>
         </Shell>
       </AuthProvider>
     </RouterProvider>
