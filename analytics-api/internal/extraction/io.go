@@ -63,6 +63,8 @@ type Objects interface {
 	// DeleteExcept removes every object under prefix plus the extra keys, except those in
 	// keep (Phase 10: objects still referenced by another job's result).
 	DeleteExcept(ctx context.Context, prefix string, extra []string, keep map[string]bool) error
+	// DeleteKeys removes exactly these objects (Phase 10.2 cleanup); missing keys are fine.
+	DeleteKeys(ctx context.Context, keys []string) error
 	Size(ctx context.Context, key string) (int64, error)
 	Ping(ctx context.Context) error
 }
@@ -146,6 +148,30 @@ func (s *S3Objects) DeletePrefix(ctx context.Context, prefix string) error {
 	}
 	if listErr != nil {
 		return listErr
+	}
+	if rmErr != nil {
+		return rmErr
+	}
+	return ctx.Err()
+}
+
+func (s *S3Objects) DeleteKeys(ctx context.Context, keys []string) error {
+	ch := make(chan minio.ObjectInfo)
+	go func() {
+		defer close(ch)
+		for _, k := range keys {
+			select {
+			case ch <- minio.ObjectInfo{Key: k}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var rmErr error
+	for e := range s.c.RemoveObjects(ctx, s.bucket, ch, minio.RemoveObjectsOptions{}) {
+		if e.Err != nil && rmErr == nil {
+			rmErr = e.Err
+		}
 	}
 	if rmErr != nil {
 		return rmErr

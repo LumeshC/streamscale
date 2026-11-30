@@ -340,3 +340,68 @@ def test_followers_complete_with_the_leader(dsn: str) -> None:
         follower2,
     )
     assert (status, code) == ("failed", "not_found") and "joined failed" in str(msg)
+
+
+# ---- Phase 10.2: content-addressed object registry ----
+
+
+def test_object_registry_states(dsn: str) -> None:
+    from streamscale_extraction.errors import InfraError
+
+    db = DB(dsn)
+    key = f"extraction/v1/objects/o/{uuid.uuid4().hex}"
+    assert db.reserve_object(key, "user:o", "ab" * 32, "raw", 10) is True  # new: upload
+    assert db.reserve_object(key, "user:o", "ab" * 32, "raw", 10) is True  # upload never finished: upload again
+    assert db.touch_object(key) is False  # pending is not reusable
+    db.object_live(key)
+    assert db.reserve_object(key, "user:o", "ab" * 32, "raw", 10) is False  # stored: no upload
+    assert db.touch_object(key) is True
+    assert db.touch_object("extraction/v1/objects/o/missing") is False
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE extraction_objects SET state = 'deleting', last_referenced_at = now() - interval '2 hours' "
+            "WHERE object_key = %s",
+            (key,),
+        )
+    # Being cleaned up: the worker retries later (no attempt charged), never references it.
+    with pytest.raises(InfraError):
+        db.reserve_object(key, "user:o", "ab" * 32, "raw", 10)
+    with pytest.raises(InfraError):
+        db.touch_object(key)
+
+
+def test_latest_version_objects(dsn: str) -> None:
+    db = DB(dsn)
+    key = uuid.uuid4().hex * 2
+    _, s1 = doc_source(dsn, key)
+    assert db.latest_version_objects(s1) is None  # no version yet
+    assert db.claim(s1, 1, "w1", 60).claimed
+    fields = versioned("Terns arrived.")
+    db.persist_success(s1, 1, "w1", fields, attempt("succeeded"))
+    _, s2 = doc_source(dsn, key)
+    prev = db.latest_version_objects(s2)
+    assert prev is not None
+    assert prev["normalized_hash"] == fields.normalized_hash
+    assert prev["raw_object_key"] == fields.raw_object_key
+    assert prev["text_object_key"] == fields.text_object_key
+    # Once raw-file retention cleared the reference there is nothing to reuse.
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE extraction_results SET raw_object_key = NULL, raw_expired_at = now() WHERE source_id = %s", (s1,)
+        )
+    assert db.latest_version_objects(s2) is None
+    # Another owner's document is never offered.
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("UPDATE extraction_results SET raw_object_key = 'k' WHERE source_id = %s", (s1,))
+    job3, s3 = new_source(dsn)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("UPDATE extraction_sources SET document_key = %s WHERE source_id = %s", (key, s3))
+    assert db.latest_version_objects(s3) is None
+
+
+def test_raw_key_may_be_null_after_migration(dsn: str) -> None:
+    assert row(
+        dsn,
+        "SELECT is_nullable FROM information_schema.columns "
+        "WHERE table_name = 'extraction_results' AND column_name = 'raw_object_key'",
+    ) == ("YES",)

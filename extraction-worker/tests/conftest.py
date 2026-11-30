@@ -87,6 +87,8 @@ class FakeDB:
         self.results: dict[str, tuple[int, ResultFields]] = {}
         self.fail_persist: BaseException | None = None
         self.followers: dict[str, list[dict[str, Any]]] = {}  # leader source -> completed followers
+        self.objects: dict[str, str] = {}  # content-addressed object key -> state
+        self.latest_versions: dict[str, dict[str, Any]] = {}  # source -> latest version's objects
 
     def add_source(self, source_id: str, max_attempts: int = 3, status: str = "queued", attempts: int = 0) -> None:
         self.sources[source_id] = {
@@ -152,6 +154,30 @@ class FakeDB:
         )
         self.attempts.setdefault((source_id, attempt), a)
         return "running" if retry_at else "failed"
+
+    def job_owner(self, job_id: str) -> str:
+        return "user:test"
+
+    def reserve_object(self, key: str, owner: str, sha256_hex: str, kind: str, size: int) -> bool:
+        state = self.objects.get(key)
+        if state == "deleting":
+            from streamscale_extraction.errors import InfraError
+
+            raise InfraError("objects", RuntimeError("being cleaned up"))
+        if state is None:
+            self.objects[key] = "pending"
+            return True
+        return state == "pending"
+
+    def object_live(self, key: str) -> None:
+        if self.objects.get(key) == "pending":
+            self.objects[key] = "live"
+
+    def touch_object(self, key: str) -> bool:
+        return self.objects.get(key) == "live"
+
+    def latest_version_objects(self, source_id: str) -> dict[str, Any] | None:
+        return self.latest_versions.get(source_id)
 
     def completed_followers(self, leader_id: str) -> list[dict[str, Any]]:
         return list(self.followers.get(leader_id, []))

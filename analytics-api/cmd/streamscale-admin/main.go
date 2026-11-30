@@ -5,6 +5,7 @@
 //	streamscale-admin disable-user --email ada@example.com
 //	streamscale-admin enable-user --email ada@example.com
 //	streamscale-admin list-users
+//	streamscale-admin delete-user --email ada@example.com [--yes]
 //
 // The password is read from a hidden terminal prompt (typed twice), or from the
 // first line of stdin when stdin is not a terminal. It is never a command-line
@@ -32,7 +33,8 @@ func usage() {
   streamscale-admin create-user --email EMAIL [--role admin|user]
   streamscale-admin disable-user --email EMAIL
   streamscale-admin enable-user --email EMAIL
-  streamscale-admin list-users`)
+  streamscale-admin list-users
+  streamscale-admin delete-user --email EMAIL [--yes]`)
 	os.Exit(2)
 }
 
@@ -71,6 +73,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	email := fs.String("email", "", "account email")
 	role := fs.String("role", "user", "admin or user")
+	yes := fs.Bool("yes", false, "delete-user: skip the typed confirmation (scripts)")
 	_ = fs.Parse(os.Args[2:])
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -121,6 +124,35 @@ func main() {
 			}
 		}
 		fmt.Printf("%s: %s\n", cmd, auth.NormalizeEmail(*email))
+	case "delete-user":
+		// Phase 10.2 (decision D3): the account, its sessions and keys, its jobs, results,
+		// document history, AI outputs and files. Not reversible.
+		if *email == "" {
+			usage()
+		}
+		u, err := store.UserByEmail(ctx, auth.NormalizeEmail(*email))
+		if errors.Is(err, auth.ErrNotFound) {
+			fail(errors.New("no user with this email"))
+		}
+		if err != nil {
+			fail(err)
+		}
+		if !*yes {
+			if !term.IsTerminal(int(os.Stdin.Fd())) {
+				fail(errors.New("not a terminal: pass --yes to confirm the deletion"))
+			}
+			fmt.Fprintf(os.Stderr, "This permanently deletes %s and all of their extraction data.\nType the email again to confirm: ", u.Email)
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if auth.NormalizeEmail(line) != u.Email {
+				fail(errors.New("confirmation did not match; nothing was deleted"))
+			}
+		}
+		d, err := store.DeleteUser(ctx, u.ID, "admin_deleted")
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("deleted user %s (%s): %d jobs scheduled for purge, %d documents removed; "+
+			"stored files are removed by the cleanup job\n", d.Email, d.UserID, d.Jobs, d.Documents)
 	case "list-users":
 		users, err := store.ListUsers(ctx)
 		if err != nil {

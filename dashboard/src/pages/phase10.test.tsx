@@ -120,3 +120,49 @@ describe("submitting with refresh", () => {
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ urls: ["https://a.example/"], refresh: true });
   });
 });
+
+describe("deleting the account", () => {
+  it("needs the password and DELETE, then signs out", async () => {
+    const user = userEvent.setup();
+    let deleted = false;
+    const { calls } = mockApi((c: ApiCall) => {
+      if (c.path === "/v1/auth/me") return deleted ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : { body: ME };
+      if (c.path === "/v1/auth/keys") return { body: { data: [] } };
+      if (c.path === "/v1/me" && c.method === "DELETE") {
+        const b = c.body as { password: string; confirm: string };
+        if (b.password !== "right") return { status: 403, body: { error: { code: "forbidden", message: "wrong password" } } };
+        deleted = true;
+        return { body: { deleted: true, jobs_deleting: 2, documents_deleted: 1 } };
+      }
+      return undefined;
+    });
+    renderAt("/keys");
+    await user.click(await screen.findByRole("button", { name: "Delete my account…" }));
+    const submit = screen.getByRole("button", { name: "Delete my account" });
+    expect(submit).toBeDisabled();
+    await user.type(screen.getByLabelText("Password"), "wrong");
+    await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
+    await user.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wrong password.");
+    // A wrong password keeps the session (403, not 401).
+    expect(screen.getByRole("heading", { name: "API keys" })).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText("Password"));
+    await user.type(screen.getByLabelText("Password"), "right");
+    await user.click(submit);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Delete account" })).toBeNull());
+    expect(calls.filter((c) => c.path === "/v1/me")).toHaveLength(2);
+    expect(calls.find((c) => c.path === "/v1/me")!.body).toEqual({ password: "wrong", confirm: "DELETE" });
+  });
+
+  it("is not offered to API-key principals", async () => {
+    mockApi((c: ApiCall) => {
+      if (c.path === "/v1/auth/me") return { body: { ...ME, via: "api_key" } };
+      if (c.path === "/v1/auth/keys") return { body: { data: [] } };
+      return undefined;
+    });
+    renderAt("/keys");
+    expect(await screen.findByRole("heading", { name: "API keys" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Delete account" })).toBeNull();
+  });
+});

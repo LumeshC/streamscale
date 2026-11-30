@@ -13,6 +13,8 @@ interface AuthState {
   checkError: ApiError | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Forget the local session after the account was deleted (the server already ended it). */
+  forget: () => void;
   recheck: () => void;
 }
 
@@ -75,11 +77,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const forget = useCallback(() => {
+    setMe(null);
+    setExpired(false);
+    setStatus("anonymous");
+  }, []);
+
   const recheck = useCallback(() => setNonce((n) => n + 1), []);
 
   const value = useMemo(
-    () => ({ status, me, expired, checkError, login, logout, recheck }),
-    [status, me, expired, checkError, login, logout, recheck],
+    () => ({ status, me, expired, checkError, login, logout, forget, recheck }),
+    [status, me, expired, checkError, login, logout, forget, recheck],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

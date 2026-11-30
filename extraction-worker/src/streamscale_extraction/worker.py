@@ -3,6 +3,7 @@ classify → extract → store → persist → produce → (caller) commit."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import random
@@ -23,7 +24,7 @@ from .log import redact_url, sanitize
 from .render import RendererClient, needs_render
 from .robots import Robots
 from .sandbox import SandboxLimits
-from .storage import ObjectStore, object_prefix
+from .storage import OBJECTS_PREFIX, ObjectStore, cas_key, object_prefix
 
 log = logging.getLogger("extraction-worker")
 
@@ -68,6 +69,11 @@ class Store(Protocol):
     ) -> str: ...
     def load_outcome(self, source_id: str, attempt: int) -> dict[str, Any] | None: ...
     def completed_followers(self, leader_id: str) -> list[dict[str, Any]]: ...
+    def job_owner(self, job_id: str) -> str: ...
+    def reserve_object(self, key: str, owner: str, sha256_hex: str, kind: str, size: int) -> bool: ...
+    def object_live(self, key: str) -> None: ...
+    def touch_object(self, key: str) -> bool: ...
+    def latest_version_objects(self, source_id: str) -> dict[str, Any] | None: ...
 
 
 @dataclass
@@ -377,32 +383,45 @@ class Worker:
         text = out.text or ""
         text_bytes = text.encode()
 
-        keys = {"raw": f"{prefix}/raw", "result": f"{prefix}/result.json"}
-        self.store.put(
-            keys["raw"],
-            p.body,
-            "application/octet-stream",
-            {"detected-content-type": c.content_type, "content-hash": p.content_hash},
-        )
-        if text:
-            keys["text"] = f"{prefix}/text.txt"
-            self.store.put(keys["text"], text_bytes, "text/plain; charset=utf-8")
-        if out.structured_artifact is not None:
-            keys["structured"] = f"{prefix}/structured.json"
-            self.store.put(keys["structured"], out.structured_artifact, "application/json")
-
         sd = out.structured_data
         inline_sd = sd if sd is None or len(json.dumps(sd)) <= self.limits.inline_structured_bytes else None
+        metadata = {"http_status": p.status, "headers": p.headers, **out.metadata}
+        snap = normalize.snapshot(out.title, text, metadata, sd, [ln.url for ln in out.links])
+        nhash = normalize.snapshot_hash(snap)
+
+        # Phase 10.2: stored files are content-addressed per owner. When the normalized content
+        # equals the document's latest version, its stored files are referenced instead of
+        # storing another copy of practically the same page.
+        keys: dict[str, str] = {"result": f"{prefix}/result.json"}
+        prev = self.db.latest_version_objects(doc["source_id"])
+        reused = prev is not None and prev["normalized_hash"] == nhash and self._touch_all(prev)
+        if reused:
+            assert prev is not None
+            keys["raw"] = prev["raw_object_key"]
+            for name, col in (("text", "text_object_key"), ("structured", "structured_object_key")):
+                if prev[col]:
+                    keys[name] = prev[col]
+        else:
+            owner = self.db.job_owner(doc["job_id"])
+            keys["raw"] = self._store_object(
+                owner, "raw", p.body, "application/octet-stream", {"content-hash": p.content_hash}
+            )
+            if text:
+                keys["text"] = self._store_object(owner, "text", text_bytes, "text/plain; charset=utf-8")
+            if out.structured_artifact is not None:
+                keys["structured"] = self._store_object(
+                    owner, "structured", out.structured_artifact, "application/json"
+                )
+            if sd is not None and inline_sd is None and "structured" not in keys:
+                keys["structured"] = self._store_object(
+                    owner, "structured", json.dumps(sd).encode(), "application/json"
+                )
         if sd is not None and inline_sd is None:
-            # Too large for PostgreSQL/result.json inline; keep it as the structured artifact.
-            if "structured" not in keys:
-                keys["structured"] = f"{prefix}/structured.json"
-                self.store.put(keys["structured"], json.dumps(sd).encode(), "application/json")
+            # Too large for PostgreSQL/result.json inline; kept as the structured artifact.
             inline_sd = {"external": True, "artifact": "structured"}
             warnings.append({"code": "structured_data_external", "message": "structured data stored as artifact"})
 
         links = [{"url": ln.url, "text": ln.text, "rel": ln.rel, "kind": ln.kind} for ln in out.links]
-        metadata = {"http_status": p.status, "headers": p.headers, **out.metadata}
         status = "partial" if out.partial else "succeeded"
         extracted_at = datetime.now(UTC)
         result = {
@@ -438,7 +457,6 @@ class Worker:
         self.store.put(keys["result"], json.dumps(result, ensure_ascii=False).encode(), "application/json")
 
         assert a.connector_name is not None and a.connector_version is not None
-        snap = normalize.snapshot(out.title, text, metadata, sd, [ln.url for ln in out.links])
         fields = ResultFields(
             status=status,
             source_type=source_type,
@@ -463,7 +481,7 @@ class Worker:
             links=[(ln.url, ln.text, ln.rel, ln.kind) for ln in out.links],
             search_text=search_text(out.title, text),
             normalized=snap,
-            normalized_hash=normalize.snapshot_hash(snap),
+            normalized_hash=nhash,
         )
         self.db.persist_success(
             doc["source_id"], attempt, self.cfg.worker_id, fields, self._attempt_fields(msg, a, "succeeded")
@@ -480,6 +498,25 @@ class Worker:
                 "status": status,
             },
         )
+
+    def _store_object(
+        self, owner: str, kind: str, data: bytes, content_type: str, metadata: dict[str, str] | None = None
+    ) -> str:
+        """Store bytes once per owner and content (Phase 10.2) and return the key."""
+        sha = hashlib.sha256(data).hexdigest()
+        key = cas_key(owner, sha)
+        if self.db.reserve_object(key, owner, sha, kind, len(data)):
+            self.store.put(key, data, content_type, metadata)
+            self.db.object_live(key)
+        return key
+
+    def _touch_all(self, prev: dict[str, Any]) -> bool:
+        """Mark the previous version's stored objects as referenced now; False if one is gone."""
+        for col in ("raw_object_key", "text_object_key", "structured_object_key"):
+            key = prev.get(col)
+            if key and key.startswith(OBJECTS_PREFIX) and not self.db.touch_object(key):
+                return False
+        return True
 
     def _persist_failure(self, doc: dict[str, Any], msg: Incoming, attempt: int, a: Attempt) -> None:
         e = a.error

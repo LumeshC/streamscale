@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -182,7 +183,9 @@ func (p *Postgres) RequestDelete(ctx context.Context, owner, jobID string, at ti
 // SweepDeleted purges jobs marked deleting once no source holds a live lease:
 // stored objects, then rows (cascade), then objects again for late writes. Objects still
 // referenced by another job's result (a reused or joined source shares them, Phase 10) are
-// kept; they go when the last job referencing them is purged.
+// kept; they go when the last job referencing them is purged. Content-addressed objects
+// (Phase 10.2, under ObjectsPrefix) are never deleted here: once no result references them
+// the cleanup's garbage collection removes them through the object registry.
 func (p *Postgres) SweepDeleted(ctx context.Context, limit int, deleteObjects ObjectDeleter) (int, error) {
 	rows, err := p.pool.Query(ctx, `SELECT j.job_id::text FROM extraction_jobs j
 		WHERE j.status = 'deleting'
@@ -241,9 +244,14 @@ func (p *Postgres) objectRefs(ctx context.Context, jobID, prefix string) (own []
 	if err != nil {
 		return nil, nil, err
 	}
-	own, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	all, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, k := range all {
+		if !strings.HasPrefix(k, ObjectsPrefix) {
+			own = append(own, k)
+		}
 	}
 	rows, err = p.pool.Query(ctx, `SELECT DISTINCT k FROM extraction_results r,
 			unnest(ARRAY[r.raw_object_key, r.result_object_key, r.text_object_key, r.structured_object_key]) AS k

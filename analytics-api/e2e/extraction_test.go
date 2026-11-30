@@ -74,6 +74,7 @@ type xenv struct {
 	startWorker func() testcontainers.Container
 	auth        *auth.Service
 	mc          *minio.Client
+	objects     extraction.Objects // Phase 10.2: cleanup runs in the test
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -386,7 +387,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 
 	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
-		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc}
+		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc, objects: objects}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -886,6 +887,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase8Subtests(t, ctx, e)
 	phase9Subtests(t, ctx, e)
 	phase10Subtests(t, ctx, e)
+	phase102Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

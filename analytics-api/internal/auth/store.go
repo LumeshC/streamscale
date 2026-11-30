@@ -67,6 +67,17 @@ type Store interface {
 	RevokeKey(ctx context.Context, userID, keyID string, at time.Time) (bool, error)
 	KeyByHash(ctx context.Context, hash []byte) (*APIKey, *User, error)
 	TouchKey(ctx context.Context, keyID string, at time.Time) error
+
+	// DeleteUser removes the account and everything it owns (Phase 10.2).
+	DeleteUser(ctx context.Context, userID, reason string) (*DeletedUser, error)
+}
+
+// DeletedUser is what a user deletion removed or scheduled for removal.
+type DeletedUser struct {
+	UserID    string `json:"user_id"`
+	Email     string `json:"email"`
+	Jobs      int64  `json:"jobs_deleting"`
+	Documents int64  `json:"documents_deleted"`
 }
 
 // Postgres implements Store on the read-write pool (auth tables only).
@@ -222,4 +233,51 @@ func (p *Postgres) KeyByHash(ctx context.Context, hash []byte) (*APIKey, *User, 
 func (p *Postgres) TouchKey(ctx context.Context, keyID string, at time.Time) error {
 	_, err := p.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = $2 WHERE key_id = $1`, keyID, at)
 	return err
+}
+
+// DeleteUser removes an account and everything it owns (decision D3) in one transaction:
+//   - its extraction jobs are marked deleting and their sources cancelled; the Phase 8 purge
+//     then removes their rows (results, links, AI outputs) and per-job files;
+//   - its document history (documents and versions) is deleted;
+//   - the user row is deleted; sessions and API keys cascade.
+//
+// Content-addressed files are removed by the cleanup once no result references them (at
+// most CLEANUP_GRACE_S plus one cleanup interval later). The user row is locked first, so a
+// submission running concurrently either commits before (and is deleted here) or fails.
+func (p *Postgres) DeleteUser(ctx context.Context, userID, reason string) (*DeletedUser, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d := DeletedUser{UserID: userID}
+	err = tx.QueryRow(ctx, `SELECT email FROM users WHERE user_id = $1 FOR UPDATE`, userID).Scan(&d.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	owner := "user:" + userID
+	if _, err := tx.Exec(ctx, `UPDATE extraction_sources s SET status = 'cancelled', updated_at = now()
+		FROM extraction_jobs j WHERE s.job_id = j.job_id AND j.owner = $1
+		  AND s.status NOT IN ('succeeded', 'failed', 'cancelled')`, owner); err != nil {
+		return nil, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE extraction_jobs SET status = 'deleting',
+			delete_requested_at = coalesce(delete_requested_at, now()), delete_reason = $2, updated_at = now()
+		WHERE owner = $1`, owner, reason)
+	if err != nil {
+		return nil, err
+	}
+	d.Jobs = tag.RowsAffected()
+	tag, err = tx.Exec(ctx, `DELETE FROM extraction_documents WHERE owner = $1`, owner)
+	if err != nil {
+		return nil, err
+	}
+	d.Documents = tag.RowsAffected()
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE user_id = $1`, userID); err != nil {
+		return nil, err
+	}
+	return &d, tx.Commit(ctx)
 }

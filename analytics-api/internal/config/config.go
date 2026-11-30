@@ -94,6 +94,13 @@ type Extraction struct {
 	// Phase 10: reuse window for recent results and the configuration version.
 	Freshness     time.Duration
 	ConfigVersion string
+
+	// Phase 10.2: retention (0 = keep, decision D2) and cleanup of unreferenced objects.
+	RetentionRawDays     int
+	RetentionResultsDays int
+	RetentionVersions    int
+	CleanupInterval      time.Duration
+	CleanupGrace         time.Duration
 }
 
 // ExtractionTopics are the Kafka topic names (H1).
@@ -157,6 +164,12 @@ func Load() (Config, error) {
 		AIEmbedTimeout: ms("API_AI_EMBED_TIMEOUT_MS", 20*time.Second),
 		Freshness:      time.Duration(envcfg.Int("EXTRACTION_FRESHNESS_S", 3600)) * time.Second,
 		ConfigVersion:  envcfg.String("EXTRACTION_CONFIG_VERSION", "extraction-config/1"),
+
+		RetentionRawDays:     envcfg.Int("RETENTION_RAW_DAYS", 0),
+		RetentionResultsDays: envcfg.Int("RETENTION_RESULTS_DAYS", 0),
+		RetentionVersions:    envcfg.Int("RETENTION_VERSIONS_KEEP", 0),
+		CleanupInterval:      time.Duration(envcfg.Int("CLEANUP_INTERVAL_S", 3600)) * time.Second,
+		CleanupGrace:         time.Duration(envcfg.Int("CLEANUP_GRACE_S", 3600)) * time.Second,
 	}
 	if err := c.Extraction.validate(); err != nil {
 		return Config{}, err
@@ -212,6 +225,12 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("EXTRACTION_MAX_ATTEMPTS must be 1..10")
 	case e.Freshness < 0 || e.Freshness > 30*24*time.Hour:
 		return fmt.Errorf("EXTRACTION_FRESHNESS_S must be 0..2592000 (0 = always fetch)")
+	case e.RetentionRawDays < 0 || e.RetentionResultsDays < 0 || e.RetentionVersions < 0:
+		return fmt.Errorf("RETENTION_RAW_DAYS, RETENTION_RESULTS_DAYS and RETENTION_VERSIONS_KEEP must be >= 0 (0 = keep)")
+	case e.CleanupInterval < time.Minute || e.CleanupInterval > 7*24*time.Hour:
+		return fmt.Errorf("CLEANUP_INTERVAL_S must be 60..604800")
+	case e.CleanupGrace < time.Minute:
+		return fmt.Errorf("CLEANUP_GRACE_S must be >= 60 (uploads in progress must never be collected)")
 	case e.ConfigVersion == "" || len(e.ConfigVersion) > 64:
 		return fmt.Errorf("EXTRACTION_CONFIG_VERSION must be 1..64 characters")
 	case e.RetryBase <= 0 || e.RetryMax < e.RetryBase:

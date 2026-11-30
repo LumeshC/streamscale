@@ -20,6 +20,7 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodPost, Path: "/v1/auth/login", Handler: h.login},
 		{Method: http.MethodPost, Path: "/v1/auth/logout", Handler: h.Svc.Require(h.logout)},
 		{Method: http.MethodGet, Path: "/v1/auth/me", Handler: h.Svc.Require(h.me)},
+		{Method: http.MethodDelete, Path: "/v1/me", Handler: h.Svc.Require(h.deleteMe)},
 		{Method: http.MethodGet, Path: "/v1/auth/keys", Handler: h.Svc.Require(h.listKeys)},
 		{Method: http.MethodPost, Path: "/v1/auth/keys", Handler: h.Svc.Require(h.createKey)},
 		{Method: http.MethodDelete, Path: "/v1/auth/keys/{key_id}", Handler: h.Svc.Require(h.revokeKey)},
@@ -105,6 +106,51 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"principal": p.ID, "user_id": nilIfEmpty(p.UserID), "email": nilIfEmpty(p.Email), "role": p.Role, "via": p.Via,
 	})
+}
+
+// deleteMe deletes the signed-in account (Phase 10.2). Session only: a leaked API key must
+// never be able to delete its owner. Needs the password and the typed confirmation.
+func (h *Handler) deleteMe(w http.ResponseWriter, r *http.Request) {
+	p := FromContext(r.Context())
+	if p.Via != "session" {
+		httpx.WriteError(w, r, httpx.NewError(http.StatusForbidden, httpx.CodeForbidden,
+			"accounts can only be deleted from a signed-in session"))
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+		Confirm  string `json:"confirm"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	d, err := h.Svc.DeleteAccount(r.Context(), p, body.Password, body.Confirm)
+	switch {
+	case errors.Is(err, ErrConfirmation):
+		httpx.WriteError(w, r, httpx.InvalidBody(httpx.FieldError{Field: "confirm",
+			Reason: "must be " + DeleteConfirmation}))
+		return
+	case errors.Is(err, ErrThrottled):
+		w.Header().Set("Retry-After", "900")
+		httpx.WriteError(w, r, httpx.NewError(http.StatusTooManyRequests, httpx.CodeRateLimited,
+			"too many failed attempts; try again later"))
+		return
+	case errors.Is(err, ErrInvalidCredentials):
+		// 403, not 401: the session is still valid; a 401 would make clients sign out.
+		httpx.WriteError(w, r, httpx.NewError(http.StatusForbidden, httpx.CodeForbidden, "wrong password"))
+		return
+	case errors.Is(err, ErrNotFound):
+		httpx.WriteError(w, r, httpx.NotFound("account not found"))
+		return
+	case err != nil:
+		httpx.WriteError(w, r, httpx.Unavailable("account deletion failed", err))
+		return
+	}
+	h.Svc.ClearSessionCookies(w)
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "jobs_deleting": d.Jobs,
+		"documents_deleted": d.Documents})
 }
 
 func nilIfEmpty(s string) any {

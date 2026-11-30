@@ -58,7 +58,7 @@ func (f *fakeStore) ResultSummaries(_ context.Context, owner, jobID string) ([]S
 		if r, ok := f.results[src.ID]; ok {
 			a := r.Attempt
 			ss.ResultAttempt, ss.Title, ss.TextExcerpt, ss.TextLength = &a, r.Title, r.TextExcerpt, r.TextLength
-			ss.RawObjectKey, ss.ResultObjectKey, ss.TextObjectKey = &r.RawObjectKey, &r.ResultObjectKey, r.TextObjectKey
+			ss.RawObjectKey, ss.ResultObjectKey, ss.TextObjectKey = r.RawObjectKey, &r.ResultObjectKey, r.TextObjectKey
 		}
 		out = append(out, ss)
 	}
@@ -239,6 +239,12 @@ func (o fakeObjects) DeleteExcept(_ context.Context, prefix string, extra []stri
 		if !keep[k] {
 			delete(o, k)
 		}
+	}
+	return nil
+}
+func (o fakeObjects) DeleteKeys(_ context.Context, keys []string) error {
+	for _, k := range keys {
+		delete(o, k)
 	}
 	return nil
 }
@@ -548,7 +554,7 @@ func seedResult(t *testing.T, e *tenv, textLen int) (jobID, sourceID string) {
 		SourceID: sourceID, JobID: jobID, Attempt: 1, SchemaVersion: contract.ResultSchemaVersion, Status: "succeeded",
 		SourceType: "html", ContentType: "text/html", Profile: "generic", TextExcerpt: &excerpt, TextLength: int64(textLen),
 		Metadata: json.RawMessage(`{"http_status":200}`), Warnings: json.RawMessage(`[]`),
-		ContentHash: "sha256:" + strings.Repeat("a", 64), RawObjectKey: "k/raw", ResultObjectKey: "k/result.json",
+		ContentHash: "sha256:" + strings.Repeat("a", 64), RawObjectKey: func() *string { k := "k/raw"; return &k }(), ResultObjectKey: "k/result.json",
 		TextObjectKey: &textKey, ConnectorName: "html", ConnectorVersion: "1.0.0", ExtractedAt: time.Now(),
 	}
 	return jobID, sourceID

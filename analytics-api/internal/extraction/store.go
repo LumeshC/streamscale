@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
@@ -17,6 +18,9 @@ import (
 // ErrNotFound is returned when a job/source/result does not exist or is
 // owned by another API key (callers map both to 404).
 var ErrNotFound = errors.New("not found")
+
+// ErrOwnerGone means the submitting user account was deleted meanwhile (Phase 10.2).
+var ErrOwnerGone = errors.New("account no longer exists")
 
 // Job is an extraction_jobs row.
 type Job struct {
@@ -92,7 +96,8 @@ type ResultRow struct {
 	LinkCount           int
 	ContentHash         string
 	BytesFetched        int64
-	RawObjectKey        string
+	RawObjectKey        *string // nil once the raw-file retention expired it (Phase 10.2)
+	RawExpiredAt        *time.Time
 	ResultObjectKey     string
 	TextObjectKey       *string
 	StructuredObjectKey *string
@@ -197,6 +202,19 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source, fre
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// A user deletion locks the user row FOR UPDATE: a submission either commits first (and
+	// is deleted with the account) or sees the account gone.
+	if uid, ok := strings.CutPrefix(job.Owner, "user:"); ok {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE user_id = $1 FOR KEY SHARE`, uid).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, ErrOwnerGone
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
 
 	opts, _ := json.Marshal(job.Options)
 	var idem any
@@ -404,14 +422,14 @@ func (p *Postgres) GetResult(ctx context.Context, owner, jobID, sourceID string)
 			r.content_type, r.profile, r.title, r.text_excerpt, r.text_length, r.structured_data,
 			r.metadata, r.warnings, r.link_count, r.content_hash, r.bytes_fetched, r.raw_object_key,
 			r.result_object_key, r.text_object_key, r.structured_object_key, r.connector_name,
-			r.connector_version, r.extracted_at
+			r.connector_version, r.extracted_at, r.raw_expired_at
 		FROM extraction_results r JOIN extraction_jobs j ON j.job_id = r.job_id
 		WHERE r.source_id = $1 AND r.job_id = $2 AND j.owner = $3 AND j.status <> 'deleting'`,
 		sourceID, jobID, owner).Scan(
 		&r.SourceID, &r.JobID, &r.Attempt, &r.SchemaVersion, &r.Status, &r.SourceType, &r.ContentType,
 		&r.Profile, &r.Title, &r.TextExcerpt, &r.TextLength, &structured, &r.Metadata, &r.Warnings,
 		&r.LinkCount, &r.ContentHash, &r.BytesFetched, &r.RawObjectKey, &r.ResultObjectKey,
-		&r.TextObjectKey, &r.StructuredObjectKey, &r.ConnectorName, &r.ConnectorVersion, &r.ExtractedAt)
+		&r.TextObjectKey, &r.StructuredObjectKey, &r.ConnectorName, &r.ConnectorVersion, &r.ExtractedAt, &r.RawExpiredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}

@@ -32,6 +32,8 @@ type Settings struct {
 	// version that is part of every document's identity.
 	Freshness     time.Duration
 	ConfigVersion string
+	// Phase 10.2: retention and cleanup of unreferenced objects.
+	Lifecycle Lifecycle
 }
 
 // Service implements submission and dispatch on top of Store and Publisher.
@@ -43,6 +45,8 @@ type Service struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 	NewID     func() string
+
+	cleanup cleanupState
 }
 
 func (s *Service) now() time.Time {
@@ -366,6 +370,10 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 			if err != nil {
 				return err
 			}
+		}
+		if ls, ok := sw.(LifecycleStore); ok && s.cleanupDue(s.now()) {
+			// Failures are logged and reported (LastCleanup); they never stop dispatch.
+			s.RunCleanup(ctx, ls)
 		}
 		if s.Publisher == nil {
 			return nil

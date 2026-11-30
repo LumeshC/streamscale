@@ -37,7 +37,7 @@ class ResultFields:
     warnings: list[dict[str, str]]
     content_hash: str
     bytes_fetched: int
-    raw_object_key: str
+    raw_object_key: str | None
     result_object_key: str
     text_object_key: str | None
     structured_object_key: str | None
@@ -402,6 +402,103 @@ class DB:
             "UPDATE extraction_sources SET document_id = %s, version = %s, change_kind = %s WHERE source_id = %s",
             (doc_id, version, kind, source_id),
         )
+
+    def job_owner(self, job_id: str) -> str:
+        try:
+            with self._tx():
+                row = self._c().execute("SELECT owner FROM extraction_jobs WHERE job_id = %s", (job_id,)).fetchone()
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+        if row is None:
+            raise LeaseLost(job_id)  # the job is gone (deleted): drop the work
+        return str(row["owner"])
+
+    def reserve_object(self, key: str, owner: str, sha256_hex: str, kind: str, size: int) -> bool:
+        """Register a content-addressed object and mark it as referenced now. Returns True when
+        the caller must upload it (new, or a previous upload never completed). An object the
+        cleanup job is deleting raises InfraError: the message is retried after a back-off
+        (no attempt is charged) and the object is uploaded again once the cleanup finished."""
+        try:
+            with self._tx():
+                row = (
+                    self._c()
+                    .execute(
+                        """INSERT INTO extraction_objects (object_key, owner, sha256, kind, size_bytes)
+                           VALUES (%s, %s, %s, %s, %s)
+                           ON CONFLICT (object_key) DO UPDATE SET last_referenced_at = now()
+                           RETURNING state""",
+                        (key, owner, sha256_hex, kind, size),
+                    )
+                    .fetchone()
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+        assert row is not None
+        if row["state"] == "deleting":
+            raise InfraError("objects", RuntimeError("stored object is being cleaned up; retry later"))
+        return bool(row["state"] == "pending")
+
+    def touch_object(self, key: str) -> bool:
+        """Mark a live object as referenced now. False if it no longer exists; raises InfraError
+        while the cleanup job is deleting it (retry later)."""
+        try:
+            with self._tx():
+                row = (
+                    self._c()
+                    .execute(
+                        "UPDATE extraction_objects SET last_referenced_at = now() "
+                        "WHERE object_key = %s RETURNING state",
+                        (key,),
+                    )
+                    .fetchone()
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+        if row is None:
+            return False
+        if row["state"] == "deleting":
+            raise InfraError("objects", RuntimeError("stored object is being cleaned up; retry later"))
+        return bool(row["state"] == "live")
+
+    def object_live(self, key: str) -> None:
+        try:
+            with self._tx():
+                self._c().execute(
+                    "UPDATE extraction_objects SET state = 'live', last_referenced_at = now() "
+                    "WHERE object_key = %s AND state = 'pending'",
+                    (key,),
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+
+    def latest_version_objects(self, source_id: str) -> dict[str, Any] | None:
+        """The stored objects of the latest version of this source's document (Phase 10.2), so
+        an extraction whose normalized content is unchanged can reference them instead of
+        storing another copy. None when there is no such version or its objects are gone."""
+        try:
+            with self._tx():
+                return (
+                    self._c()
+                    .execute(
+                        """SELECT v.normalized_hash, r.raw_object_key, r.text_object_key, r.structured_object_key
+                             FROM extraction_sources s
+                             JOIN extraction_jobs j ON j.job_id = s.job_id
+                             JOIN extraction_documents d ON d.owner = j.owner AND d.document_key = s.document_key
+                             JOIN extraction_versions v
+                               ON v.document_id = d.document_id AND v.version = d.latest_version
+                             JOIN extraction_results r ON r.source_id = v.source_id
+                            WHERE s.source_id = %s AND r.raw_object_key IS NOT NULL""",
+                        (source_id,),
+                    )
+                    .fetchone()
+                )
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
 
     def completed_followers(self, leader_id: str) -> list[dict[str, Any]]:
         """Sources that joined leader_id and were completed with it (for their outcome events)."""

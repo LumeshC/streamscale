@@ -385,4 +385,9 @@ export const api = {
   createKey: (name: string) =>
     request<{ key: ApiKey; token: string; note: string }>("/v1/auth/keys", { method: "POST", body: { name } }),
   revokeKey: (id: string) => request<void>(`/v1/auth/keys/${id}`, { method: "DELETE" }),
+  deleteAccount: (password: string, confirm: string) =>
+    request<{ deleted: boolean; jobs_deleting: number; documents_deleted: number }>("/v1/me", {
+      method: "DELETE",
+      body: { password, confirm },
+    }),
 };

@@ -24,6 +24,7 @@ type fakeStore struct {
 	users    map[string]*User // by email
 	sessions map[string]*Session
 	keys     map[string]*APIKey // by hash hex
+	deleted  []string
 }
 
 func newFake() *fakeStore {
@@ -93,7 +94,28 @@ func (f *fakeStore) DeleteSession(_ context.Context, h []byte) error {
 	delete(f.sessions, hex.EncodeToString(h))
 	return nil
 }
-func (f *fakeStore) DeleteUserSessions(context.Context, string) error                { return nil }
+func (f *fakeStore) DeleteUserSessions(context.Context, string) error { return nil }
+func (f *fakeStore) DeleteUser(_ context.Context, userID, _ string) (*DeletedUser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.byID(userID)
+	if u == nil {
+		return nil, ErrNotFound
+	}
+	delete(f.users, u.Email)
+	for k, s := range f.sessions {
+		if s.UserID == userID {
+			delete(f.sessions, k)
+		}
+	}
+	for k, key := range f.keys {
+		if key.UserID == userID {
+			delete(f.keys, k)
+		}
+	}
+	f.deleted = append(f.deleted, userID)
+	return &DeletedUser{UserID: userID, Email: u.Email}, nil
+}
 func (f *fakeStore) DeleteExpiredSessions(context.Context, time.Time) (int64, error) { return 0, nil }
 func (f *fakeStore) CreateKey(_ context.Context, k APIKey) error {
 	f.keys[hex.EncodeToString(k.Hash)] = &k
@@ -439,5 +461,58 @@ func TestLogout(t *testing.T) {
 	}
 	if r := e.do("GET", "/v1/auth/me", "", nil); r.code != 401 || r.header.Get("WWW-Authenticate") == "" {
 		t.Fatalf("anonymous me: %d", r.code)
+	}
+}
+
+func TestDeleteMe(t *testing.T) {
+	e := newEnv(t)
+	sc, csrf := e.login(t)
+	h := map[string]string{CSRFHeader: csrf}
+	kr := e.do("POST", "/v1/auth/keys", `{"name":"ci"}`, h, sc)
+	bearer := map[string]string{"Authorization": "Bearer " + kr.body["token"].(string)}
+
+	if r := e.do("DELETE", "/v1/me", `{"password":"`+pw+`","confirm":"DELETE"}`, nil, sc); r.code != 403 ||
+		errCode(r) != "csrf_failed" {
+		t.Fatalf("without csrf: %d %v", r.code, r.body)
+	}
+	// A leaked API key can never delete its owner.
+	if r := e.do("DELETE", "/v1/me", `{"password":"`+pw+`","confirm":"DELETE"}`, bearer); r.code != 403 {
+		t.Fatalf("api key deleted the account: %d", r.code)
+	}
+	if r := e.do("DELETE", "/v1/me", `{"password":"`+pw+`","confirm":"delete"}`, h, sc); r.code != 400 {
+		t.Fatalf("wrong confirmation: %d", r.code)
+	}
+	// Wrong password: 403 (the session stays valid) and counted by the sign-in throttle.
+	for i := 0; i < 3; i++ {
+		if r := e.do("DELETE", "/v1/me", `{"password":"nope","confirm":"DELETE"}`, h, sc); r.code != 403 {
+			t.Fatalf("wrong password: %d", r.code)
+		}
+	}
+	if r := e.do("GET", "/v1/auth/me", "", nil, sc); r.code != 200 {
+		t.Fatalf("session ended by a wrong password: %d", r.code)
+	}
+	if r := e.do("DELETE", "/v1/me", `{"password":"`+pw+`","confirm":"DELETE"}`, h, sc); r.code != 429 {
+		t.Fatalf("throttle: %d", r.code)
+	}
+	if len(e.store.deleted) != 0 {
+		t.Fatal("deleted before the password was accepted")
+	}
+	e.now = e.now.Add(16 * time.Minute)
+	sc, csrf = e.login(t)
+	r := e.do("DELETE", "/v1/me", `{"password":"`+pw+`","confirm":"DELETE"}`, map[string]string{CSRFHeader: csrf}, sc)
+	if r.code != 200 || r.body["deleted"] != true || cookie(r.cookies, SessionCookie).MaxAge >= 0 {
+		t.Fatalf("delete %d %v", r.code, r.body)
+	}
+	if len(e.store.deleted) != 1 {
+		t.Fatalf("deleted %v", e.store.deleted)
+	}
+	if r := e.do("GET", "/v1/auth/me", "", nil, sc); r.code != 401 {
+		t.Fatalf("session survives deletion: %d", r.code)
+	}
+	if r := e.do("GET", "/v1/auth/me", "", bearer); r.code != 401 {
+		t.Fatalf("api key survives deletion: %d", r.code)
+	}
+	if strings.Contains(e.logs.String(), pw) {
+		t.Fatal("password logged")
 	}
 }

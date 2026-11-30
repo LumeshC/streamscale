@@ -99,11 +99,73 @@ and masked values (clock times, relative times) can never appear as changes.
 
 ## Deleting jobs whose files are shared
 
-A reused or joined source points at the files of the extraction it shares. Until
-content-addressed storage (10.2), the purge is reference-aware: when a job is purged, every
-file its results reference — in its own folder or another job's — is deleted unless a result
-of another job still references it. So deleting the original job keeps the files a reused
-result needs, and deleting the last job that references them removes them.
+A reused or joined source points at the files of the extraction it shares. The purge is
+reference-aware: when a job is purged, every per-job file its results reference — in its own
+folder or another job's — is deleted unless a result of another job still references it. So
+deleting the original job keeps the files a reused result needs, and deleting the last job
+that references them removes them. Content-addressed files (10.2) are never deleted by the
+purge; the cleanup job removes them once nothing references them.
+
+## Data lifecycle (10.2)
+
+### Content-addressed storage
+
+New raw, text and structured-data files are stored once per owner and content:
+`extraction/v1/objects/{first 16 hex of sha256(owner)}/{sha256 of the bytes}`. `result.json`
+(per attempt metadata) stays under the job's folder. Files written before 10.2 stay where
+they are and keep working.
+
+- `extraction_objects` (migration `0009_lifecycle.sql`) registers every stored file: owner,
+  hash, kind, size, state (`pending` → `live` → `deleting`) and `last_referenced_at`.
+- **References are the result rows' key columns** — no separate counters that could drift.
+- The worker **reserves** the key before uploading (an existing `live` file is not uploaded
+  again; a `pending` one, from an upload that never finished, is). Identical bytes from
+  different URLs are therefore stored once.
+- When an extraction's **normalized content equals the document's latest version**, the
+  worker references that version's files instead of storing new ones, even though the raw
+  bytes differ (clock times, tracking parameters). An unchanged refresh stores nothing.
+- Per owner: two users never share a stored file.
+
+### Cleanup job
+
+Runs inside the sweeper's leader lock every `CLEANUP_INTERVAL_S` (default 3600 s), in this
+order: result retention, raw-file retention, version retention, garbage collection.
+
+**Garbage collection**: a file is deleted only if **no result references it** and **nobody
+touched it for `CLEANUP_GRACE_S`** (default 3600 s). It is first marked `deleting` (row lock,
+conditions re-checked), then deleted from S3, then forgotten. Races with the worker:
+
+| Race | Outcome |
+|---|---|
+| A worker reserves or reuses a file at the same moment | its update of `last_referenced_at` waits for the row lock; either it touched the file first (not old enough: kept) or it sees `deleting` and the message is retried after a back-off without charging an attempt, then uploads the file again |
+| An upload is in progress (`pending`, not yet referenced) | protected by the grace period (minimum 60 s) |
+| S3 deletion fails | the rows stay `deleting`; the next run retries them |
+
+### Retention (decision D2: all off by default)
+
+| Variable | Effect |
+|---|---|
+| `RETENTION_RAW_DAYS` | results extracted earlier lose their raw file: the reference is cleared (`raw_expired_at` set), `GET …/artifacts/raw` returns 404 "raw file expired (retention)"; the result, text and structured data stay. A file another, newer result still references stays. |
+| `RETENTION_RESULTS_DAYS` | jobs created earlier are deleted (two-phase delete, `delete_reason = retention`) |
+| `RETENTION_VERSIONS_KEEP` | only the newest N version records per document are kept; the content of a pruned version stays as long as its job exists |
+
+### Deleting a user (decision D3)
+
+`make delete-user EMAIL=…` (asks you to type the email again; `--yes` for scripts), or the
+signed-in user's **Delete my account** on the API keys page (`DELETE /v1/me`: session only,
+password and typed `DELETE`, CSRF; a wrong password returns 403 and counts towards the
+sign-in throttle). In **one transaction**: the user's jobs are marked deleting (sources
+cancelled, `delete_reason`), the document history is deleted, and the account is deleted
+(sessions and API keys cascade). The purge then removes job rows, results, links and AI
+outputs; the cleanup removes the stored files (within `CLEANUP_GRACE_S` plus one interval).
+The user row is locked first, so a submission running at the same moment either commits
+first (and is deleted) or is refused (401).
+
+### Storage report
+
+`GET /v1/admin/storage` (admin users only): stored objects and bytes, pending uploads,
+objects being deleted, unreferenced objects and bytes, jobs being deleted, expired raw files,
+documents, versions, the retention settings and this API process's last cleanup run.
 
 ## Configuration
 
@@ -111,6 +173,9 @@ result needs, and deleting the last job that references them removes them.
 |---|---|
 | `EXTRACTION_FRESHNESS_S` (analytics-api) | `3600`; `0` = always fetch |
 | `EXTRACTION_CONFIG_VERSION` (analytics-api) | `extraction-config/1` |
+| `RETENTION_RAW_DAYS` / `RETENTION_RESULTS_DAYS` / `RETENTION_VERSIONS_KEEP` | `0` (keep) |
+| `CLEANUP_INTERVAL_S` | `3600` (60…604800) |
+| `CLEANUP_GRACE_S` | `3600` (≥ 60) |
 
 ## Tests (10.1)
 
@@ -129,3 +194,23 @@ existing jobs untouched): Wikipedia's Main Page extracted (version 1); resubmitt
 `?utm_source=test` → reused in 43 ms without a fetch; resubmitted with `refresh` → fetched,
 **unchanged** (checks 2), although that page has live content; the document page shows the
 history.
+
+## Tests (10.2)
+
+| Suite | Covers |
+|---|---|
+| extraction worker unit | identical bytes stored once; unchanged content references the previous version's files; a file being cleaned up is retried without charging an attempt |
+| extraction worker integration (PostgreSQL) | registry states (pending → live, re-upload of unfinished uploads, `deleting` raises), `latest_version_objects` (per owner, none after raw expiry), nullable raw key |
+| Go unit | cleanup order and defaults (nothing but garbage collection), retention cutoffs, legacy raw files, failures reported and rows kept for retry, cadence; storage report admin-only; expired raw artifact (404, not listed, text still served); `DELETE /v1/me` (CSRF, API keys refused, typed confirmation, wrong password = 403 + throttle, sessions and keys gone) |
+| e2e | two URLs with identical bytes → one stored file; unchanged refresh stores nothing; purge leaves content-addressed files to the cleanup; kept within the grace period, deleted after it, referenced files kept; raw, version and result retention; account deletion removes jobs, documents, AI outputs, registry rows and files |
+| dashboard | account deletion needs the password and `DELETE`, a wrong password keeps the session, not offered to API-key principals |
+
+## Live check (10.2, 2026-11-30)
+
+The local Docker disk had filled up (PostgreSQL and Kafka had stopped); after removing
+untagged image layers, `make up` applied migration 9 to the existing database (13 jobs
+intact). With a temporary account: `https://example.com/` stored 2 files (733 bytes); a
+refresh (unchanged) and `https://example.com/?copy=1` (same bytes) stored nothing more.
+`DELETE /v1/me` with a wrong password → 403; with the password → the account, its 3 jobs and 2
+documents were removed, the other 13 jobs untouched, and its 2 files left unreferenced for
+the cleanup after the grace period.

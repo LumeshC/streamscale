@@ -61,6 +61,7 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/documents", Handler: r(h.listDocuments)},
 		{Method: http.MethodGet, Path: "/v1/documents/{document_id}", Handler: r(h.getDocument)},
 		{Method: http.MethodGet, Path: "/v1/documents/{document_id}/compare", Handler: r(h.compareVersions)},
+		{Method: http.MethodGet, Path: "/v1/admin/storage", Handler: r(h.storage)},
 	}
 }
 
@@ -171,6 +172,10 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.Service.Submit(r.Context(), ownerID, credential, httpx.RequestID(r.Context()), sub)
+	if errors.Is(err, ErrOwnerGone) {
+		httpx.WriteError(w, r, httpx.NewError(http.StatusUnauthorized, httpx.CodeUnauthorized, err.Error()))
+		return
+	}
 	if err != nil {
 		httpx.WriteError(w, r, dbErr(err))
 		return
@@ -337,7 +342,7 @@ func (h *Handler) resultDoc(ctx context.Context, res *ResultRow, links []Link) m
 		}
 		arts = append(arts, av)
 	}
-	add("raw", &res.RawObjectKey)
+	add("raw", res.RawObjectKey)
 	add("result", &res.ResultObjectKey)
 	add("text", res.TextObjectKey)
 	add("structured", res.StructuredObjectKey)
@@ -430,7 +435,11 @@ func (h *Handler) getArtifact(w http.ResponseWriter, r *http.Request) {
 	var key *string
 	switch name {
 	case "raw":
-		key = &res.RawObjectKey
+		key = res.RawObjectKey
+		if key == nil && res.RawExpiredAt != nil {
+			httpx.WriteError(w, r, httpx.NotFound("raw file expired (retention)"))
+			return
+		}
 	case "result":
 		key = &res.ResultObjectKey
 	case "text":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Protocol
 
 import boto3
@@ -13,6 +14,19 @@ from .errors import InfraError
 
 def object_prefix(job_id: str, source_id: str, attempt: int) -> str:
     return f"extraction/v1/{job_id}/{source_id}/attempt-{attempt}"
+
+
+OBJECTS_PREFIX = "extraction/v1/objects/"
+
+
+def owner_dir(owner: str) -> str:
+    """A stable directory per owner that does not reveal the owner ID."""
+    return hashlib.sha256(owner.encode()).hexdigest()[:16]
+
+
+def cas_key(owner: str, sha256_hex: str) -> str:
+    """Content-addressed key (Phase 10.2): one stored copy per owner and content."""
+    return f"{OBJECTS_PREFIX}{owner_dir(owner)}/{sha256_hex}"
 
 
 class ObjectStore(Protocol):

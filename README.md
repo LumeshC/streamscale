@@ -96,6 +96,7 @@ session or a key get `401`. Everything else works as before. Details:
 ```bash
 make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password (12+ characters)
 make list-users
+make delete-user EMAIL=you@example.com              # deletes the account and all of its data (asks to confirm)
 ```
 
 Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
@@ -302,6 +303,8 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
 | `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |
 | `EXTRACTION_FRESHNESS_S` | `3600`: a URL fetched within this window is reused, not fetched again (`refresh: true` forces a fetch) |
+| `RETENTION_RAW_DAYS` / `RETENTION_RESULTS_DAYS` / `RETENTION_VERSIONS_KEEP` | `0` / `0` / `0`: keep everything ([docs/phase-10.md](docs/phase-10.md#data-lifecycle-102)) |
+| `CLEANUP_INTERVAL_S` / `CLEANUP_GRACE_S` | `3600` / `3600` |
 
 Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 

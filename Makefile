@@ -1,6 +1,6 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users \
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
@@ -139,6 +139,12 @@ create-user:
 
 list-users:
 	$(COMPOSE) exec -T analytics-api streamscale-admin list-users
+
+# Phase 10.2: delete an account and all of its data (asks you to type the email again).
+#   make delete-user EMAIL=ada@example.com
+delete-user:
+	@test -n "$(EMAIL)" || (echo "usage: make delete-user EMAIL=you@example.com" && exit 2)
+	$(COMPOSE) exec analytics-api streamscale-admin delete-user --email "$(EMAIL)"
 
 # Prints a new extraction API key and the EXTRACTION_API_KEYS line (sha256 hash only) for .env.
 extraction-key:

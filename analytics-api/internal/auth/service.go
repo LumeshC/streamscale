@@ -293,6 +293,45 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 	return &u, nil
 }
 
+// ErrConfirmation means a destructive request lacked its typed confirmation.
+var ErrConfirmation = errors.New("confirmation does not match")
+
+// DeleteConfirmation is the text a user types to delete their account.
+const DeleteConfirmation = "DELETE"
+
+// DeleteAccount deletes the signed-in user's account and data after re-checking the
+// password (failures count towards the sign-in throttle).
+func (s *Service) DeleteAccount(ctx context.Context, p *Principal, password, confirm string) (*DeletedUser, error) {
+	if s.Store == nil || p == nil || !p.IsUser() {
+		return nil, ErrUnauthenticated
+	}
+	if confirm != DeleteConfirmation {
+		return nil, ErrConfirmation
+	}
+	throttleKey := hex.EncodeToString(hash("login:" + NormalizeEmail(p.Email)))[:32]
+	if s.Throttle != nil {
+		if blocked, _ := s.Throttle.Blocked(ctx, throttleKey); blocked {
+			return nil, ErrThrottled
+		}
+	}
+	u, err := s.Store.UserByEmail(ctx, NormalizeEmail(p.Email))
+	if err != nil {
+		return nil, err
+	}
+	ok, verr := VerifyPassword(password, u.PasswordHash)
+	if u.ID != p.UserID || !ok || verr != nil {
+		if s.Throttle != nil {
+			s.Throttle.Fail(ctx, throttleKey)
+		}
+		return nil, ErrInvalidCredentials
+	}
+	d, err := s.Store.DeleteUser(ctx, u.ID, "user_deleted")
+	if err == nil && s.Log != nil {
+		s.Log.Info("user deleted (self-service)", "user_id", d.UserID, "jobs", d.Jobs, "documents", d.Documents)
+	}
+	return d, err
+}
+
 // NewKey creates a per-user API key and returns its plaintext once.
 func (s *Service) NewKey(ctx context.Context, userID, name string) (*APIKey, string, error) {
 	name = strings.TrimSpace(name)

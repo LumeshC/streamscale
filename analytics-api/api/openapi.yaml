@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -1005,6 +1005,104 @@ paths:
                   via: { type: string, enum: [session, api_key, env_key] }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /v1/me:
+    delete:
+      tags: [auth]
+      summary: Delete your account and all of its data
+      description: |
+        Phase 10.2. Session only (API keys get 403). Needs the password and the typed
+        confirmation `DELETE`. In one transaction the account's jobs are scheduled for purge,
+        its document history is deleted and the account (sessions, API keys) is removed.
+        Stored files go with the purge and the cleanup job. Wrong passwords count towards
+        the sign-in throttle and return 403 (the session stays valid). Clears the session
+        cookies.
+      operationId: deleteMe
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, confirm]
+              properties:
+                password: { type: string }
+                confirm: { type: string, enum: [DELETE] }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  jobs_deleting: { type: integer }
+                  documents_deleted: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/admin/storage:
+    get:
+      tags: [extraction]
+      summary: Stored objects, pending deletions and retention (admin)
+      description: |
+        Phase 10.2. Admin users only. Counts content-addressed objects by state, objects no
+        result references any more (deleted by the cleanup after `CLEANUP_GRACE_S`), jobs
+        being deleted, raw files expired by retention, and the last cleanup run of this API
+        process.
+      operationId: getStorageReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Storage report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    type: object
+                    properties:
+                      objects: { type: integer }
+                      bytes: { type: integer }
+                      pending_uploads: { type: integer }
+                      being_deleted: { type: integer }
+                      unreferenced: { type: integer }
+                      unreferenced_bytes: { type: integer }
+                      jobs_deleting: { type: integer }
+                      raw_files_expired: { type: integer }
+                      documents: { type: integer }
+                      versions: { type: integer }
+                  retention:
+                    type: object
+                    properties:
+                      raw_days: { type: integer }
+                      results_days: { type: integer }
+                      versions_keep: { type: integer }
+                      cleanup_interval_s: { type: integer }
+                      grace_s: { type: integer }
+                  last_cleanup:
+                    type: object
+                    nullable: true
+                    properties:
+                      at: { type: string, format: date-time }
+                      jobs_expired: { type: integer }
+                      raw_files_expired: { type: integer }
+                      versions_pruned: { type: integer }
+                      objects_deleted: { type: integer }
+                      bytes_freed: { type: integer }
+                      legacy_objects_deleted: { type: integer }
+                      error: { type: string }
+                      duration_seconds: { type: number }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/auth/keys:
     get:
       tags: [auth]
@@ -1103,7 +1201,9 @@ paths:
         Always served as an attachment with `X-Content-Type-Options: nosniff` and a
         sandbox CSP. `raw` (the fetched bytes) is always `application/octet-stream`
         so fetched HTML is never rendered by a browser. Downloads have their own
-        time budget (`API_ARTIFACT_TIMEOUT_MS`, default 60 s).
+        time budget (`API_ARTIFACT_TIMEOUT_MS`, default 60 s). After raw-file retention
+        (`RETENTION_RAW_DAYS`, Phase 10.2) `raw` returns 404 "raw file expired (retention)";
+        the result, text and structured data stay.
       operationId: getExtractionArtifact
       security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:

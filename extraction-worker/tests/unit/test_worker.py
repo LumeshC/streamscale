@@ -44,10 +44,13 @@ def test_success_flow(site: Site, harness: Harness, caplog: pytest.LogCaptureFix
     assert done["source_type"] == "html" and done["result_ref"].startswith("s3://test-bucket/extraction/v1/")
     assert done["message_id"] == contract.message_id(doc["source_id"], 1, contract.TYPE_ATTEMPT_SUCCEEDED)
 
+    # result.json belongs to the job; raw and text are content-addressed per owner (Phase 10.2).
     keys = sorted(harness.store.objects)
-    assert [k.rsplit("/", 1)[1] for k in keys] == ["raw", "result.json", "text.txt"]
-    raw = next(v for k, v in harness.store.objects.items() if k.endswith("/raw"))
-    assert raw[1] == "application/octet-stream"
+    cas = [k for k in keys if k.startswith("extraction/v1/objects/")]
+    assert len(cas) == 2 and len([k for k in keys if k.endswith("/result.json")]) == 1
+    types = sorted(v[1] for k, v in harness.store.objects.items() if k in cas)
+    assert types == ["application/octet-stream", "text/plain; charset=utf-8"]
+    assert all(harness.db.objects[k] == "live" for k in cas)
     result = json.loads(next(v for k, v in harness.store.objects.items() if k.endswith("result.json"))[0])
     contract.validate(CONTRACT_DIR, "result", result)
     assert result["title"] == "StreamScale Fixture Article" and result["status"] == "succeeded"
@@ -299,3 +302,53 @@ def test_success_stores_normalized_snapshot_and_hash(site: Site, harness: Harnes
     assert r.normalized is not None and r.normalized["v"] == "normalizer/1"
     assert r.normalized_hash is not None and r.normalized_hash.startswith("sha256:")
     assert "headers" not in r.normalized["metadata"]
+
+
+def test_identical_bytes_are_stored_once(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("article.html"), headers={"content-type": "text/html"})
+    d1, d2 = job_message(URL), job_message(URL)
+    setup_source(harness, d1)
+    setup_source(harness, d2)
+    harness.worker.handle(incoming(d1))
+    harness.worker.handle(incoming(d2))
+    cas = [k for k in harness.store.objects if k.startswith("extraction/v1/objects/")]
+    assert len(cas) == 2  # raw + text, once for both sources
+    (_, r1), (_, r2) = harness.db.results[d1["source_id"]], harness.db.results[d2["source_id"]]
+    assert r1.raw_object_key == r2.raw_object_key and r1.text_object_key == r2.text_object_key
+
+
+def test_unchanged_content_references_the_previous_version(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("article.html"), headers={"content-type": "text/html"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    prev_raw, prev_text = "extraction/v1/objects/o/previous-raw", "extraction/v1/objects/o/previous-text"
+    harness.db.objects.update({prev_raw: "live", prev_text: "live"})
+    first = job_message(URL)
+    setup_source(harness, first)
+    harness.worker.handle(incoming(first))
+    _, r = harness.db.results[first["source_id"]]
+    harness.db.latest_versions[doc["source_id"]] = {
+        "normalized_hash": r.normalized_hash,
+        "raw_object_key": prev_raw,
+        "text_object_key": prev_text,
+        "structured_object_key": None,
+    }
+    stored = len(harness.store.objects)
+    harness.worker.handle(incoming(doc))
+    _, r2 = harness.db.results[doc["source_id"]]
+    assert (r2.raw_object_key, r2.text_object_key) == (prev_raw, prev_text)
+    assert len(harness.store.objects) == stored + 1  # only the job's own result.json
+
+
+def test_object_being_cleaned_up_is_retried_without_charging_an_attempt(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("article.html"), headers={"content-type": "text/html"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    key = next(k for k in harness.db.objects if k.startswith("extraction/v1/objects/"))
+    harness.db.objects[key] = "deleting"
+    again = job_message(URL)
+    setup_source(harness, again)
+    with pytest.raises(InfraError):
+        harness.worker.handle(incoming(again))
+    assert harness.db.sources[again["source_id"]]["status"] != "failed"

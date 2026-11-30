@@ -560,6 +560,7 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .grow { flex: 1 1 240px; }
 
 .form { display: flex; flex-direction: column; gap: 14px; }
+.stack { display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .field label, .field > span { color: var(--ink-2); font-weight: 500; }
 .field.inline { flex: 0 1 auto; }

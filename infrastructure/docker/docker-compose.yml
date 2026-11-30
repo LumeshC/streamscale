@@ -166,6 +166,14 @@ services:
       # Production (HTTPS) must keep the default (true).
       API_COOKIE_SECURE: "false"
       API_AI_EMBED_URL: http://intelligence-worker:8086 # Phase 9 semantic search (query embeddings)
+      # Phase 10: reuse window and identity; 10.2 retention (0 = keep) and cleanup of unreferenced files.
+      EXTRACTION_FRESHNESS_S: ${EXTRACTION_FRESHNESS_S:-3600}
+      EXTRACTION_CONFIG_VERSION: ${EXTRACTION_CONFIG_VERSION:-extraction-config/1}
+      RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-0}
+      RETENTION_RESULTS_DAYS: ${RETENTION_RESULTS_DAYS:-0}
+      RETENTION_VERSIONS_KEEP: ${RETENTION_VERSIONS_KEEP:-0}
+      CLEANUP_INTERVAL_S: ${CLEANUP_INTERVAL_S:-3600}
+      CLEANUP_GRACE_S: ${CLEANUP_GRACE_S:-3600}
       S3_ENDPOINT: http://objectstore:7070
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only

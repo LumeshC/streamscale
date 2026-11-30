@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { ApiError } from "../api/client";
 import { api, type ApiKey } from "../api/extraction";
 import { Card } from "../components/Card";
+import { DeleteAccount } from "../components/DeleteAccount";
 import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { StatusBadge } from "../components/StatusBadge";
@@ -151,6 +152,9 @@ export function KeysPage() {
             />
           )}
         </Card>
+      </div>
+      <div className="span-12">
+        <DeleteAccount />
       </div>
     </main>
   );
