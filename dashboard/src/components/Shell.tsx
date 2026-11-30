@@ -8,6 +8,7 @@ const NAV = [
   { to: "/search", label: "Search", match: (p: string) => p === "/search" },
   { to: "/keys", label: "API keys", match: (p: string) => p === "/keys" },
 ];
+const ADMIN_NAV = { to: "/operations", label: "Operations", match: (p: string) => p === "/operations" };
 
 /** App frame: brand, primary navigation and the signed-in user. */
 export function Shell({ children }: { children: ReactNode }) {
@@ -24,7 +25,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </Link>
         <nav aria-label="Primary" className="nav">
-          {NAV.map((n) => (
+          {(me?.role === "admin" ? [...NAV, ADMIN_NAV] : NAV).map((n) => (
             <Link key={n.to} to={n.to} aria-current={n.match(location.path) ? "page" : undefined}>
               {n.label}
             </Link>

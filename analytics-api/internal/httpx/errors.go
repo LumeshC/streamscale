@@ -30,6 +30,10 @@ const (
 	CodeForbidden      = "forbidden"
 	CodeNothingToRetry = "nothing_to_retry"
 	CodeRetryLimit     = "retry_limit"
+
+	// Phase 10.3.
+	CodeAlreadyResolved = "already_resolved"
+	CodeNotReplayable   = "not_replayable"
 )
 
 // MethodRoute is a method-qualified route (Phase 7+ /v1 API). The OpenAPI sync

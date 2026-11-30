@@ -6,6 +6,7 @@
     "invalid_url": "permanent",
     "blocked_destination": "permanent",
     "redirect_loop": "permanent",
+    "dns_not_found": "permanent",
     "too_many_redirects": "permanent",
     "robots_disallowed": "permanent",
     "access_denied": "permanent",

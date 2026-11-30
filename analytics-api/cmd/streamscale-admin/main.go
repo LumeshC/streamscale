@@ -6,6 +6,9 @@
 //	streamscale-admin enable-user --email ada@example.com
 //	streamscale-admin list-users
 //	streamscale-admin delete-user --email ada@example.com [--yes]
+//	streamscale-admin dead-letters [--status open|replayed|discarded|all] [--limit 50]
+//	streamscale-admin replay-dead-letter --id 42
+//	streamscale-admin discard-dead-letter --id 42 [--note "why"]
 //
 // The password is read from a hidden terminal prompt (typed twice), or from the
 // first line of stdin when stdin is not a terminal. It is never a command-line
@@ -23,6 +26,7 @@ import (
 	"time"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
+	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
 	"github.com/LumeshC/streamscale/pkg/envcfg"
 	"golang.org/x/term"
@@ -34,7 +38,10 @@ func usage() {
   streamscale-admin disable-user --email EMAIL
   streamscale-admin enable-user --email EMAIL
   streamscale-admin list-users
-  streamscale-admin delete-user --email EMAIL [--yes]`)
+  streamscale-admin delete-user --email EMAIL [--yes]
+  streamscale-admin dead-letters [--status open|replayed|discarded|all] [--limit N]
+  streamscale-admin replay-dead-letter --id ID
+  streamscale-admin discard-dead-letter --id ID [--note TEXT]`)
 	os.Exit(2)
 }
 
@@ -74,6 +81,10 @@ func main() {
 	email := fs.String("email", "", "account email")
 	role := fs.String("role", "user", "admin or user")
 	yes := fs.Bool("yes", false, "delete-user: skip the typed confirmation (scripts)")
+	dlID := fs.Int64("id", 0, "dead letter id")
+	dlStatus := fs.String("status", "open", "dead letters: open, replayed, discarded or all")
+	dlLimit := fs.Int("limit", 50, "dead letters: how many")
+	note := fs.String("note", "", "discard-dead-letter: why")
 	_ = fs.Parse(os.Args[2:])
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -153,6 +164,62 @@ func main() {
 		}
 		fmt.Printf("deleted user %s (%s): %d jobs scheduled for purge, %d documents removed; "+
 			"stored files are removed by the cleanup job\n", d.Email, d.UserID, d.Jobs, d.Documents)
+	case "dead-letters":
+		ex := extraction.NewPostgres(pool)
+		st := *dlStatus
+		if st == "all" {
+			st = ""
+		}
+		items, err := ex.ListDeadLetters(ctx, extraction.DeadLetterFilter{Status: st}, max(1, min(*dlLimit, 500)))
+		if err != nil {
+			fail(err)
+		}
+		counts, err := ex.DeadLetterCounts(ctx)
+		if err != nil {
+			fail(err)
+		}
+		for _, c := range counts {
+			fmt.Printf("# %s\t%s\t%d\n", c.Status, c.Reason, c.Count)
+		}
+		for _, d := range items {
+			src := "-"
+			if d.SourceID != nil {
+				src = *d.SourceID
+			}
+			e := ""
+			if d.Error != nil {
+				e = *d.Error
+			}
+			fmt.Printf("%d\t%s\t%s\t%s\tsource=%s\t%s\t%s\n", d.ID, d.RecordedAt.UTC().Format(time.RFC3339),
+				d.Topic, d.Reason, src, d.Status, e)
+		}
+	case "replay-dead-letter":
+		if *dlID <= 0 {
+			usage()
+		}
+		// A re-queued source is dispatched by the API's sweeper (pending_dispatch). Republishing
+		// a payload needs Kafka (KAFKA_BROKERS).
+		var publish func(context.Context, []extraction.Outgoing) error = func(context.Context, []extraction.Outgoing) error {
+			return errors.New("KAFKA_BROKERS is not set")
+		}
+		if brokers := envcfg.CSV("KAFKA_BROKERS", ""); len(brokers) > 0 {
+			kp := extraction.NewKafkaPublisher(brokers, 5*time.Second)
+			defer func() { _ = kp.Close() }()
+			publish = kp.Publish
+		}
+		plan, err := extraction.NewPostgres(pool).ReplayDeadLetter(ctx, *dlID, "cli", 3, publish)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("dead letter %d replayed (%s): %s\n", *dlID, plan.Mode, plan.Resolution)
+	case "discard-dead-letter":
+		if *dlID <= 0 {
+			usage()
+		}
+		if err := extraction.NewPostgres(pool).DiscardDeadLetter(ctx, *dlID, "cli", *note); err != nil {
+			fail(err)
+		}
+		fmt.Printf("dead letter %d discarded\n", *dlID)
 	case "list-users":
 		users, err := store.ListUsers(ctx)
 		if err != nil {

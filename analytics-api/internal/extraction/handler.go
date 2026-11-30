@@ -62,6 +62,12 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/documents/{document_id}", Handler: r(h.getDocument)},
 		{Method: http.MethodGet, Path: "/v1/documents/{document_id}/compare", Handler: r(h.compareVersions)},
 		{Method: http.MethodGet, Path: "/v1/admin/storage", Handler: r(h.storage)},
+		{Method: http.MethodPost, Path: "/v1/extractions/{job_id}/refresh", Handler: r(h.refresh)},
+		{Method: http.MethodGet, Path: "/v1/admin/dead-letters", Handler: r(h.listDeadLetters)},
+		{Method: http.MethodGet, Path: "/v1/admin/dead-letters/{id}", Handler: r(h.getDeadLetter)},
+		{Method: http.MethodPost, Path: "/v1/admin/dead-letters/{id}/replay", Handler: r(h.replayDeadLetter)},
+		{Method: http.MethodPost, Path: "/v1/admin/dead-letters/{id}/discard", Handler: r(h.discardDeadLetter)},
+		{Method: http.MethodGet, Path: "/v1/admin/stale", Handler: r(h.staleJobs)},
 	}
 }
 

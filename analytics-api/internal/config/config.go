@@ -101,6 +101,11 @@ type Extraction struct {
 	RetentionVersions    int
 	CleanupInterval      time.Duration
 	CleanupGrace         time.Duration
+
+	// Phase 10.3: stale threshold and the DLQ recorder (consumer group).
+	StaleAfter  time.Duration
+	DLQRecorder bool
+	DLQGroup    string
 }
 
 // ExtractionTopics are the Kafka topic names (H1).
@@ -170,6 +175,10 @@ func Load() (Config, error) {
 		RetentionVersions:    envcfg.Int("RETENTION_VERSIONS_KEEP", 0),
 		CleanupInterval:      time.Duration(envcfg.Int("CLEANUP_INTERVAL_S", 3600)) * time.Second,
 		CleanupGrace:         time.Duration(envcfg.Int("CLEANUP_GRACE_S", 3600)) * time.Second,
+
+		StaleAfter:  time.Duration(envcfg.Int("EXTRACTION_STALE_JOB_S", 3600)) * time.Second,
+		DLQRecorder: envcfg.String("API_DLQ_RECORDER", "true") != "false",
+		DLQGroup:    envcfg.String("API_DLQ_GROUP", "streamscale-dlq-recorder"),
 	}
 	if err := c.Extraction.validate(); err != nil {
 		return Config{}, err
@@ -231,6 +240,10 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("CLEANUP_INTERVAL_S must be 60..604800")
 	case e.CleanupGrace < time.Minute:
 		return fmt.Errorf("CLEANUP_GRACE_S must be >= 60 (uploads in progress must never be collected)")
+	case e.StaleAfter < 5*time.Minute || e.StaleAfter > 7*24*time.Hour:
+		return fmt.Errorf("EXTRACTION_STALE_JOB_S must be 300..604800 (longer than the longest retry delay)")
+	case e.DLQGroup == "":
+		return fmt.Errorf("API_DLQ_GROUP must not be empty")
 	case e.ConfigVersion == "" || len(e.ConfigVersion) > 64:
 		return fmt.Errorf("EXTRACTION_CONFIG_VERSION must be 1..64 characters")
 	case e.RetryBase <= 0 || e.RetryMax < e.RetryBase:

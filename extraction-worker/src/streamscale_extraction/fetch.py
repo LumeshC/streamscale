@@ -194,6 +194,7 @@ class Fetcher:
 
 _known_egress = {
     "blocked_destination",
+    "dns_not_found",
     "egress_rate_limited",
     "upstream_connect_failed",
     "upstream_timeout",
@@ -203,8 +204,11 @@ _STATUS_RE = re.compile(r"\b([1-5]\d\d)\b")
 
 
 def _proxy_error(exc: httpx.ProxyError) -> ExtractionError:
-    """CONNECT refused by the egress proxy: httpcore reports the proxy's status line."""
-    m = _STATUS_RE.search(str(exc))
+    """CONNECT refused by the egress proxy: httpcore reports the proxy's status line, whose
+    reason phrase is the egress code (Phase 10.3, e.g. "502 dns_not_found")."""
+    text = str(exc)
+    m = _STATUS_RE.search(text)
     status = int(m.group(1)) if m else 502
-    code = _PROXY_CODES.get(status, "upstream_connect_failed")
+    named = next((c for c in _known_egress if re.search(rf"\b{c}\b", text)), None)
+    code = named or _PROXY_CODES.get(status, "upstream_connect_failed")
     return ExtractionError(code, f"egress proxy refused the tunnel (HTTP {status})")

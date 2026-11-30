@@ -75,6 +75,8 @@ type xenv struct {
 	auth        *auth.Service
 	mc          *minio.Client
 	objects     extraction.Objects // Phase 10.2: cleanup runs in the test
+	svc         *extraction.Service
+	pub         extraction.Publisher
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -368,6 +370,9 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	sweepCtx, stopSweep := context.WithCancel(context.Background())
 	t.Cleanup(stopSweep)
 	go svc.RunSweeper(sweepCtx, extraction.NewPostgres(rw))
+	// Phase 10.3: record DLQ messages as the API does.
+	go (&extraction.DLQRecorder{Brokers: brokers, GroupID: "e2e-dlq-recorder",
+		Topics: []string{contract.TopicDLQ, intelcontract.TopicDLQ}, Store: extraction.NewPostgres(rw), Log: log}).Run(sweepCtx)
 	authSvc := &auth.Service{Store: auth.NewPostgres(rw), Env: envKeys, Log: log,
 		Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
 		Settings: auth.Settings{CookieSecure: false, SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}
@@ -387,7 +392,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 
 	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
-		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc, objects: objects}
+		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc, objects: objects, svc: svc, pub: pub0}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -888,6 +893,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase9Subtests(t, ctx, e)
 	phase10Subtests(t, ctx, e)
 	phase102Subtests(t, ctx, e)
+	phase103Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

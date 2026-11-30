@@ -253,14 +253,15 @@ func TestConnectTunnel(t *testing.T) {
 	t.Run("blocked by default", func(t *testing.T) {
 		e := newEnv(t, nil, []int{port}, nil)
 		_, err := e.client(tlsCfg).Get(up.URL)
-		if err == nil || !strings.Contains(err.Error(), "Forbidden") {
-			t.Fatalf("expected CONNECT 403, got %v", err)
+		// The egress code is the reason phrase of a refused CONNECT (clients see only the status line).
+		if err == nil || !strings.Contains(err.Error(), CodeBlocked) {
+			t.Fatalf("expected CONNECT 403 blocked_destination, got %v", err)
 		}
 	})
 	t.Run("disallowed port", func(t *testing.T) {
 		e := newEnv(t, []string{"127.0.0.1"}, nil, nil)
 		_, err := e.client(tlsCfg).Get(up.URL)
-		if err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		if err == nil || !strings.Contains(err.Error(), CodeBlocked) {
 			t.Fatalf("expected CONNECT 403 for non-allowed port, got %v", err)
 		}
 	})

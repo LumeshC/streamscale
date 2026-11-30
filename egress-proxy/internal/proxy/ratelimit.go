@@ -35,9 +35,10 @@ func DomainOf(host string) string {
 
 // LocalLimiter is an in-process token bucket per domain.
 type LocalLimiter struct {
-	RPS   float64
-	Burst int
-	Now   func() time.Time
+	RPS       float64
+	Burst     int
+	Overrides map[string]DomainLimit // Phase 10.3: per-domain rate
+	Now       func() time.Time
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -58,12 +59,13 @@ func (l *LocalLimiter) Allow(_ context.Context, domain string) (bool, time.Durat
 	if l.buckets == nil {
 		l.buckets = map[string]*bucket{}
 	}
+	rps, burst := rateFor(domain, l.RPS, l.Burst, l.Overrides)
 	b, ok := l.buckets[domain]
 	if !ok {
-		b = &bucket{tokens: float64(l.Burst), last: now}
+		b = &bucket{tokens: float64(burst), last: now}
 		l.buckets[domain] = b
 	}
-	b.tokens = math.Min(float64(l.Burst), b.tokens+now.Sub(b.last).Seconds()*l.RPS)
+	b.tokens = math.Min(float64(burst), b.tokens+now.Sub(b.last).Seconds()*rps)
 	b.last = now
 	if len(l.buckets) > 10000 { // bound memory: drop idle full buckets
 		for k, v := range l.buckets {
@@ -76,7 +78,7 @@ func (l *LocalLimiter) Allow(_ context.Context, domain string) (bool, time.Durat
 		b.tokens--
 		return true, 0
 	}
-	return false, time.Duration((1 - b.tokens) / l.RPS * float64(time.Second))
+	return false, time.Duration((1 - b.tokens) / rps * float64(time.Second))
 }
 
 // tokenBucketScript: KEYS[1]=bucket key; ARGV: rps, burst, now_ms, ttl_s.
@@ -107,12 +109,13 @@ return {allowed, wait}
 // RedisLimiter shares buckets across proxy replicas. On Redis errors it falls
 // back to Local (same parameters) and logs once per transition.
 type RedisLimiter struct {
-	Client  redis.UniversalClient
-	RPS     float64
-	Burst   int
-	Local   *LocalLimiter
-	Log     *slog.Logger
-	Timeout time.Duration
+	Client    redis.UniversalClient
+	RPS       float64
+	Burst     int
+	Overrides map[string]DomainLimit // Phase 10.3: per-domain rate
+	Local     *LocalLimiter
+	Log       *slog.Logger
+	Timeout   time.Duration
 
 	degraded atomic.Bool
 }
@@ -124,8 +127,9 @@ func (l *RedisLimiter) Allow(ctx context.Context, domain string) (bool, time.Dur
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	rps, burst := rateFor(domain, l.RPS, l.Burst, l.Overrides)
 	res, err := tokenBucketScript.Run(cctx, l.Client, []string{"ss:ext:rl:" + domain},
-		l.RPS, l.Burst, time.Now().UnixMilli(), 60).Int64Slice()
+		rps, burst, time.Now().UnixMilli(), 60).Int64Slice()
 	if err != nil || len(res) != 2 {
 		if l.degraded.CompareAndSwap(false, true) && l.Log != nil {
 			l.Log.Warn("egress rate limiter: redis unavailable, using in-process limiter", "err", err)

@@ -28,7 +28,7 @@ export function JobPage({ jobId }: { jobId: string }) {
     (d, polls) => (d && TERMINAL_JOB.has(d.job.status) ? null : backoffDelay(polls)),
   );
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<"retry" | "delete" | null>(null);
+  const [busy, setBusy] = useState<"retry" | "delete" | "refresh" | null>(null);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -53,6 +53,18 @@ export function JobPage({ jobId }: { jobId: string }) {
       await api.retry(jobId);
       setNotice("Failed URLs were queued again.");
       state.reload();
+    } catch (e) {
+      setActionError(e instanceof ApiError ? e : new ApiError(String(e), 0, "internal"));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const refresh = async () => {
+    setBusy("refresh");
+    setActionError(null);
+    try {
+      const next = await api.refresh(jobId);
+      navigate(`/extractions/${next.job_id}`);
     } catch (e) {
       setActionError(e instanceof ApiError ? e : new ApiError(String(e), 0, "internal"));
     } finally {
@@ -123,6 +135,16 @@ export function JobPage({ jobId }: { jobId: string }) {
               {job.failed_count > 0 ? (
                 <button className="btn" onClick={() => void retry()} disabled={busy !== null}>
                   {busy === "retry" ? "Retrying…" : `Retry ${job.failed_count} failed`}
+                </button>
+              ) : null}
+              {terminal ? (
+                <button
+                  className="btn"
+                  onClick={() => void refresh()}
+                  disabled={busy !== null}
+                  title="Extract every URL again as a new job; a new version is recorded only where the page changed"
+                >
+                  {busy === "refresh" ? "Starting…" : "Fetch again"}
                 </button>
               ) : null}
               <a className="btn" href={api.exportHref(jobId, "json")} download>

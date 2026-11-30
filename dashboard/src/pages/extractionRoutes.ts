@@ -5,3 +5,4 @@ export { KeysPage } from "./KeysPage";
 export { SearchPage } from "./SearchPage";
 export { SourcePage } from "./SourcePage";
 export { DocumentPage } from "./DocumentPage";
+export { OperationsPage } from "./OperationsPage";

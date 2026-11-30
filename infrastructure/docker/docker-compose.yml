@@ -174,6 +174,9 @@ services:
       RETENTION_VERSIONS_KEEP: ${RETENTION_VERSIONS_KEEP:-0}
       CLEANUP_INTERVAL_S: ${CLEANUP_INTERVAL_S:-3600}
       CLEANUP_GRACE_S: ${CLEANUP_GRACE_S:-3600}
+      # Phase 10.3: stale threshold; the API records extraction.dlq / intelligence.dlq.
+      EXTRACTION_STALE_JOB_S: ${EXTRACTION_STALE_JOB_S:-3600}
+      API_DLQ_RECORDER: ${API_DLQ_RECORDER:-true}
       S3_ENDPOINT: http://objectstore:7070
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only
@@ -285,6 +288,10 @@ services:
       REDIS_ADDR: redis:6379
       EGRESS_DOMAIN_RPS: "5"
       EGRESS_DOMAIN_BURST: "20"
+      # Phase 10.3: per-domain concurrent connections, wait for a slot, per-domain overrides.
+      EGRESS_DOMAIN_CONCURRENCY: ${EGRESS_DOMAIN_CONCURRENCY:-2}
+      EGRESS_DOMAIN_WAIT_MS: ${EGRESS_DOMAIN_WAIT_MS:-5000}
+      EGRESS_DOMAIN_LIMITS: ${EGRESS_DOMAIN_LIMITS:-}
       LOG_LEVEL: info
       # EGRESS_ALLOW_CIDRS must never be set here (tests only).
     networks: [default, ss-egress]

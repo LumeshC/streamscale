@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -1047,6 +1047,219 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /v1/extractions/{job_id}/refresh:
+    post:
+      tags: [extraction]
+      summary: Extract a job's URLs again (new job, refresh semantics)
+      description: |
+        Phase 10.3. Creates a new job with the same URLs, profile, render mode, options and AI
+        features and `refresh: true`: every URL is fetched, and a new version is recorded only
+        where the normalized content changed. The original job and all earlier versions stay.
+        Honours `Idempotency-Key`. The response is the new job plus `refresh_of`.
+      operationId: refreshExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
+      responses:
+        "202":
+          description: Refresh job accepted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ExtractionJob" }
+                  - type: object
+                    properties:
+                      refresh_of: { type: string, format: uuid }
+        "200": { description: Idempotent replay of an earlier refresh }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/admin/dead-letters:
+    get:
+      tags: [extraction]
+      summary: Dead letters (admin)
+      description: |
+        Phase 10.3. Messages from `extraction.dlq` and `intelligence.dlq`, recorded by the API's
+        DLQ consumer. Newest first; `counts` groups all dead letters by status and reason.
+        Payloads are only in the single-item view.
+      operationId: listDeadLetters
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, replayed, discarded, all], default: open } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: topic, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: cursor, in: query, schema: { type: string }, description: "id from page.next_cursor" }
+      responses:
+        "200":
+          description: Dead letters
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DeadLetter" } }
+                  counts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        status: { type: string }
+                        reason: { type: string }
+                        count: { type: integer }
+                  page:
+                    type: object
+                    properties:
+                      limit: { type: integer }
+                      next_cursor: { type: string, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/dead-letters/{id}:
+    get:
+      tags: [extraction]
+      summary: One dead letter with its payload (admin)
+      operationId: getDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Dead letter
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/DeadLetter" }
+                  - type: object
+                    properties:
+                      payload: { description: "JSON payload as JSON, other UTF-8 text as a string; omitted otherwise" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/admin/dead-letters/{id}/replay:
+    post:
+      tags: [extraction]
+      summary: Replay a dead letter (admin)
+      description: |
+        With a source that is still failed: the source is re-queued with a fresh attempt budget
+        (`mode: requeued`). With a source that recovered meanwhile: only resolved
+        (`already_recovered`). Without a source: the complete payload is republished to its
+        original topic (`republished`). Idempotent: a resolved dead letter returns 409.
+      operationId: replayDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "200":
+          description: Replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string, enum: [replayed] }
+                  mode: { type: string, enum: [requeued, already_recovered, republished] }
+                  resolution: { type: string }
+                  job_id: { type: string, format: uuid }
+                  source_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/admin/dead-letters/{id}/discard:
+    post:
+      tags: [extraction]
+      summary: Discard a dead letter (admin; kept for the record)
+      operationId: discardDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Discarded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string, enum: [discarded] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/admin/stale:
+    get:
+      tags: [extraction]
+      summary: Stale jobs and recent recoveries (admin)
+      description: |
+        Phase 10.3. Jobs still queued or running whose status has not changed for
+        `EXTRACTION_STALE_JOB_S` (what the sweeper could not fix), and the newest reliability
+        events (`stale_recovered`, `dlq_replayed`, `dlq_discarded`).
+      operationId: getStaleReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Stale report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stale_after_s: { type: integer }
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        job_id: { type: string, format: uuid }
+                        owner: { type: string }
+                        status: { type: string }
+                        updated_at: { type: string, format: date-time }
+                        sources: { type: object, additionalProperties: { type: integer } }
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        kind: { type: string, enum: [stale_recovered, dlq_replayed, dlq_discarded] }
+                        job_id: { type: string, format: uuid, nullable: true }
+                        source_id: { type: string, format: uuid, nullable: true }
+                        actor: { type: string }
+                        detail: { type: object }
+                        created_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/admin/storage:
     get:
       tags: [extraction]
@@ -1684,6 +1897,29 @@ components:
               name: { type: string, enum: [raw, result, text, structured] }
               size_bytes: { type: integer, nullable: true }
               href: { type: string }
+    DeadLetter:
+      type: object
+      properties:
+        id: { type: integer }
+        topic: { type: string, enum: [extraction.dlq, intelligence.dlq] }
+        partition: { type: integer }
+        offset: { type: integer }
+        original_topic: { type: string, nullable: true }
+        reason: { type: string, description: "e.g. retries_exhausted, malformed_message" }
+        failure_class: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        attempts: { type: integer, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        source_id: { type: string, format: uuid, nullable: true }
+        message_key: { type: string, nullable: true }
+        payload_truncated: { type: boolean, description: "payloads over 64 KiB are cut and cannot be republished" }
+        headers: { type: object, additionalProperties: { type: string } }
+        message_time: { type: string, format: date-time, nullable: true }
+        recorded_at: { type: string, format: date-time }
+        status: { type: string, enum: [open, replayed, discarded] }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        resolved_by: { type: string, nullable: true }
+        resolution: { type: string, nullable: true }
     ErrorResponse:
       type: object
       required: [error]

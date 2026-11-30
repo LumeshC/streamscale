@@ -47,7 +47,12 @@ func main() {
 		}()
 	}
 
-	local := &proxy.LocalLimiter{RPS: cfg.DomainRPS, Burst: cfg.DomainBurst}
+	overrides, err := proxy.ParseDomainLimits(cfg.DomainLimits)
+	if err != nil {
+		log.Error("invalid EGRESS_DOMAIN_LIMITS", "err", err)
+		os.Exit(1)
+	}
+	local := &proxy.LocalLimiter{RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides}
 	var limiter proxy.Limiter = local
 	healthOpts := []health.Option{}
 	if cfg.RedisEnabled {
@@ -57,7 +62,8 @@ func main() {
 			WriteTimeout: 200 * time.Millisecond, PoolSize: 20, MaxRetries: 1,
 		})
 		defer func() { _ = rc.Close() }()
-		limiter = &proxy.RedisLimiter{Client: rc, RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Local: local, Log: log}
+		limiter = &proxy.RedisLimiter{Client: rc, RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides,
+			Local: local, Log: log}
 		healthOpts = append(healthOpts, health.WithInfo("redis", func(c context.Context) error { return rc.Ping(c).Err() }))
 	}
 
@@ -71,6 +77,8 @@ func main() {
 		TunnelIdle:     cfg.TunnelIdle,
 		MaxBytes:       cfg.MaxBytes,
 		MaxConns:       cfg.MaxConns,
+		Concurrency: &proxy.Concurrency{Default: cfg.DomainConcurrency, Overrides: overrides,
+			Wait: cfg.DomainWait},
 	})
 	defer p.Close()
 
@@ -86,7 +94,8 @@ func main() {
 	errCh := make(chan error, 2)
 	go func() {
 		log.Info("egress proxy listening", "addr", cfg.ListenAddr,
-			"domain_rps", cfg.DomainRPS, "domain_burst", cfg.DomainBurst, "max_bytes", cfg.MaxBytes)
+			"domain_rps", cfg.DomainRPS, "domain_burst", cfg.DomainBurst, "max_bytes", cfg.MaxBytes,
+			"domain_concurrency", cfg.DomainConcurrency, "domain_overrides", len(overrides))
 		errCh <- srv.ListenAndServe()
 	}()
 	go func() { errCh <- hsrv.ListenAndServe() }()

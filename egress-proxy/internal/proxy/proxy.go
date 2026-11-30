@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -31,6 +32,7 @@ const (
 	CodeBadProxyRequest  = "bad_proxy_request"
 	CodeOverloaded       = "proxy_overloaded"
 	CodeResponseTooLarge = "response_too_large"
+	CodeDNSNotFound      = "dns_not_found" // Phase 10.3: the host does not exist (permanent)
 )
 
 // Options configures the proxy.
@@ -44,6 +46,7 @@ type Options struct {
 	TunnelIdle     time.Duration
 	MaxBytes       int64
 	MaxConns       int
+	Concurrency    *Concurrency // Phase 10.3: per-domain connection limit (nil = none)
 }
 
 // Proxy is an http.Handler.
@@ -105,9 +108,37 @@ func writeErr(w http.ResponseWriter, status int, code string, retryAfter time.Du
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 }
 
+// writeConnectErr answers a refused CONNECT. HTTPS clients usually expose only the status
+// line of a failed CONNECT (not headers), so the egress code is also the reason phrase:
+// "HTTP/1.1 502 dns_not_found". Codes are [a-z_] only.
+func writeConnectErr(w http.ResponseWriter, status int, code string, retryAfter time.Duration) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		writeErr(w, status, code, retryAfter)
+		return
+	}
+	conn, buf, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	body, _ := json.Marshal(map[string]string{"error": code})
+	ra := ""
+	if retryAfter > 0 {
+		ra = "Retry-After: " + strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))) + "\r\n"
+	}
+	_, _ = fmt.Fprintf(buf, "HTTP/1.1 %d %s\r\n%s: %s\r\nContent-Type: application/json\r\n%sContent-Length: %d\r\n"+
+		"Connection: close\r\n\r\n%s", status, code, HeaderEgressError, code, ra, len(body), body)
+	_ = buf.Flush()
+}
+
 func classifyDialErr(err error) (int, string) {
 	if errors.Is(err, ErrBlocked) {
 		return http.StatusForbidden, CodeBlocked
+	}
+	var de *net.DNSError
+	if errors.As(err, &de) && de.IsNotFound {
+		return http.StatusBadGateway, CodeDNSNotFound
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
@@ -131,27 +162,36 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.serveForward(w, r)
 }
 
-// precheck validates host/port and applies the rate limit. Returns false if
-// it already wrote an error response.
-func (p *Proxy) precheck(w http.ResponseWriter, r *http.Request, e *logEntry, host string, port int) bool {
+// precheck validates host/port and applies the rate and concurrency limits. Returns false if
+// it already wrote an error response; otherwise release must be called when the upstream
+// connection is done.
+func (p *Proxy) precheck(w http.ResponseWriter, r *http.Request, e *logEntry, host string, port int,
+	writeErr func(http.ResponseWriter, int, string, time.Duration)) (func(), bool) {
 	if !p.o.Policy.PortAllowed(port) {
 		e.decision, e.status = "blocked_port", http.StatusForbidden
 		writeErr(w, e.status, CodeBlocked, 0)
-		return false
+		return nil, false
 	}
 	if _, err := p.o.Policy.CheckHost(host); err != nil {
 		e.decision, e.status = "blocked_host:"+netguard.ReasonOf(err), http.StatusForbidden
 		writeErr(w, e.status, CodeBlocked, 0)
-		return false
+		return nil, false
 	}
+	domain := DomainOf(host)
 	if p.o.Limiter != nil {
-		if ok, wait := p.o.Limiter.Allow(r.Context(), DomainOf(host)); !ok {
+		if ok, wait := p.o.Limiter.Allow(r.Context(), domain); !ok {
 			e.decision, e.status = "rate_limited", http.StatusTooManyRequests
 			writeErr(w, e.status, CodeRateLimited, wait)
-			return false
+			return nil, false
 		}
 	}
-	return true
+	release, ok := p.o.Concurrency.Acquire(r.Context(), domain)
+	if !ok {
+		e.decision, e.status = "concurrency_limited", http.StatusTooManyRequests
+		writeErr(w, e.status, CodeRateLimited, time.Second)
+		return nil, false
+	}
+	return release, true
 }
 
 var hopByHop = []string{
@@ -191,9 +231,11 @@ func (p *Proxy) serveForward(w http.ResponseWriter, r *http.Request) {
 		port = n
 	}
 	e.host, e.port = host, port
-	if !p.precheck(w, r, e, host, port) {
+	release, ok := p.precheck(w, r, e, host, port, writeErr)
+	if !ok {
 		return
 	}
+	defer release()
 
 	ctx, cancel := context.WithTimeout(r.Context(), p.o.RequestTimeout)
 	defer cancel()
@@ -253,9 +295,11 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.host, e.port = host, port
-	if !p.precheck(w, r, e, host, port) {
+	release, ok := p.precheck(w, r, e, host, port, writeConnectErr)
+	if !ok {
 		return
 	}
+	defer release()
 
 	dctx, cancel := context.WithTimeout(r.Context(), p.o.Dialer.Timeout+time.Second)
 	upstream, res, err := p.o.Dialer.Dial(dctx, host, port)
@@ -268,7 +312,7 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		if code == CodeBlocked {
 			e.decision = "blocked_ip"
 		}
-		writeErr(w, e.status, code, 0)
+		writeConnectErr(w, e.status, code, 0)
 		return
 	}
 	defer upstream.Close()

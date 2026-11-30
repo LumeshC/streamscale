@@ -34,6 +34,8 @@ type Settings struct {
 	ConfigVersion string
 	// Phase 10.2: retention and cleanup of unreferenced objects.
 	Lifecycle Lifecycle
+	// Phase 10.3: sources and jobs unchanged for this long are stale (default 1 h).
+	StaleAfter time.Duration
 }
 
 // Service implements submission and dispatch on top of Store and Publisher.
@@ -47,6 +49,13 @@ type Service struct {
 	NewID     func() string
 
 	cleanup cleanupState
+}
+
+func (s *Service) staleAfter() time.Duration {
+	if s.Settings.StaleAfter > 0 {
+		return s.Settings.StaleAfter
+	}
+	return time.Hour
 }
 
 func (s *Service) now() time.Time {
@@ -389,6 +398,22 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 					return err
 				}
 				break
+			}
+		}
+		if ss, ok := sw.(StaleSweeper); ok {
+			n, err := ss.SweepStale(ctx, s.staleAfter(), 100,
+				func(ps PendingSource) Outgoing { return s.jobMessage(ps.Job, ps.Source, ps.Attempts+1, nil, nil) },
+				s.Publisher.Publish)
+			if n > 0 {
+				s.Log.Warn("stale sources re-dispatched", "sources", n)
+			}
+			if err != nil {
+				return err
+			}
+			if n, err := ss.RecomputeStaleJobs(ctx, s.staleAfter(), 100); err != nil {
+				return err
+			} else if n > 0 {
+				s.Log.Warn("stale job status recomputed", "jobs", n)
 			}
 		}
 		for {

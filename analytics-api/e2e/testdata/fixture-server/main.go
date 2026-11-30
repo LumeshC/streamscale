@@ -158,6 +158,45 @@ func main() {
 			`<p><a href="/fixtures/article.html?utm_source=%s">Methods</a> %s</p></body></html>`,
 			desc, clock, second, extra, src, link)
 	})
+	// /broken/{token} (Phase 10.3): 503 until /heal?token=… is called, then a normal page.
+	healed := map[string]bool{}
+	mux.HandleFunc("/broken/", func(w http.ResponseWriter, r *http.Request) {
+		evoMu.Lock()
+		evoCount[r.URL.Path]++
+		ok := healed[strings.TrimPrefix(r.URL.Path, "/broken/")]
+		evoMu.Unlock()
+		if !ok {
+			http.Error(w, "temporarily broken", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><head><title>Healed Fixture</title></head><body><p>The tide gauge is working again "+
+			"and reports normal levels along the harbour wall.</p></body></html>")
+	})
+	// /hang/{token} (Phase 10.3 crash test): the first fetch of a path hangs 25 s (the test
+	// kills the worker meanwhile); later fetches answer at once.
+	mux.HandleFunc("/hang/", func(w http.ResponseWriter, r *http.Request) {
+		evoMu.Lock()
+		evoCount[r.URL.Path]++
+		n := evoCount[r.URL.Path]
+		evoMu.Unlock()
+		if n == 1 {
+			select {
+			case <-time.After(25 * time.Second):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<html><head><title>Patient Fixture</title></head><body><p>This page answered after the "+
+			"worker that first asked for it had crashed and another worker took over.</p></body></html>")
+	})
+	mux.HandleFunc("/heal", func(w http.ResponseWriter, r *http.Request) {
+		evoMu.Lock()
+		healed[r.URL.Query().Get("token")] = true
+		evoMu.Unlock()
+		fmt.Fprint(w, "ok")
+	})
 	mux.HandleFunc("/fetches", func(w http.ResponseWriter, r *http.Request) {
 		evoMu.Lock()
 		defer evoMu.Unlock()

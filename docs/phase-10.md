@@ -1,7 +1,7 @@
 # Phase 10 — Extraction Reliability and Data Lifecycle
 
 Phase 10 makes repeated and concurrent extraction safe and cheap, tracks how pages change,
-and (in 10.2–10.3) manages stored data over time. Specification and decisions:
+manages stored data over time (10.2) and recovers from failures (10.3). Specification and decisions:
 [specs/phase-10-spec.md](specs/phase-10-spec.md). Phase 7 connectors and Phase 8 APIs are
 extended, not rewritten: existing responses only gain fields.
 
@@ -167,6 +167,93 @@ first (and is deleted) or is refused (401).
 objects being deleted, unreferenced objects and bytes, jobs being deleted, expired raw files,
 documents, versions, the retention settings and this API process's last cleanup run.
 
+## Reliability (10.3)
+
+### Dead letters
+
+- `extraction.dlq` (retries exhausted, malformed messages; written by the worker and, for lost
+  workers, the sweeper) and `intelligence.dlq` (malformed AI requests) were write-only until
+  now. The analytics API runs a **DLQ recorder** (consumer group `API_DLQ_GROUP`,
+  `streamscale-dlq-recorder`; `API_DLQ_RECORDER=false` turns it off) that stores every message
+  in `dead_letters` (migration `0010_reliability.sql`): topic, partition, offset (unique: a
+  re-delivered message is stored once), reason, failure class, error, attempts, job and source,
+  key, headers and payload (≤ 64 KiB; longer payloads are cut and flagged). A message is
+  committed only after it is stored; storage failures are retried, never skipped. On a new
+  consumer group the recorder starts from the oldest DLQ message still in Kafka.
+- Dead letters **go with their job**: deleting a job or a user removes them, so a deleted
+  user's URLs do not linger in the admin view.
+- **Replay** (`POST /v1/admin/dead-letters/{id}/replay`, `make replay-dead-letter ID=…`), in one
+  transaction with the row locked:
+
+  | Dead letter | Replay |
+  |---|---|
+  | its source is still `failed` | re-queued with a fresh attempt budget (`EXTRACTION_MAX_ATTEMPTS` more, capped like Retry) and dispatched; the sweeper dispatches if Kafka is down (`requeued`) |
+  | its source was retried or recovered meanwhile | only marked replayed (`already_recovered`) |
+  | no source (malformed message) | the complete payload is republished to its original topic with `dlq.replayed_from` (`republished`); a cut payload cannot be replayed (409) |
+
+  A resolved dead letter returns 409, so replays are idempotent.
+- **Discard** marks it discarded (kept, with who and an optional note). Both actions are
+  recorded in `extraction_events`.
+- Admin views: `GET /v1/admin/dead-letters` (status, reason, topic filters; counts by status
+  and reason), `GET /v1/admin/dead-letters/{id}` (with payload), the dashboard
+  **Operations** page (admins only) and `make dead-letters`.
+
+### Stale detection
+
+Every sweep (leader-locked) also looks for work that stopped moving for
+`EXTRACTION_STALE_JOB_S` (default 3600 s; must exceed the longest retry delay):
+
+| Found | Action |
+|---|---|
+| a source `queued` (dispatched) longer than that with no lease — its Kafka message was lost | the same attempt is published again (same message ID) |
+| a source `retry_scheduled` whose retry was due longer ago than that | the retry is published again |
+| a job still queued/running whose status was never recomputed | recomputed |
+
+Each recovery is a `stale_recovered` event. Duplicates are harmless: the worker's claim takes an
+attempt only once (`attempts = n − 1`), so a late original message is discarded. Jobs that stay
+stale are listed in `GET /v1/admin/stale` and on the Operations page with their URL counts by
+status and the newest reliability events.
+
+### Refresh a job
+
+`POST /v1/extractions/{id}/refresh` (dashboard: **Fetch again** on a finished job) creates a new
+job with the same URLs and settings and `refresh: true`: every URL is fetched, and a new
+version is recorded only where the normalized content changed. The original job and all
+versions stay; the new job records `refresh_of`. `Idempotency-Key` is honoured.
+
+### Errors
+
+- An **unknown host** fails at once as **`dns_not_found`** (permanent) instead of being retried
+  as a connection failure. The proxy distinguishes "no such host" from temporary resolver
+  failures (still transient). For HTTPS the code is also the reason phrase of the refused
+  CONNECT (`HTTP/1.1 502 dns_not_found`), because clients only see the status line there.
+  robots.txt of an unknown host reports the same code.
+
+### Rate limiting
+
+| Limit | Where | Behaviour |
+|---|---|---|
+| requests per second per domain (Phase 7) | egress proxy, shared through Redis | 429 `egress_rate_limited` (transient, `Retry-After`) |
+| **concurrent connections per domain** (`EGRESS_DOMAIN_CONCURRENCY`, default 2) | egress proxy, per process | a request waits up to `EGRESS_DOMAIN_WAIT_MS` (5 s) for a slot, then 429 `egress_rate_limited`. A forward request holds its slot until the body is copied; an HTTPS tunnel holds it for its life (closed after `EGRESS_TUNNEL_IDLE_MS` idle) |
+| **per-domain overrides** (`EGRESS_DOMAIN_LIMITS=example.com=1/1,…`) | egress proxy | rps / concurrency for that registrable domain (burst = ⌈rps⌉) |
+| **robots.txt `Crawl-delay`** (StreamScaleBot or `*`, whole seconds, ≤ 60) | worker, shared through Redis | before a source is claimed the worker takes the host's next slot (`SET NX PX`); a host that is not due yet delays the message (the partition is paused until then, as for retries), no attempt is charged |
+
+Limits: concurrency is per proxy process (one replica locally); with several replicas the
+effective limit is replicas × the setting. Crawl-delay uses cached robots.txt only, so the very
+first fetch of a host is not delayed (its window starts when robots.txt is read); without Redis
+each worker keeps its own windows. Fractional `Crawl-delay` values are ignored by Python's
+robots parser.
+
+### Crash and restart behaviour
+
+| Failure | Recovery |
+|---|---|
+| worker crashes mid-attempt | lease expires → sweeper records `worker_lost`, schedules a retry (Phase 7) |
+| Kafka loses or never delivers a dispatched message | stale detection re-publishes it |
+| API crashes between commit and publish | `pending_dispatch` sweep (Phase 7) |
+| API or recorder restarts | the recorder resumes from its committed offset; re-delivered DLQ messages are stored once |
+| two admins replay the same dead letter | row lock: the second gets 409 |
+
 ## Configuration
 
 | Variable | Default |
@@ -176,6 +263,10 @@ documents, versions, the retention settings and this API process's last cleanup 
 | `RETENTION_RAW_DAYS` / `RETENTION_RESULTS_DAYS` / `RETENTION_VERSIONS_KEEP` | `0` (keep) |
 | `CLEANUP_INTERVAL_S` | `3600` (60…604800) |
 | `CLEANUP_GRACE_S` | `3600` (≥ 60) |
+| `EXTRACTION_STALE_JOB_S` | `3600` (300…604800) |
+| `API_DLQ_RECORDER` / `API_DLQ_GROUP` | `true` / `streamscale-dlq-recorder` |
+| `EGRESS_DOMAIN_CONCURRENCY` / `EGRESS_DOMAIN_WAIT_MS` | `2` (0 = unlimited) / `5000` |
+| `EGRESS_DOMAIN_LIMITS` | none |
 
 ## Tests (10.1)
 
@@ -214,3 +305,68 @@ refresh (unchanged) and `https://example.com/?copy=1` (same bytes) stored nothin
 `DELETE /v1/me` with a wrong password → 403; with the password → the account, its 3 jobs and 2
 documents were removed, the other 13 jobs untouched, and its 2 files left unreferenced for
 the cleanup after the grace period.
+
+## Tests (10.3)
+
+| Suite | Covers |
+|---|---|
+| egress proxy unit (`-race`) | per-domain concurrency (third connection waits, then 429 `egress_rate_limited`; a slot freed within the wait is taken; other domains unaffected), overrides (concurrency 1, 1 rps), `EGRESS_DOMAIN_LIMITS` parsing, `dns_not_found` for "no such host" vs `upstream_connect_failed` for temporary resolver errors, the code as CONNECT reason phrase |
+| extraction worker unit | Crawl-delay parsing (bot-specific beats `*`, cap 60 s), reservation per host (memory, shared Redis, fallback), a message for a host inside its window is delayed **without being claimed or charged**, other hosts proceed; `dns_not_found` from the CONNECT status line and from robots.txt is permanent |
+| Go unit | DLQ message parsing (headers, legacy `dlq.kind`, 64 KiB cut), payload views, admin-only routes, refresh without store support |
+| e2e | retries exhausted → dead letter recorded → admin lists it (users get 403) → cause fixed → **replay re-queues and the URL succeeds** (attempt 4) → second replay 409; discard; dead letters deleted with their job; a **lost Kafka dispatch** recovered by stale detection with one attempt and a `stale_recovered` event; refresh creates a new job (`refresh_of`, `unchanged`, history kept, other users 404); an unknown host fails once as `dns_not_found`; **worker killed (SIGKILL) mid-fetch** → a new replica finishes the URL after the lease expires: one `worker_lost` attempt, one result, two fetches |
+| dashboard | Operations page (admins only; dead letters as text; replay after confirmation; stale events; storage), **Fetch again** on a job |
+
+## Live check (10.3, 2026-11-30)
+
+After `make up`: migration 10 applied (13 jobs intact); the DLQ recorder joined with all six
+DLQ partitions (both topics were empty: earlier messages were lost when Kafka stopped on a full
+disk); the proxy runs with concurrency 2. With a temporary admin account:
+`http://no-such-host-streamscale-live.example/` failed after **1 attempt** as `dns_not_found`
+(permanent); `https://httpbin.org/status/503` failed after 3 attempts and appeared as an open
+dead letter (`retries_exhausted`, `http_503`); replay re-queued it (attempt 4 of 6), a second
+replay returned 409, and `dlq_replayed` appeared in the stale report; `https://example.com/` was
+refreshed through `POST …/refresh` (`unchanged`, `refresh_of` set). Deleting the account removed
+its 4 jobs, the dead letter and the event once the purge ran.
+
+## Acceptance review (spec §8)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Repeated submissions within the window do no fetch; `refresh` fetches; `Idempotency-Key` unchanged | Met | e2e reuse/refresh (fetch counts from the fixture server); Phase 7 idempotency e2e unchanged; live (10.1) reuse in 43 ms |
+| 2 | Concurrent duplicates produce one fetch | Met | e2e: 6 parallel submissions → 1 fetch |
+| 3 | Unchanged content (volatile timestamps, tracking parameters) → no new version, no new stored copy | Met | normalizer unit tests; integration (checks = 2); e2e unchanged refresh stores nothing; live example.com |
+| 4 | Changed content → new version with correct summary; history never overwritten without a policy | Met | integration (version 2 with summary, version 1 kept); e2e changed version; version retention only when configured |
+| 5 | Compare API and dashboard show differences | Met | Go diff tests; e2e compare without clock times; dashboard compare test |
+| 6 | Worker crashes, stale jobs and restarts recover without duplicate work or lost sources | Met | e2e worker SIGKILL mid-fetch (one result, one `worker_lost`), lost dispatch recovered with one attempt, Phase 7 lost-lease and stuck-dispatch tests; claim idempotency integration tests |
+| 7 | Retry exhaustion → failed source + DLQ record; list, replay, discard | Met | e2e full cycle; live with httpbin 503; CLI `make dead-letters` / replay / discard |
+| 8 | Per-domain rate and concurrency limits and Crawl-delay enforced | Met | proxy unit tests (rate, concurrency, overrides); worker Crawl-delay tests (delayed before claim). Not e2e-tested: a Crawl-delay on the shared fixture host would slow every other e2e test |
+| 9 | Retention deletes exactly what it should; nothing by default | Met | Go unit (defaults run garbage collection only); e2e raw / version / result retention; live: defaults 0 |
+| 10 | Job and user deletion remove rows, versions, AI data, objects, never objects still referenced | Met | e2e (shared files kept until the last reference, GC after grace, account deletion removes everything incl. AI rows and dead letters); live deletions |
+| 11 | Failures visible | Met | source errors (`dns_not_found`, `worker_lost`), Operations page (dead letters, stale jobs, events, storage), `GET /v1/admin/*`, JSON logs |
+| 12 | Phase 7–9 suites pass; responses only gain fields | Met | full regression below; OpenAPI changes additive |
+| 13 | OpenAPI covers every new route; docs cover design, settings, limitations | Met | OpenAPI 1.6.0 with the router sync test; this document; README; `.env.example` |
+| 14 | Nothing from the exclusions | Met | no AI features, Kubernetes or autoscaling |
+
+Full regression at the end of 10.3: Go unit (27 packages), `go vet`, gofmt; extraction e2e
+18/18; stream-processor and analytics e2e (migration up/down with 0010); extraction worker
+unit 175 and integration 11; intelligence worker unit 66 and integration 6; renderer 15;
+dashboard 75 tests and production build.
+
+### Changed behaviour
+
+- A refused HTTPS CONNECT now carries the egress code as its reason phrase (`502
+  dns_not_found`, `403 blocked_destination`) instead of the standard text.
+- Unknown hosts fail at once (`dns_not_found`, permanent) instead of three
+  `upstream_connect_failed` attempts.
+- At most 2 concurrent connections per domain by default (`EGRESS_DOMAIN_CONCURRENCY=0`
+  restores no limit).
+
+### Carried forward
+
+- Concurrency limits are per proxy process; a shared (Redis) semaphore is needed before running
+  several proxy replicas.
+- Crawl-delay pauses the whole Kafka partition for up to 60 s (as retries do), delaying other
+  hosts' messages on it; per-host queues would avoid that.
+- Dead letters recorded before this milestone are not available (Kafka lost them).
+- The local Docker disk (40 GB) filled up once; PostgreSQL and Kafka grow with the event
+  generator, so watch `colima ssh -- df -h /var/lib/docker`.

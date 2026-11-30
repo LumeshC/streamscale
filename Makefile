@@ -1,6 +1,6 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user \
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
@@ -145,6 +145,20 @@ list-users:
 delete-user:
 	@test -n "$(EMAIL)" || (echo "usage: make delete-user EMAIL=you@example.com" && exit 2)
 	$(COMPOSE) exec analytics-api streamscale-admin delete-user --email "$(EMAIL)"
+
+# Phase 10.3: dead letters (extraction.dlq / intelligence.dlq).
+#   make dead-letters [STATUS=open|replayed|discarded|all]
+#   make replay-dead-letter ID=42      make discard-dead-letter ID=42 [NOTE="why"]
+dead-letters:
+	$(COMPOSE) exec -T analytics-api streamscale-admin dead-letters --status "$(or $(STATUS),open)"
+
+replay-dead-letter:
+	@test -n "$(ID)" || (echo "usage: make replay-dead-letter ID=42" && exit 2)
+	$(COMPOSE) exec -T analytics-api streamscale-admin replay-dead-letter --id "$(ID)"
+
+discard-dead-letter:
+	@test -n "$(ID)" || (echo "usage: make discard-dead-letter ID=42 [NOTE=why]" && exit 2)
+	$(COMPOSE) exec -T analytics-api streamscale-admin discard-dead-letter --id "$(ID)" --note "$(NOTE)"
 
 # Prints a new extraction API key and the EXTRACTION_API_KEYS line (sha256 hash only) for .env.
 extraction-key:

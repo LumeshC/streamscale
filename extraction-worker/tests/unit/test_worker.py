@@ -352,3 +352,29 @@ def test_object_being_cleaned_up_is_retried_without_charging_an_attempt(site: Si
     with pytest.raises(InfraError):
         harness.worker.handle(incoming(again))
     assert harness.db.sources[again["source_id"]]["status"] != "failed"
+
+
+def test_crawl_delay_delays_without_claiming(site: Site, harness: Harness) -> None:
+    site.add("https://polite.example/robots.txt", "User-agent: *\nCrawl-delay: 30\n")
+    site.add("https://polite.example/a", fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    site.add("https://polite.example/b", fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    site.add("https://busy.example/c", fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    first, second, other = (
+        job_message(u) for u in ("https://polite.example/a", "https://polite.example/b", "https://busy.example/c")
+    )
+    for d in (first, second, other):
+        setup_source(harness, d)
+    harness.worker.handle(incoming(first))
+    assert harness.db.sources[first["source_id"]]["status"] == "succeeded"
+
+    with pytest.raises(Delay) as ei:
+        harness.worker.handle(incoming(second, offset=6))
+    wait = ei.value.until - datetime.now(UTC)
+    assert timedelta(seconds=25) < wait <= timedelta(seconds=30)
+    # Not claimed: no attempt charged, nothing published for it.
+    assert harness.db.sources[second["source_id"]]["attempts"] == 0
+    assert harness.db.sources[second["source_id"]]["status"] == "queued"
+    assert site.hits.count("https://polite.example/b") == 0
+
+    harness.worker.handle(incoming(other, offset=7))  # another host is not held back
+    assert harness.db.sources[other["source_id"]]["status"] == "succeeded"

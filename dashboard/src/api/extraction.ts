@@ -338,6 +338,66 @@ export function apiHref(path: string): string {
   return `${API_BASE}${path}`;
 }
 
+// ---- Phase 10.3: operations (admin) ----
+
+export interface DeadLetter {
+  id: number;
+  topic: string;
+  partition: number;
+  offset: number;
+  original_topic: string | null;
+  reason: string;
+  failure_class: string | null;
+  error: string | null;
+  attempts: number | null;
+  job_id: string | null;
+  source_id: string | null;
+  payload_truncated: boolean;
+  recorded_at: string;
+  status: "open" | "replayed" | "discarded";
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolution: string | null;
+  payload?: unknown;
+}
+
+export interface DeadLetterList {
+  data: DeadLetter[];
+  counts: { status: string; reason: string; count: number }[];
+  page: { limit: number; next_cursor: string | null };
+}
+
+export interface StaleReport {
+  stale_after_s: number;
+  jobs: { job_id: string; owner: string; status: string; updated_at: string; sources: Record<string, number> }[];
+  events: {
+    id: number;
+    kind: string;
+    job_id: string | null;
+    source_id: string | null;
+    actor: string;
+    detail: Record<string, unknown>;
+    created_at: string;
+  }[];
+}
+
+export interface StorageReport {
+  storage: {
+    objects: number;
+    bytes: number;
+    pending_uploads: number;
+    being_deleted: number;
+    unreferenced: number;
+    unreferenced_bytes: number;
+    jobs_deleting: number;
+    raw_files_expired: number;
+    documents: number;
+    versions: number;
+  };
+  retention: { raw_days: number; results_days: number; versions_keep: number; cleanup_interval_s: number; grace_s: number };
+  last_cleanup: { at: string; objects_deleted: number; bytes_freed: number; error?: string } | null;
+}
+
 export const api = {
   me: (signal?: AbortSignal) => request<Me>("/v1/auth/me", { signal }),
   login: (email: string, password: string) =>
@@ -385,6 +445,22 @@ export const api = {
   createKey: (name: string) =>
     request<{ key: ApiKey; token: string; note: string }>("/v1/auth/keys", { method: "POST", body: { name } }),
   revokeKey: (id: string) => request<void>(`/v1/auth/keys/${id}`, { method: "DELETE" }),
+  refresh: (id: string) => request<Job & { refresh_of: string }>(`/v1/extractions/${id}/refresh`, { method: "POST" }),
+
+  deadLetters: (query: Query, signal?: AbortSignal) => request<DeadLetterList>("/v1/admin/dead-letters", { query, signal }),
+  deadLetter: (id: number, signal?: AbortSignal) => request<DeadLetter>(`/v1/admin/dead-letters/${id}`, { signal }),
+  replayDeadLetter: (id: number) =>
+    request<{ id: number; status: string; mode: string; resolution: string }>(`/v1/admin/dead-letters/${id}/replay`, {
+      method: "POST",
+    }),
+  discardDeadLetter: (id: number, note: string) =>
+    request<{ id: number; status: string }>(`/v1/admin/dead-letters/${id}/discard`, {
+      method: "POST",
+      body: note ? { note } : {},
+    }),
+  stale: (signal?: AbortSignal) => request<StaleReport>("/v1/admin/stale", { signal }),
+  storage: (signal?: AbortSignal) => request<StorageReport>("/v1/admin/storage", { signal }),
+
   deleteAccount: (password: string, confirm: string) =>
     request<{ deleted: boolean; jobs_deleting: number; documents_deleted: number }>("/v1/me", {
       method: "DELETE",

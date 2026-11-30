@@ -104,6 +104,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 			Freshness: ec.Freshness, ConfigVersion: ec.ConfigVersion,
 			Lifecycle: extraction.Lifecycle{RawDays: ec.RetentionRawDays, ResultsDays: ec.RetentionResultsDays,
 				VersionsKeep: ec.RetentionVersions, CleanupInterval: ec.CleanupInterval, Grace: ec.CleanupGrace},
+			StaleAfter: ec.StaleAfter,
 			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry, Completed: ec.Topics.Completed,
 				Failed: ec.Topics.Failed, Processed: ec.Topics.Processed, DLQ: ec.Topics.DLQ},
 		},
@@ -126,6 +127,11 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 			}
 		}
 	}()
+	if cfg.KafkaEnabled && ec.DLQRecorder { // Phase 10.3: record DLQ messages for the admin view
+		rec := &extraction.DLQRecorder{Brokers: cfg.KafkaBrokers, GroupID: ec.DLQGroup,
+			Topics: []string{ec.Topics.DLQ, intelcontract.TopicDLQ}, Store: store, Log: log}
+		go rec.Run(sweepCtx)
+	}
 	stops = append([]func(){cancelSweep}, stops...)
 
 	log.Info("extraction routes enabled", "env_keys", envKeys.Configured(), "kafka", pub != nil, "s3", objects != nil,

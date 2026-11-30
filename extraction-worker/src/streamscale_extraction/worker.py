@@ -149,6 +149,15 @@ class Worker:
             until = _parse_ts(nb)
             if until > datetime.now(UTC):
                 raise Delay(until)
+        # Phase 10.3: robots.txt Crawl-delay. Checked before the claim, so a source whose host
+        # is not due yet is neither claimed nor charged an attempt.
+        wait = self.robots.crawl_wait(doc["normalized_url"])
+        if wait > 0:
+            log.info(
+                "crawl_delay: host not due yet; message delayed",
+                extra={"source_id": doc["source_id"], "wait_s": round(wait, 3)},
+            )
+            raise Delay(datetime.now(UTC) + timedelta(seconds=wait))
         source_id, attempt = doc["source_id"], int(doc["attempt"])
         claim = self.db.claim(source_id, attempt, self.cfg.worker_id, self.cfg.lease_s)
         if not claim.claimed:

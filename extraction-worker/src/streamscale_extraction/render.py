@@ -22,6 +22,7 @@ _PASS_THROUGH = {
     "render_timeout",
     "render_failed",
     "blocked_destination",
+    "dns_not_found",
     "egress_rate_limited",
     "upstream_connect_failed",
     "upstream_timeout",

@@ -166,3 +166,81 @@ describe("deleting the account", () => {
     expect(screen.queryByRole("heading", { name: "Delete account" })).toBeNull();
   });
 });
+
+const ADMIN = { ...ME, role: "admin", email: "ops@example.com" };
+
+describe("operations page (admin)", () => {
+  const dl = (id: number, status: "open" | "replayed", extra: Record<string, unknown> = {}) => ({
+    id, topic: "extraction.dlq", partition: 0, offset: id, original_topic: "extraction.jobs", reason: "retries_exhausted",
+    failure_class: "transient", error: "<b>http_503</b>", attempts: 3, job_id: JOB, source_id: SRC, payload_truncated: false,
+    recorded_at: "2026-11-30T10:00:00Z", status, resolved_at: null, resolved_by: null, resolution: null, ...extra,
+  });
+
+  it("lists dead letters and replays one after confirmation", async () => {
+    const user = userEvent.setup();
+    let replayed = false;
+    const { calls } = mockApi((c: ApiCall) => {
+      if (c.path === "/v1/auth/me") return { body: ADMIN };
+      if (c.path === "/v1/admin/dead-letters") {
+        return { body: { data: [replayed ? dl(7, "replayed", { resolution: "source re-queued" }) : dl(7, "open")],
+          counts: [{ status: "open", reason: "retries_exhausted", count: replayed ? 0 : 1 }], page: { limit: 100, next_cursor: null } } };
+      }
+      if (c.path === "/v1/admin/dead-letters/7/replay") {
+        replayed = true;
+        return { body: { id: 7, status: "replayed", mode: "requeued", resolution: "source re-queued (attempt 4 of 6)" } };
+      }
+      if (c.path === "/v1/admin/stale") return { body: { stale_after_s: 3600, jobs: [], events: [
+        { id: 1, kind: "stale_recovered", job_id: JOB, source_id: SRC, actor: "sweeper", detail: {}, created_at: "2026-11-30T10:00:00Z" }] } };
+      if (c.path === "/v1/admin/storage") return { body: { storage: { objects: 4, bytes: 2048, pending_uploads: 0,
+        being_deleted: 0, unreferenced: 1, unreferenced_bytes: 512, jobs_deleting: 0, raw_files_expired: 0, documents: 2,
+        versions: 3 }, retention: { raw_days: 0, results_days: 0, versions_keep: 0, cleanup_interval_s: 3600, grace_s: 3600 },
+        last_cleanup: null } };
+      return undefined;
+    });
+    const { container } = renderAt("/operations");
+    expect(await screen.findByRole("heading", { name: "Dead letters" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Operations" })).toHaveAttribute("aria-current", "page");
+    const table = await screen.findByRole("table", { name: "Dead letters" });
+    expect(within(table).getByText("<b>http_503</b>")).toBeInTheDocument(); // text, not markup
+    expect(container.querySelector("td b")).toBeNull();
+    expect(screen.getByText(/Open by reason: retries_exhausted 1/)).toBeInTheDocument();
+
+    await user.click(within(table).getByRole("button", { name: "Replay" }));
+    expect(calls.some((c) => c.path.endsWith("/replay"))).toBe(false); // needs confirmation
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Replay" }));
+    expect(await screen.findByText(/re-queued \(attempt 4 of 6\)/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.path.endsWith("/replay") && c.method === "POST")).toHaveLength(1);
+    expect(await screen.findByText("stale_recovered")).toBeInTheDocument();
+    expect(screen.getByText("Unreferenced")).toBeInTheDocument();
+  });
+
+  it("is hidden from non-admins", async () => {
+    mockApi((c: ApiCall) => (c.path === "/v1/auth/me" ? { body: ME } : undefined));
+    renderAt("/operations");
+    expect(await screen.findByText("Operations are for administrators")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Operations" })).toBeNull();
+  });
+});
+
+describe("fetching a job again", () => {
+  it("creates a refresh job and opens it", async () => {
+    const user = userEvent.setup();
+    const NEW = "33333333-3333-4333-8333-333333333333";
+    const job = (id: string) => ({ job_id: id, status: "succeeded", profile: "auto", render: "auto", options: { ocr: false },
+      source_count: 1, succeeded_count: 1, failed_count: 0, created_at: "2026-11-30T10:00:00Z",
+      updated_at: "2026-11-30T10:00:00Z", completed_at: "2026-11-30T10:00:01Z", sources: [] });
+    const { calls } = mockApi((c: ApiCall) => {
+      if (c.path === "/v1/auth/me") return { body: ME };
+      if (c.path === `/v1/extractions/${JOB}/refresh`) return { status: 202, body: { ...job(NEW), status: "queued", refresh_of: JOB } };
+      if (c.path.endsWith("/ai")) return { body: { job_id: JOB, ai: null, totals: { queued: 0, running: 0, succeeded: 0, failed: 0, skipped: 0 }, sources: [] } };
+      if (c.path.endsWith("/result")) return { body: { job_id: JOB, status: "succeeded", sources: [] } };
+      if (c.path === `/v1/extractions/${JOB}`) return { body: job(JOB) };
+      if (c.path === `/v1/extractions/${NEW}`) return { body: job(NEW) };
+      return undefined;
+    });
+    renderAt(`/extractions/${JOB}`);
+    await user.click(await screen.findByRole("button", { name: "Fetch again" }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/extractions/${NEW}`));
+    expect(calls.filter((c) => c.path.endsWith("/refresh") && c.method === "POST")).toHaveLength(1);
+  });
+});

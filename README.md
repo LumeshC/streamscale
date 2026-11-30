@@ -97,6 +97,7 @@ session or a key get `401`. Everything else works as before. Details:
 make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password (12+ characters)
 make list-users
 make delete-user EMAIL=you@example.com              # deletes the account and all of its data (asks to confirm)
+make dead-letters                                   # failed messages; make replay-dead-letter ID=… / discard-dead-letter ID=…
 ```
 
 Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
@@ -296,6 +297,7 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `EXTRACTION_API_KEYS` | empty (optional service keys; users sign in or use personal keys) |
 | `EXTRACTION_MAX_ATTEMPTS` / `EXTRACTION_FETCH_TIMEOUT_S` | `3` / `30` |
 | `EGRESS_DOMAIN_RPS` / `EGRESS_DOMAIN_BURST` | `5` / `20` |
+| `EGRESS_DOMAIN_CONCURRENCY` / `EGRESS_DOMAIN_WAIT_MS` / `EGRESS_DOMAIN_LIMITS` | `2` / `5000` / none (`example.com=1/1,…` = rps/concurrency) |
 | `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
 | `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
 | `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
@@ -305,6 +307,7 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `EXTRACTION_FRESHNESS_S` | `3600`: a URL fetched within this window is reused, not fetched again (`refresh: true` forces a fetch) |
 | `RETENTION_RAW_DAYS` / `RETENTION_RESULTS_DAYS` / `RETENTION_VERSIONS_KEEP` | `0` / `0` / `0`: keep everything ([docs/phase-10.md](docs/phase-10.md#data-lifecycle-102)) |
 | `CLEANUP_INTERVAL_S` / `CLEANUP_GRACE_S` | `3600` / `3600` |
+| `EXTRACTION_STALE_JOB_S` | `3600`: stuck queued/retrying URLs are re-dispatched ([docs/phase-10.md](docs/phase-10.md#reliability-103)) |
 
 Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 

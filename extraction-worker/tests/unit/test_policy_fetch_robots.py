@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import time
 import uuid
 
 import httpx
@@ -11,7 +12,7 @@ from streamscale_extraction import contract
 from streamscale_extraction.errors import ExtractionError, class_of, code_for_http_status, known_codes
 from streamscale_extraction.fetch import _proxy_error, parse_retry_after
 from streamscale_extraction.log import redact_url, sanitize
-from streamscale_extraction.robots import MemoryCache, Robots
+from streamscale_extraction.robots import MemoryCache, RedisCache, Robots
 from streamscale_extraction.urlpolicy import check_url, is_blocked_ip
 from tests.conftest import Site, gzip_bomb
 
@@ -202,6 +203,10 @@ def test_egress_errors_mapped(site: Site) -> None:
     assert _proxy_error(httpx.ProxyError("403 Forbidden")).code == "blocked_destination"
     assert _proxy_error(httpx.ProxyError("504 Gateway Timeout")).code == "upstream_timeout"
     assert _proxy_error(httpx.ProxyError("weird")).code == "upstream_connect_failed"
+    # Phase 10.3: the proxy's reason phrase names the code; an unknown host is permanent.
+    e = _proxy_error(httpx.ProxyError("502 dns_not_found"))
+    assert e.code == "dns_not_found" and e.error_class == "permanent" and not e.retryable
+    assert _proxy_error(httpx.ProxyError("429 egress_rate_limited")).retryable
 
 
 def test_transport_errors_are_transient(site: Site) -> None:
@@ -248,7 +253,78 @@ def test_robots_missing_allows_and_5xx_is_transient(site: Site) -> None:
     assert ei.value.code == "robots_unavailable" and ei.value.retryable
 
 
+def test_robots_unknown_host_is_permanent() -> None:
+    class NoHost:
+        def fetch(self, url: str, **_: object) -> None:
+            raise ExtractionError("dns_not_found", "no such host")
+
+    with pytest.raises(ExtractionError) as ei:
+        Robots(NoHost(), MemoryCache()).check("https://gone.example/page")  # type: ignore[arg-type]
+    assert ei.value.code == "dns_not_found" and not ei.value.retryable
+
+
 def test_robots_can_be_disabled(site: Site) -> None:
     site.add("https://r.example/robots.txt", "User-agent: *\nDisallow: /\n")
     Robots(site.fetcher(), MemoryCache(), enabled=False).check("https://r.example/x")
     assert site.hits == []
+
+
+# ---------------- Phase 10.3: Crawl-delay ----------------
+
+
+def test_crawl_delay_is_parsed_and_capped() -> None:
+    assert Robots.crawl_delay_of("User-agent: *\nCrawl-delay: 5\n") == 5
+    assert Robots.crawl_delay_of("User-agent: StreamScaleBot\nCrawl-delay: 2\nUser-agent: *\nCrawl-delay: 30\n") == 2
+    assert Robots.crawl_delay_of("User-agent: OtherBot\nCrawl-delay: 9\n") == 0
+    assert Robots.crawl_delay_of("User-agent: *\nCrawl-delay: 3600\n") == 60
+    assert Robots.crawl_delay_of("User-agent: *\nDisallow:\n") == 0
+
+
+def test_crawl_wait_reserves_the_host(site: Site) -> None:
+    site.add("https://slow.example/robots.txt", "User-agent: *\nCrawl-delay: 5\n")
+    robots = Robots(site.fetcher(), MemoryCache())
+    assert robots.crawl_wait("https://slow.example/a") == 0  # rules not cached yet: never delayed
+    robots.check("https://slow.example/a")  # first fetch of robots.txt starts the window
+    wait = robots.crawl_wait("https://slow.example/b")
+    assert 4 < wait <= 5
+    assert robots.crawl_wait("https://other.example/x") == 0  # other hosts are independent
+    assert Robots(site.fetcher(), MemoryCache(), enabled=False).crawl_wait("https://slow.example/c") == 0
+
+
+def test_memory_reserve_takes_free_slots_only() -> None:
+    c = MemoryCache()
+    assert c.reserve("k", 50) == 0
+    assert 0 < c.reserve("k", 50) <= 50
+    time.sleep(0.06)
+    assert c.reserve("k", 50) == 0
+
+
+class FakeRedis:
+    def __init__(self, fail: bool = False) -> None:
+        self.d: dict[str, float] = {}
+        self.fail = fail
+
+    def set(self, key: str, value: str, nx: bool = False, px: int | None = None, ex: int | None = None) -> bool:
+        if self.fail:
+            raise ConnectionError("down")
+        now = time.monotonic()
+        if nx and self.d.get(key, 0) > now:
+            return False
+        self.d[key] = now + (px or 0) / 1000 + (ex or 0)
+        return True
+
+    def pttl(self, key: str) -> int:
+        left = self.d.get(key, 0) - time.monotonic()
+        return int(left * 1000) if left > 0 else -2
+
+    def get(self, key: str) -> None:
+        return None
+
+
+def test_redis_reserve_is_shared_and_falls_back() -> None:
+    r = FakeRedis()
+    a, b = RedisCache(r, MemoryCache()), RedisCache(r, MemoryCache())  # two workers, one Redis
+    assert a.reserve("ss:ext:crawl:https:h", 2000) == 0
+    assert 0 < b.reserve("ss:ext:crawl:https:h", 2000) <= 2000
+    down = RedisCache(FakeRedis(fail=True), MemoryCache())
+    assert down.reserve("k", 1000) == 0 and down.reserve("k", 1000) > 0  # in-process fallback
