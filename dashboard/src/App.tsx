@@ -13,6 +13,7 @@ const JobPage = lazy(() => pages().then((m) => ({ default: m.JobPage })));
 const KeysPage = lazy(() => pages().then((m) => ({ default: m.KeysPage })));
 const SearchPage = lazy(() => pages().then((m) => ({ default: m.SearchPage })));
 const SourcePage = lazy(() => pages().then((m) => ({ default: m.SourcePage })));
+const DocumentPage = lazy(() => pages().then((m) => ({ default: m.DocumentPage })));
 
 function NotFound() {
   return (
@@ -47,6 +48,8 @@ export function Routes() {
   if (path === "/keys") return guarded(<KeysPage />);
   let m = matchPath("/extractions/:jobId/sources/:sourceId", path);
   if (m) return guarded(<SourcePage jobId={m.jobId} sourceId={m.sourceId} />);
+  m = matchPath("/documents/:documentId", path);
+  if (m) return guarded(<DocumentPage documentId={m.documentId} />);
   m = matchPath("/extractions/:jobId", path);
   if (m) return guarded(<JobPage jobId={m.jobId} />);
   return <NotFound />;

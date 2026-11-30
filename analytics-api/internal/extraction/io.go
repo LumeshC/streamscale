@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -59,6 +60,9 @@ var ErrObjectNotFound = errors.New("object not found")
 type Objects interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 	DeletePrefix(ctx context.Context, prefix string) error
+	// DeleteExcept removes every object under prefix plus the extra keys, except those in
+	// keep (Phase 10: objects still referenced by another job's result).
+	DeleteExcept(ctx context.Context, prefix string, extra []string, keep map[string]bool) error
 	Size(ctx context.Context, key string) (int64, error)
 	Ping(ctx context.Context) error
 }
@@ -130,6 +134,53 @@ func (s *S3Objects) DeletePrefix(ctx context.Context, prefix string) error {
 			select {
 			case keys <- o:
 			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var rmErr error
+	for e := range s.c.RemoveObjects(ctx, s.bucket, keys, minio.RemoveObjectsOptions{}) {
+		if e.Err != nil && rmErr == nil {
+			rmErr = e.Err
+		}
+	}
+	if listErr != nil {
+		return listErr
+	}
+	if rmErr != nil {
+		return rmErr
+	}
+	return ctx.Err()
+}
+
+func (s *S3Objects) DeleteExcept(ctx context.Context, prefix string, extra []string, keep map[string]bool) error {
+	objs := s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	keys := make(chan minio.ObjectInfo)
+	var listErr error
+	go func() {
+		defer close(keys)
+		send := func(k string) bool {
+			if keep[k] {
+				return true
+			}
+			select {
+			case keys <- minio.ObjectInfo{Key: k}:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		for o := range objs {
+			if o.Err != nil {
+				listErr = o.Err
+				return
+			}
+			if !send(o.Key) {
+				return
+			}
+		}
+		for _, k := range extra {
+			if !strings.HasPrefix(k, prefix) && !send(k) {
 				return
 			}
 		}

@@ -126,7 +126,7 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{jobs: map[string]*Job{}, sources: map[string][]Source{}, results: map[string]*ResultRow{}, byIdem: map[string]string{}}
 }
 
-func (f *fakeStore) CreateJob(_ context.Context, job Job, sources []Source) (*Job, bool, error) {
+func (f *fakeStore) CreateJob(_ context.Context, job Job, sources []Source, _ time.Duration) (*Job, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
@@ -229,6 +229,19 @@ func (o fakeObjects) Size(_ context.Context, key string) (int64, error) {
 	return int64(len(b)), nil
 }
 func (o fakeObjects) Ping(context.Context) error { return nil }
+func (o fakeObjects) DeleteExcept(_ context.Context, prefix string, extra []string, keep map[string]bool) error {
+	for k := range o {
+		if strings.HasPrefix(k, prefix) && !keep[k] {
+			delete(o, k)
+		}
+	}
+	for _, k := range extra {
+		if !keep[k] {
+			delete(o, k)
+		}
+	}
+	return nil
+}
 func (o fakeObjects) DeletePrefix(_ context.Context, prefix string) error {
 	for k := range o {
 		if strings.HasPrefix(k, prefix) {

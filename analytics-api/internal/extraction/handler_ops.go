@@ -37,6 +37,7 @@ type summaryView struct {
 	Error         *errorView     `json:"error"`
 	ResultHref    *string        `json:"result_href"`
 	Artifacts     []artifactView `json:"artifacts"`
+	versionView
 }
 
 func (h *Handler) jobResult(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +66,7 @@ func (h *Handler) jobResult(w http.ResponseWriter, r *http.Request) {
 		v := summaryView{SourceID: ss.ID, Position: ss.Position, URL: ss.SubmittedURL, Status: ss.Status,
 			SourceType: ss.SourceType, ContentType: ss.ContentType, FinalURL: ss.FinalURL, Attempts: ss.Attempts,
 			Title: ss.Title, TextExcerpt: ss.TextExcerpt, TextLength: ss.TextLength, LinkCount: ss.LinkCount,
-			WarningsCount: ss.WarningsCount, Artifacts: []artifactView{}}
+			WarningsCount: ss.WarningsCount, Artifacts: []artifactView{}, versionView: viewVersion(ss.Source)}
 		if ss.LastErrorCode != nil {
 			v.Error = &errorView{Code: *ss.LastErrorCode, Class: ss.LastErrorClass, Message: ss.LastErrorMessage}
 		}

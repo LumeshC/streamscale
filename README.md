@@ -301,6 +301,7 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `AI_PROVIDER` / `AI_OLLAMA_URL` | `ollama` / `http://host.docker.internal:11434` (`fake` = no model, for tests) |
 | `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
 | `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |
+| `EXTRACTION_FRESHNESS_S` | `3600`: a URL fetched within this window is reused, not fetched again (`refresh: true` forces a fetch) |
 
 Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 
@@ -334,6 +335,8 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/specs/phase-8-spec.md` — Phase 8 specification and acceptance criteria
 - `docs/phase-9.md` — AI content intelligence: architecture, providers, validation, semantic search, evaluation
 - `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
+- `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
+- `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
 
 ## Known limitations
 

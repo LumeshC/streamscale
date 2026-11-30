@@ -227,3 +227,116 @@ def test_persisted_result_is_full_text_searchable(dsn: str) -> None:
         src,
     )
     assert hit == (1,) and miss == (0,)
+
+
+# ---- Phase 10: versions, change detection, joined sources ----
+
+from dataclasses import replace  # noqa: E402
+
+from streamscale_extraction import normalize  # noqa: E402
+
+DOC_KEY = "d" * 64
+
+
+def doc_source(dsn: str, key: str, status: str = "queued", joined: str | None = None) -> tuple[str, str]:
+    job, src = str(uuid.uuid4()), str(uuid.uuid4())
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            """INSERT INTO extraction_jobs (job_id, owner, api_key_id, request_hash, status, profile, render_mode,
+                        source_count) VALUES (%s, 'user:v', 'k', 'h', 'queued', 'auto', 'auto', 1)""",
+            (job,),
+        )
+        conn.execute(
+            """INSERT INTO extraction_sources (source_id, job_id, position, submitted_url, normalized_url, status,
+                        max_attempts, document_key, canonical_url, config_version, joined_source_id)
+               VALUES (%s, %s, 0, 'https://v.example/', 'https://v.example/', %s, 3, %s, 'https://v.example/',
+                       'extraction-config/1', %s)""",
+            (src, job, status, key, joined),
+        )
+    return job, src
+
+
+def versioned(text: str, raw: str = "a") -> ResultFields:
+    snap = normalize.snapshot("Birds", text, {"description": "d"}, None, [])
+    return replace(
+        result(),
+        normalized=snap,
+        normalized_hash=normalize.snapshot_hash(snap),
+        content_hash="sha256:" + raw * 64,
+        search_text="Birds\n" + text,
+    )
+
+
+def test_versions_unchanged_and_changed_content(dsn: str) -> None:
+    db = DB(dsn)
+    key = uuid.uuid4().hex * 2
+    _, s1 = doc_source(dsn, key)
+    assert db.claim(s1, 1, "w1", 60).claimed
+    db.persist_success(s1, 1, "w1", versioned("Count at 10:31.\n\nTerns arrived."), attempt("succeeded"))
+    doc_id, v, kind = row(
+        dsn, "SELECT document_id::text, version, change_kind FROM extraction_sources WHERE source_id = %s", s1
+    )
+    assert (v, kind) == (1, "first")
+
+    # Same content apart from a clock time and the raw bytes: no new version, one more check.
+    _, s2 = doc_source(dsn, key)
+    assert db.claim(s2, 1, "w1", 60).claimed
+    db.persist_success(s2, 1, "w1", versioned("Count at 11:47.\n\nTerns arrived.", raw="b"), attempt("succeeded"))
+    assert row(dsn, "SELECT version, change_kind FROM extraction_sources WHERE source_id = %s", s2) == (1, "unchanged")
+    assert row(dsn, "SELECT latest_version FROM extraction_documents WHERE document_id = %s", doc_id) == (1,)
+    assert row(dsn, "SELECT checks FROM extraction_versions WHERE document_id = %s AND version = 1", doc_id) == (2,)
+
+    # Changed text: version 2 with a change summary against version 1.
+    _, s3 = doc_source(dsn, key)
+    assert db.claim(s3, 1, "w1", 60).claimed
+    db.persist_success(
+        s3, 1, "w1", versioned("Count at 09:05.\n\nTerns arrived in May.\n\nOspreys seen."), attempt("succeeded")
+    )
+    assert row(dsn, "SELECT version, change_kind FROM extraction_sources WHERE source_id = %s", s3) == (2, "changed")
+    (summary,) = row(
+        dsn, "SELECT change_summary FROM extraction_versions WHERE document_id = %s AND version = 2", doc_id
+    )
+    assert isinstance(summary, dict) and summary["previous_available"] is True
+    assert summary["text"]["paragraphs_added"] == 1 and summary["text"]["paragraphs_changed"] == 1
+    # Version 1 is still there: history is never overwritten.
+    assert row(dsn, "SELECT count(*) FROM extraction_versions WHERE document_id = %s", doc_id) == (2,)
+
+
+def test_followers_complete_with_the_leader(dsn: str) -> None:
+    db = DB(dsn)
+    key = uuid.uuid4().hex * 2
+    _, leader = doc_source(dsn, key)
+    fjob, follower = doc_source(dsn, key, status="waiting", joined=leader)
+    assert db.claim(leader, 1, "w1", 60).claimed
+    db.persist_success(leader, 1, "w1", versioned("Shared page."), attempt("succeeded"))
+    assert row(
+        dsn,
+        "SELECT status, change_kind, reused_from_source_id::text, version FROM extraction_sources WHERE source_id = %s",
+        follower,
+    ) == ("succeeded", "reused", leader, 1)
+    assert row(
+        dsn, "SELECT count(*) FROM extraction_results WHERE source_id = %s AND normalized_hash IS NOT NULL", follower
+    ) == (1,)
+    assert row(dsn, "SELECT status, succeeded_count FROM extraction_jobs WHERE job_id = %s", fjob) == ("succeeded", 1)
+    assert [f["source_id"] for f in db.completed_followers(leader)] == [follower]
+
+    # A permanently failed leader fails its followers with an explanatory error.
+    _, leader2 = doc_source(dsn, uuid.uuid4().hex * 2)
+    _, follower2 = doc_source(dsn, "x" * 64, status="waiting", joined=leader2)
+    assert db.claim(leader2, 1, "w1", 60).claimed
+    db.persist_failure(
+        leader2,
+        1,
+        "w1",
+        attempt("failed", "not_found", "permanent"),
+        retry_at=None,
+        source_type=None,
+        content_type=None,
+        final_url=None,
+    )
+    status, code, msg = row(
+        dsn,
+        "SELECT status, last_error_code, last_error_message FROM extraction_sources WHERE source_id = %s",
+        follower2,
+    )
+    assert (status, code) == ("failed", "not_found") and "joined failed" in str(msg)

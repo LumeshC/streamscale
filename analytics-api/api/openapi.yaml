@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.3.0
+  version: 1.4.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -55,6 +55,7 @@ tags:
   - name: extraction
   - name: auth
   - name: ai
+  - name: documents
 
 paths:
   /health:
@@ -818,6 +819,121 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
+  /v1/documents:
+    get:
+      tags: [documents]
+      summary: Your documents (Phase 10)
+      description: |
+        A document is one canonical URL extracted with one profile, render mode, OCR option and
+        configuration version. Each has a history of content versions. `url` finds the
+        document(s) of one URL (canonicalized: tracking parameters and fragment removed).
+      operationId: listDocuments
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: url, in: query, schema: { type: string, maxLength: 2048 } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Documents, most recently updated first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Document" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/documents/{document_id}:
+    get:
+      tags: [documents]
+      summary: A document and its version history
+      operationId: getDocument
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Document with versions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, versions]
+                properties:
+                  document: { $ref: "#/components/schemas/Document" }
+                  versions: { type: array, items: { $ref: "#/components/schemas/DocumentVersion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/documents/{document_id}/compare:
+    get:
+      tags: [documents]
+      summary: Compare two versions of a document
+      description: |
+        Paragraph-level diff of the normalized text (volatile values such as clock times and
+        "5 minutes ago" are masked, so they never show as changes), plus title, metadata,
+        structured-data and link changes. Long unchanged runs are collapsed to their count; at
+        most 200 hunks. `409 content_deleted` when a version's content went with its job.
+      operationId: compareDocumentVersions
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: to, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Differences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document_id, from, to, diff]
+                properties:
+                  document_id: { type: string, format: uuid }
+                  from: { type: integer }
+                  to: { type: integer }
+                  diff:
+                    type: object
+                    properties:
+                      title: { type: array, nullable: true, items: { type: string, nullable: true } }
+                      unchanged: { type: boolean }
+                      text:
+                        type: object
+                        properties:
+                          paragraphs_added: { type: integer }
+                          paragraphs_removed: { type: integer }
+                          truncated: { type: boolean }
+                          hunks:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                op: { type: string, enum: [equal, delete, insert] }
+                                from_start: { type: integer }
+                                to_start: { type: integer }
+                                count: { type: integer }
+                                paragraphs: { type: array, items: { type: string } }
+                      metadata: { $ref: "#/components/schemas/KeyedDiff" }
+                      structured: { $ref: "#/components/schemas/KeyedDiff" }
+                      metadata_changes: { type: array, items: { type: object } }
+                      structured_changes: { type: array, items: { type: object } }
+                      links:
+                        type: object
+                        properties:
+                          added: { type: array, items: { type: string } }
+                          removed: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   /v1/auth/login:
     post:
       tags: [auth]
@@ -1185,6 +1301,11 @@ components:
               error: { type: object, nullable: true }
               result_href: { type: string, nullable: true }
               artifacts: { type: array, items: { type: object } }
+              document_id: { type: string, format: uuid, nullable: true }
+              version: { type: integer, nullable: true }
+              change_kind: { type: string, nullable: true, enum: [first, changed, unchanged, reused, null] }
+              reused_from_source_id: { type: string, format: uuid, nullable: true }
+              joined_source_id: { type: string, format: uuid, nullable: true }
     ExtractionRequest:
       type: object
       additionalProperties: false
@@ -1205,6 +1326,13 @@ components:
         ai:
           allOf: [{ $ref: "#/components/schemas/AIRequest" }]
           description: Optional AI features to run on each source once it is extracted (Phase 9).
+        refresh:
+          type: boolean
+          default: false
+          description: |
+            Phase 10. By default a URL whose document was fetched within EXTRACTION_FRESHNESS_S
+            (1 hour) reuses that result, and one being extracted right now joins that extraction.
+            true always fetches; a new version is still created only if the content changed.
     AIRequest:
       type: object
       additionalProperties: false
@@ -1298,6 +1426,49 @@ components:
         next_attempt_at: { type: string, format: date-time, nullable: true, description: Set while queued }
         created_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time, nullable: true }
+    Document:
+      type: object
+      properties:
+        document_id: { type: string, format: uuid }
+        canonical_url: { type: string }
+        profile: { type: string }
+        render: { type: string }
+        ocr: { type: boolean }
+        config_version: { type: string }
+        latest_version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_checked_at: { type: string, format: date-time, nullable: true, description: Last time the page was actually fetched }
+    DocumentVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        normalized_hash: { type: string, description: SHA-256 of the normalized content (what "the same content" means) }
+        raw_hash: { type: string, description: SHA-256 of the bytes as fetched }
+        extracted_at: { type: string, format: date-time }
+        connector_name: { type: string }
+        connector_version: { type: string }
+        config_version: { type: string }
+        normalizer_version: { type: string }
+        change_kind: { type: string, enum: [first, changed] }
+        change_summary:
+          type: object
+          description: |
+            Against the previous version: title_changed; text {paragraphs_added, paragraphs_removed,
+            paragraphs_changed, similarity}; metadata and structured {added, removed, changed,
+            examples}; links {added, removed, examples}. {previous_available: false} when the
+            previous version's content was deleted.
+        checks: { type: integer, description: Extractions that found exactly this content }
+        last_checked_at: { type: string, format: date-time }
+        source_id: { type: string, format: uuid, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        content_available: { type: boolean }
+    KeyedDiff:
+      type: object
+      properties:
+        added: { type: integer }
+        removed: { type: integer }
+        changed: { type: integer }
     ExtractionJob:
       type: object
       required: [job_id, status, profile, render, options, source_count, succeeded_count, failed_count, created_at, updated_at, completed_at]
@@ -1328,7 +1499,10 @@ components:
         position: { type: integer }
         url: { type: string }
         normalized_url: { type: string }
-        status: { type: string, enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed, cancelled] }
+        status:
+          type: string
+          enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed, cancelled, waiting]
+          description: "`waiting` (Phase 10): joined to an in-flight extraction of the same document; finishes with it."
         attempts: { type: integer }
         max_attempts: { type: integer }
         source_type: { type: string, nullable: true }
@@ -1344,6 +1518,22 @@ components:
         next_attempt_at: { type: string, format: date-time, nullable: true }
         completed_at: { type: string, format: date-time, nullable: true }
         result_available: { type: boolean }
+        document_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Phase 10 document (owner + canonical URL + profile + configuration); null for sources created before Phase 10.
+        version: { type: integer, nullable: true, description: Content version of the document this source produced or reused }
+        change_kind:
+          type: string
+          nullable: true
+          enum: [first, changed, unchanged, reused, null]
+          description: |
+            first: the document's first version. changed: new content (a new version). unchanged:
+            fetched again, same normalized content (no new version). reused: not fetched; the result
+            of a fresh or concurrent extraction of the same document was shared.
+        reused_from_source_id: { type: string, format: uuid, nullable: true }
+        joined_source_id: { type: string, format: uuid, nullable: true }
     ExtractionResult:
       type: object
       description: |

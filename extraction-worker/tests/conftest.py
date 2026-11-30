@@ -86,6 +86,7 @@ class FakeDB:
         self.attempts: dict[tuple[str, int], AttemptFields] = {}
         self.results: dict[str, tuple[int, ResultFields]] = {}
         self.fail_persist: BaseException | None = None
+        self.followers: dict[str, list[dict[str, Any]]] = {}  # leader source -> completed followers
 
     def add_source(self, source_id: str, max_attempts: int = 3, status: str = "queued", attempts: int = 0) -> None:
         self.sources[source_id] = {
@@ -151,6 +152,9 @@ class FakeDB:
         )
         self.attempts.setdefault((source_id, attempt), a)
         return "running" if retry_at else "failed"
+
+    def completed_followers(self, leader_id: str) -> list[dict[str, Any]]:
+        return list(self.followers.get(leader_id, []))
 
     def load_outcome(self, source_id: str, attempt: int) -> dict[str, Any] | None:
         s = self.sources[source_id]

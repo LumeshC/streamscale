@@ -252,3 +252,50 @@ def test_success_persists_search_text(site: Site, harness: Harness) -> None:
     _, fields = harness.db.results[doc["source_id"]]
     assert fields.search_text.startswith("Rivers Rise After Record Rain")
     assert "Record rainfall over the weekend" in fields.search_text
+
+
+def test_followers_get_processed_events_with_stable_ids(site: Site, harness: Harness) -> None:
+    """Phase 10: sources that joined this extraction finish with it; their
+    extraction.processed events are published too, with stable IDs on redelivery."""
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    follower = {
+        "source_id": "0a1b2c3d-0000-4000-8000-0000000000f1",
+        "job_id": "0a1b2c3d-0000-4000-8000-0000000000f2",
+        "status": "succeeded",
+        "normalized_url": URL,
+        "last_error_code": None,
+        "last_error_class": None,
+        "last_error_message": None,
+        "job_status": "succeeded",
+        "result_object_key": "extraction/v1/x/result.json",
+    }
+    harness.db.followers[doc["source_id"]] = [follower]
+    harness.worker.handle(incoming(doc))
+    processed = [json.loads(m[2]) for m in harness.producer.sent if m[0] == "extraction.processed"]
+    by_source = {p["source_id"]: p for p in processed}
+    assert set(by_source) == {doc["source_id"], follower["source_id"]}
+    f = by_source[follower["source_id"]]
+    assert (
+        f["job_id"] == follower["job_id"]
+        and f["final_status"] == "succeeded"
+        and f["result_ref"].endswith("result.json")
+    )
+
+    first_id = f["message_id"]
+    harness.producer.sent.clear()
+    harness.worker.handle(incoming(doc))  # redelivery
+    again = [json.loads(m[2]) for m in harness.producer.sent if json.loads(m[2])["source_id"] == follower["source_id"]]
+    assert [a["message_id"] for a in again] == [first_id]
+
+
+def test_success_stores_normalized_snapshot_and_hash(site: Site, harness: Harness) -> None:
+    site.add(URL, fixture_bytes("data.json"), headers={"content-type": "application/json"})
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    _, r = harness.db.results[doc["source_id"]]
+    assert r.normalized is not None and r.normalized["v"] == "normalizer/1"
+    assert r.normalized_hash is not None and r.normalized_hash.startswith("sha256:")
+    assert "headers" not in r.normalized["metadata"]

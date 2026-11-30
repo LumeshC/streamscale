@@ -58,6 +58,9 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/sources/{source_id}/result", Handler: r(h.getResult)},
 		{Method: http.MethodGet, Path: "/v1/extractions/{job_id}/sources/{source_id}/artifacts/{name}", Handler: r(h.getArtifact)},
 		{Method: http.MethodGet, Path: "/v1/search", Handler: r(h.search)},
+		{Method: http.MethodGet, Path: "/v1/documents", Handler: r(h.listDocuments)},
+		{Method: http.MethodGet, Path: "/v1/documents/{document_id}", Handler: r(h.getDocument)},
+		{Method: http.MethodGet, Path: "/v1/documents/{document_id}/compare", Handler: r(h.compareVersions)},
 	}
 }
 
@@ -99,6 +102,21 @@ type sourceView struct {
 	NextAttemptAt   *time.Time `json:"next_attempt_at"`
 	CompletedAt     *time.Time `json:"completed_at"`
 	ResultAvailable bool       `json:"result_available"`
+	versionView
+}
+
+// versionView is the Phase 10 document/version information of a source.
+type versionView struct {
+	DocumentID     *string `json:"document_id"`
+	Version        *int    `json:"version"`
+	ChangeKind     *string `json:"change_kind"` // first | changed | unchanged | reused
+	ReusedFrom     *string `json:"reused_from_source_id"`
+	JoinedSourceID *string `json:"joined_source_id"`
+}
+
+func viewVersion(s Source) versionView {
+	return versionView{DocumentID: s.DocumentID, Version: s.Version, ChangeKind: s.ChangeKind,
+		ReusedFrom: s.ReusedFrom, JoinedSourceID: s.JoinedSource}
 }
 
 type jobView struct {
@@ -127,7 +145,7 @@ func viewJob(j *Job, sources []Source) jobView {
 			sv := sourceView{SourceID: s.ID, Position: s.Position, URL: s.SubmittedURL, NormalizedURL: s.NormalizedURL,
 				Status: s.Status, Attempts: s.Attempts, MaxAttempts: s.MaxAttempts, SourceType: s.SourceType,
 				ContentType: s.ContentType, FinalURL: s.FinalURL, NextAttemptAt: s.NextAttemptAt,
-				CompletedAt: s.CompletedAt, ResultAvailable: s.HasResult}
+				CompletedAt: s.CompletedAt, ResultAvailable: s.HasResult, versionView: viewVersion(s)}
 			if s.LastErrorCode != nil {
 				sv.LastError = &errorView{Code: *s.LastErrorCode, Class: s.LastErrorClass, Message: s.LastErrorMessage}
 			}

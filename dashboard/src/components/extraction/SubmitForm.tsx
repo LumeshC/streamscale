@@ -16,6 +16,7 @@ export function SubmitForm() {
   const [profile, setProfile] = useState<Profile>("auto");
   const [render, setRender] = useState<RenderMode>("auto");
   const [ocr, setOcr] = useState(false);
+  const [refresh, setRefresh] = useState(false);
   const [ai, setAi] = useState(emptyChoices);
   const [problems, setProblems] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
@@ -53,7 +54,14 @@ export function SubmitForm() {
     setProblems([]);
     setBusy(true);
     try {
-      const job = await api.submit({ urls, profile, render, options: { ocr }, ...(aiRequest ? { ai: aiRequest } : {}) });
+      const job = await api.submit({
+        urls,
+        profile,
+        render,
+        options: { ocr },
+        ...(aiRequest ? { ai: aiRequest } : {}),
+        ...(refresh ? { refresh: true } : {}),
+      });
       navigate(`/extractions/${job.job_id}`);
     } catch (err) {
       const ae = err instanceof ApiError ? err : null;
@@ -147,6 +155,9 @@ export function SubmitForm() {
         </div>
         <label className="check">
           <input type="checkbox" checked={ocr} onChange={(e) => setOcr(e.target.checked)} /> OCR images
+        </label>
+        <label className="check" title="Without this, a page fetched in the last hour is reused">
+          <input type="checkbox" checked={refresh} onChange={(e) => setRefresh(e.target.checked)} /> Fetch again
         </label>
       </div>
       <AIChoices value={ai} onChange={setAi} idPrefix="submit" />

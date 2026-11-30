@@ -37,7 +37,7 @@ type SourceSummary struct {
 }
 
 func (p *Postgres) ResultSummaries(ctx context.Context, owner, jobID string) ([]SourceSummary, error) {
-	rows, err := p.pool.Query(ctx, `SELECT `+sourceColumns+`,
+	rows, err := p.pool.Query(ctx, `SELECT `+sourceColumns+`, `+sourceVersionColumns+`,
 			r.title, left(r.text_excerpt, 500), COALESCE(r.text_length, 0), COALESCE(r.link_count, 0),
 			COALESCE(jsonb_array_length(r.warnings), 0), r.attempt, r.connector_name,
 			r.raw_object_key, r.result_object_key, r.text_object_key, r.structured_object_key
@@ -57,7 +57,7 @@ func (p *Postgres) ResultSummaries(ctx context.Context, owner, jobID string) ([]
 		if err := rows.Scan(&s.ID, &s.JobID, &s.Position, &s.SubmittedURL, &s.NormalizedURL, &s.Status,
 			&s.Attempts, &s.MaxAttempts, &s.SourceType, &s.ContentType, &s.FinalURL, &s.LastErrorCode,
 			&s.LastErrorClass, &s.LastErrorMessage, &s.NextAttemptAt, &s.CompletedAt, &s.HasResult,
-			&s.CreatedAt, &s.UpdatedAt,
+			&s.CreatedAt, &s.UpdatedAt, &s.DocumentID, &s.Version, &s.ChangeKind, &s.ReusedFrom, &s.JoinedSource,
 			&ss.Title, &ss.TextExcerpt, &ss.TextLength, &ss.LinkCount, &ss.WarningsCount, &ss.ResultAttempt,
 			&ss.ConnectorName, &ss.RawObjectKey, &ss.ResultObjectKey, &ss.TextObjectKey, &ss.StructObjectKey); err != nil {
 			return nil, err
@@ -180,9 +180,10 @@ func (p *Postgres) RequestDelete(ctx context.Context, owner, jobID string, at ti
 }
 
 // SweepDeleted purges jobs marked deleting once no source holds a live lease:
-// stored objects, then rows (cascade), then objects again for late writes.
-func (p *Postgres) SweepDeleted(ctx context.Context, limit int,
-	deleteObjects func(ctx context.Context, prefix string) error) (int, error) {
+// stored objects, then rows (cascade), then objects again for late writes. Objects still
+// referenced by another job's result (a reused or joined source shares them, Phase 10) are
+// kept; they go when the last job referencing them is purged.
+func (p *Postgres) SweepDeleted(ctx context.Context, limit int, deleteObjects ObjectDeleter) (int, error) {
 	rows, err := p.pool.Query(ctx, `SELECT j.job_id::text FROM extraction_jobs j
 		WHERE j.status = 'deleting'
 		  AND NOT EXISTS (SELECT 1 FROM extraction_sources s
@@ -205,21 +206,118 @@ func (p *Postgres) SweepDeleted(ctx context.Context, limit int,
 	for _, id := range ids {
 		prefix := "extraction/v1/" + id + "/"
 		if deleteObjects != nil {
-			if err := deleteObjects(ctx, prefix); err != nil {
+			own, shared, err := p.objectRefs(ctx, id, prefix)
+			if err != nil {
+				return purged, err
+			}
+			if err := deleteObjects(ctx, prefix, own, shared); err != nil {
 				return purged, fmt.Errorf("delete objects %s: %w", id, err)
 			}
-		}
-		if _, err := p.pool.Exec(ctx, `DELETE FROM extraction_jobs WHERE job_id = $1 AND status = 'deleting'`, id); err != nil {
-			return purged, err
-		}
-		if deleteObjects != nil {
-			if err := deleteObjects(ctx, prefix); err != nil {
+			if _, err := p.pool.Exec(ctx, `DELETE FROM extraction_jobs WHERE job_id = $1 AND status = 'deleting'`, id); err != nil {
+				return purged, err
+			}
+			// Second pass for late writes, still keeping what other jobs reference.
+			_, shared, err = p.objectRefs(ctx, id, prefix)
+			if err != nil {
+				return purged, err
+			}
+			if err := deleteObjects(ctx, prefix, nil, shared); err != nil {
 				return purged, fmt.Errorf("delete objects (second pass) %s: %w", id, err)
 			}
+		} else if _, err := p.pool.Exec(ctx, `DELETE FROM extraction_jobs WHERE job_id = $1 AND status = 'deleting'`, id); err != nil {
+			return purged, err
 		}
 		purged++
 	}
 	return purged, nil
+}
+
+// objectRefs returns the object keys this job's results reference (in any prefix) and the
+// keys (this job's or under its prefix) that results of other jobs still reference.
+func (p *Postgres) objectRefs(ctx context.Context, jobID, prefix string) (own []string, shared map[string]bool, err error) {
+	rows, err := p.pool.Query(ctx, `SELECT DISTINCT k FROM extraction_results r,
+			unnest(ARRAY[r.raw_object_key, r.result_object_key, r.text_object_key, r.structured_object_key]) AS k
+		WHERE r.job_id = $1 AND k IS NOT NULL`, jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	own, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = p.pool.Query(ctx, `SELECT DISTINCT k FROM extraction_results r,
+			unnest(ARRAY[r.raw_object_key, r.result_object_key, r.text_object_key, r.structured_object_key]) AS k
+		WHERE r.job_id <> $1 AND k IS NOT NULL AND (k = ANY($2::text[]) OR left(k, length($3)) = $3)`,
+		jobID, own, prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	keep, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, nil, err
+	}
+	shared = make(map[string]bool, len(keep))
+	for _, k := range keep {
+		shared[k] = true
+	}
+	return own, shared, nil
+}
+
+// SweepFollowers recovers sources waiting for another extraction (Phase 10): if the leader
+// already finished (the follower was created just after the leader's completion step), the
+// follower is completed from it; if the leader is gone or its job is being deleted, the
+// follower is released to fetch on its own (the pending-dispatch sweep sends it).
+func (p *Postgres) SweepFollowers(ctx context.Context, grace time.Duration) ([]FollowerDone, int, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `SELECT DISTINCT f.joined_source_id::text FROM extraction_sources f
+		JOIN extraction_sources l ON l.source_id = f.joined_source_id
+		WHERE f.status = 'waiting' AND l.status IN ('succeeded', 'failed')
+		  AND f.updated_at < now() - make_interval(secs => $1)`, grace.Seconds())
+	if err != nil {
+		return nil, 0, err
+	}
+	leaders, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, 0, err
+	}
+	var done []FollowerDone
+	for _, l := range leaders {
+		rows, err := tx.Query(ctx, `SELECT c.follower_id::text, c.follower_job::text, c.follower_status = 'succeeded',
+				j.ai_options IS NOT NULL
+			FROM extraction_complete_followers($1) c JOIN extraction_jobs j ON j.job_id = c.follower_job`, l)
+		if err != nil {
+			return nil, 0, err
+		}
+		got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (FollowerDone, error) {
+			var f FollowerDone
+			return f, r.Scan(&f.SourceID, &f.JobID, &f.Succeeded, &f.JobHasAI)
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		done = append(done, got...)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE extraction_sources f
+		   SET status = 'pending_dispatch', joined_source_id = NULL,
+		       updated_at = now() - make_interval(secs => $1 * 2)
+		  FROM extraction_jobs fj
+		 WHERE f.status = 'waiting' AND fj.job_id = f.job_id AND fj.status <> 'deleting'
+		   AND f.updated_at < now() - make_interval(secs => $1)
+		   AND NOT EXISTS (SELECT 1 FROM extraction_sources l JOIN extraction_jobs lj ON lj.job_id = l.job_id
+		                   WHERE l.source_id = f.joined_source_id AND lj.status <> 'deleting'
+		                     AND l.status IN ('pending_dispatch', 'queued', 'running', 'retry_scheduled'))`,
+		grace.Seconds())
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, err
+	}
+	return done, int(tag.RowsAffected()), nil
 }
 
 // SearchQuery is a validated search request.

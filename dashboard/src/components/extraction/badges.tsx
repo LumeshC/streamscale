@@ -17,7 +17,23 @@ const LABELS: Record<string, string> = {
   partially_succeeded: "Partly succeeded",
   pending_dispatch: "Waiting to dispatch",
   retry_scheduled: "Retry scheduled",
+  waiting: "Joined",
 };
+
+const CHANGE_LABEL: Record<string, string> = {
+  first: "first version",
+  changed: "changed",
+  unchanged: "unchanged",
+  reused: "reused",
+};
+
+/** "v3 · changed" for a source with version information, else null. */
+export function versionLabel(s: { version?: number | null; change_kind?: string | null }): string | null {
+  if (s.version == null && !s.change_kind) return null;
+  const v = s.version != null ? `v${s.version}` : "";
+  const k = s.change_kind ? (CHANGE_LABEL[s.change_kind] ?? s.change_kind) : "";
+  return [v, k].filter(Boolean).join(" · ");
+}
 
 export function statusLabel(s: string): string {
   return LABELS[s] ?? humanize(s);

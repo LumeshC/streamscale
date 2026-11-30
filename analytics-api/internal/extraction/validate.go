@@ -33,6 +33,7 @@ type SubmitRequest struct {
 	Render  *string               `json:"render"`
 	Options *SubmitOptions        `json:"options"`
 	AI      *intelligence.Request `json:"ai"`
+	Refresh *bool                 `json:"refresh"` // Phase 10: fetch even if a fresh result exists
 }
 
 // SubmitOptions are per-job connector options.
@@ -48,6 +49,7 @@ type Submission struct {
 	RenderMode     string
 	Options        contract.Options
 	AI             *intelcontract.Options // optional Phase 9 AI features
+	Refresh        bool                   // Phase 10: always fetch (no reuse, no joining)
 	IdempotencyKey string
 	RequestHash    string
 }
@@ -105,6 +107,9 @@ func ParseSubmission(r *http.Request, policy netguard.Policy, maxURLs int) (*Sub
 	if req.Options != nil && req.Options.OCR != nil {
 		s.Options.OCR = *req.Options.OCR
 	}
+	if req.Refresh != nil {
+		s.Refresh = *req.Refresh
+	}
 	if req.AI != nil {
 		ai, aiErrs := intelligence.Parse(req.AI, "ai.")
 		errs = append(errs, aiErrs...)
@@ -150,7 +155,8 @@ func requestHash(s *Submission) string {
 		Render  string                 `json:"render"`
 		Options contract.Options       `json:"options"`
 		AI      *intelcontract.Options `json:"ai,omitempty"`
-	}{s.NormalizedURLs, s.Profile, s.RenderMode, s.Options, s.AI})
+		Refresh bool                   `json:"refresh,omitempty"`
+	}{s.NormalizedURLs, s.Profile, s.RenderMode, s.Options, s.AI, s.Refresh})
 	sum := sha256.Sum256(canon)
 	return hex.EncodeToString(sum[:])
 }

@@ -5,7 +5,7 @@ import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { JobAICard } from "../components/extraction/ai";
-import { JobStatusBadge, SourceStatusBadge, typeLabel } from "../components/extraction/badges";
+import { JobStatusBadge, SourceStatusBadge, typeLabel, versionLabel } from "../components/extraction/badges";
 import { ErrorState, LoadingState } from "../components/States";
 import { backoffDelay, useResource } from "../hooks/useResource";
 import { formatDateTime, humanize } from "../lib/format";
@@ -175,7 +175,24 @@ export function JobPage({ jobId }: { jobId: string }) {
                   </div>
                 ),
               },
-              { key: "status", header: "Status", render: (s) => <SourceStatusBadge status={s.status} /> },
+              {
+                key: "status",
+                header: "Status",
+                render: (s) => (
+                  <div className="url-cell">
+                    <SourceStatusBadge status={s.status} />
+                    {versionLabel(s) ? (
+                      s.document_id ? (
+                        <Link to={`/documents/${s.document_id}`}>
+                          <small>{versionLabel(s)}</small>
+                        </Link>
+                      ) : (
+                        <small>{versionLabel(s)}</small>
+                      )
+                    ) : null}
+                  </div>
+                ),
+              },
               { key: "type", header: "Type", render: (s) => typeLabel(s.source_type) },
               { key: "attempts", header: "Attempts", numeric: true, render: (s) => s.attempts },
               {

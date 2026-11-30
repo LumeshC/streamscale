@@ -52,6 +52,8 @@ const (
 	SourceRetryScheduled  = "retry_scheduled"
 	SourceSucceeded       = "succeeded"
 	SourceFailed          = "failed"
+	SourceCancelled       = "cancelled" // Phase 8: job being deleted
+	SourceWaiting         = "waiting"   // Phase 10: joined to an in-flight extraction of the same document
 )
 
 // Job statuses.

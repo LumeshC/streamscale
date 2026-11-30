@@ -702,3 +702,15 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .ai-grid .check { align-items: flex-start; }
 .ai-grid .check input { margin-top: 2px; flex: none; }
 .ai-panel table.data td .evidence { min-width: 160px; }
+
+/* ---- Phase 10: versions ---- */
+.version-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; margin: 0 0 12px; }
+.hunks { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+.hunk { padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; display: flex; gap: 8px; }
+.hunk-mark { flex: none; width: 1ch; color: var(--ink-3); font-family: ui-monospace, monospace; }
+.hunk-insert { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.hunk-delete { background: color-mix(in srgb, var(--serious) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--serious) 60%, transparent); }
+.hunk-equal { color: var(--ink-2); }
+.hunk-skip { color: var(--ink-3); font-style: italic; justify-content: center; }
+.compare ins { text-decoration: none; background: color-mix(in srgb, var(--good) 14%, transparent); }
+.compare del { background: color-mix(in srgb, var(--serious) 14%, transparent); }

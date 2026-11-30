@@ -101,6 +101,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 		Settings: extraction.Settings{
 			MaxAttempts: ec.MaxAttempts, RetryBase: ec.RetryBase, RetryMax: ec.RetryMax,
 			SweepInterval: ec.SweepInterval, DispatchGrace: ec.DispatchGrace,
+			Freshness: ec.Freshness, ConfigVersion: ec.ConfigVersion,
 			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry, Completed: ec.Topics.Completed,
 				Failed: ec.Topics.Failed, Processed: ec.Topics.Processed, DLQ: ec.Topics.DLQ},
 		},

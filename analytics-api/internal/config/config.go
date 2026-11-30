@@ -90,6 +90,10 @@ type Extraction struct {
 	// Empty: mode=semantic returns 503.
 	AIEmbedURL     string
 	AIEmbedTimeout time.Duration
+
+	// Phase 10: reuse window for recent results and the configuration version.
+	Freshness     time.Duration
+	ConfigVersion string
 }
 
 // ExtractionTopics are the Kafka topic names (H1).
@@ -151,6 +155,8 @@ func Load() (Config, error) {
 		S3PathStyle:    envcfg.String("S3_FORCE_PATH_STYLE", "true") != "false",
 		AIEmbedURL:     envcfg.String("API_AI_EMBED_URL", ""),
 		AIEmbedTimeout: ms("API_AI_EMBED_TIMEOUT_MS", 20*time.Second),
+		Freshness:      time.Duration(envcfg.Int("EXTRACTION_FRESHNESS_S", 3600)) * time.Second,
+		ConfigVersion:  envcfg.String("EXTRACTION_CONFIG_VERSION", "extraction-config/1"),
 	}
 	if err := c.Extraction.validate(); err != nil {
 		return Config{}, err
@@ -204,6 +210,10 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("EXTRACTION_MAX_URL_LENGTH must be 32..2048")
 	case e.MaxAttempts < 1 || e.MaxAttempts > 10:
 		return fmt.Errorf("EXTRACTION_MAX_ATTEMPTS must be 1..10")
+	case e.Freshness < 0 || e.Freshness > 30*24*time.Hour:
+		return fmt.Errorf("EXTRACTION_FRESHNESS_S must be 0..2592000 (0 = always fetch)")
+	case e.ConfigVersion == "" || len(e.ConfigVersion) > 64:
+		return fmt.Errorf("EXTRACTION_CONFIG_VERSION must be 1..64 characters")
 	case e.RetryBase <= 0 || e.RetryMax < e.RetryBase:
 		return fmt.Errorf("EXTRACTION_RETRY_BASE_S/MAX_S invalid")
 	case e.SweepInterval <= 0 || e.DispatchGrace <= 0 || e.ArtifactTimeout <= 0:

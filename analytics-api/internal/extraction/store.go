@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
@@ -59,6 +60,17 @@ type Source struct {
 	HasResult        bool
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+
+	// Phase 10: document identity and versioning.
+	DocumentKey   string
+	CanonicalURL  string
+	ConfigVersion string
+	Refresh       bool
+	DocumentID    *string
+	Version       *int
+	ChangeKind    *string // first | changed | unchanged | reused
+	ReusedFrom    *string // the source whose result this one shares
+	JoinedSource  *string // the in-flight source this one waits for (status waiting)
 }
 
 // ResultRow is an extraction_results row.
@@ -116,7 +128,10 @@ type Store interface {
 	// CreateJob inserts a job and its sources (pending_dispatch). If the
 	// (api key, idempotency key) pair exists, it returns the existing job and
 	// created=false without inserting anything.
-	CreateJob(ctx context.Context, job Job, sources []Source) (existing *Job, created bool, err error)
+	// CreateJob stores the job and its sources. With freshness > 0, a source whose document
+	// was fetched within that window reuses the result; one whose document is being
+	// extracted joins that extraction (status waiting). It updates sources[i] in place.
+	CreateJob(ctx context.Context, job Job, sources []Source, freshness time.Duration) (existing *Job, created bool, err error)
 	MarkDispatched(ctx context.Context, sourceIDs []string, at time.Time) error
 	GetJob(ctx context.Context, owner, jobID string) (*Job, []Source, error)
 	ListJobs(ctx context.Context, owner string, f JobFilter, after *JobCursor, limit int) ([]Job, error)
@@ -176,7 +191,7 @@ func decodeAI(raw []byte) (*intelcontract.Options, error) {
 	return &o, nil
 }
 
-func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source) (*Job, bool, error) {
+func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source, freshness time.Duration) (*Job, bool, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return nil, false, err
@@ -219,20 +234,58 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source) (*J
 		return existing, false, nil
 	}
 
-	ids := make([]string, len(sources))
-	pos := make([]int32, len(sources))
-	subs := make([]string, len(sources))
-	norms := make([]string, len(sources))
+	if err := planSources(ctx, tx, job.Owner, sources, freshness); err != nil {
+		return nil, false, err
+	}
+	n := len(sources)
+	ids, subs, norms := make([]string, n), make([]string, n), make([]string, n)
+	pos := make([]int32, n)
+	statuses, keys, canons, cfgs := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	refresh := make([]bool, n)
+	joined := make([]*string, n)
 	for i, s := range sources {
 		ids[i], pos[i], subs[i], norms[i] = s.ID, int32(s.Position), s.SubmittedURL, s.NormalizedURL
+		statuses[i], keys[i], canons[i], cfgs[i], refresh[i] = s.Status, s.DocumentKey, s.CanonicalURL, s.ConfigVersion, s.Refresh
+		joined[i] = s.JoinedSource
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO extraction_sources (source_id, job_id, position, submitted_url, normalized_url,
-			status, max_attempts, created_at, updated_at)
-		SELECT u.id, $1, u.pos, u.sub, u.norm, 'pending_dispatch', $6, $7, $7
-		FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[]) AS u(id, pos, sub, norm)`,
-		job.ID, ids, pos, subs, norms, sources[0].MaxAttempts, job.CreatedAt); err != nil {
+			status, max_attempts, created_at, updated_at, document_key, canonical_url, config_version, refresh,
+			joined_source_id)
+		SELECT u.id, $1, u.pos, u.sub, u.norm, u.status, $6, $7, $7, NULLIF(u.dkey, ''), NULLIF(u.canon, ''),
+		       NULLIF(u.cfg, ''), u.refresh, u.joined
+		FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[], $8::text[], $9::text[], $10::text[], $11::text[],
+		            $12::bool[], $13::uuid[])
+		     AS u(id, pos, sub, norm, status, dkey, canon, cfg, refresh, joined)`,
+		job.ID, ids, pos, subs, norms, sources[0].MaxAttempts, job.CreatedAt, statuses, keys, canons, cfgs,
+		refresh, joined); err != nil {
 		return nil, false, fmt.Errorf("insert sources: %w", err)
+	}
+	reused := false
+	for i := range sources {
+		src := &sources[i]
+		if src.ReusedFrom == nil {
+			continue
+		}
+		reused = true
+		if _, err := tx.Exec(ctx, `SELECT extraction_copy_result($1, $2)`, *src.ReusedFrom, src.ID); err != nil {
+			return nil, false, fmt.Errorf("reuse result: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE extraction_sources t SET status = 'succeeded', source_type = f.source_type,
+				content_type = f.content_type, final_url = f.final_url, document_id = f.document_id,
+				version = f.version, change_kind = 'reused', reused_from_source_id = f.source_id,
+				completed_at = $3, updated_at = $3
+			FROM extraction_sources f WHERE t.source_id = $1 AND f.source_id = $2`,
+			src.ID, *src.ReusedFrom, job.CreatedAt); err != nil {
+			return nil, false, fmt.Errorf("mark reused: %w", err)
+		}
+		src.HasResult = true
+		src.CompletedAt = &job.CreatedAt
+	}
+	if reused || slices.ContainsFunc(sources, func(s Source) bool { return s.Status == contract.SourceWaiting }) {
+		if _, err := tx.Exec(ctx, `SELECT extraction_recompute_job($1)`, job.ID); err != nil {
+			return nil, false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, err
@@ -252,6 +305,19 @@ const sourceColumns = `s.source_id::text, s.job_id::text, s.position, s.submitte
 	s.last_error_class, s.last_error_message, s.next_attempt_at, s.completed_at,
 	EXISTS (SELECT 1 FROM extraction_results r WHERE r.source_id = s.source_id), s.created_at, s.updated_at`
 
+// sourceVersionColumns are read only by queries that scan with scanSourceFull.
+const sourceVersionColumns = `s.document_id::text, s.version, s.change_kind, s.reused_from_source_id::text,
+	s.joined_source_id::text`
+
+func scanSourceFull(row pgx.Row) (Source, error) {
+	var s Source
+	err := row.Scan(&s.ID, &s.JobID, &s.Position, &s.SubmittedURL, &s.NormalizedURL, &s.Status,
+		&s.Attempts, &s.MaxAttempts, &s.SourceType, &s.ContentType, &s.FinalURL, &s.LastErrorCode,
+		&s.LastErrorClass, &s.LastErrorMessage, &s.NextAttemptAt, &s.CompletedAt, &s.HasResult,
+		&s.CreatedAt, &s.UpdatedAt, &s.DocumentID, &s.Version, &s.ChangeKind, &s.ReusedFrom, &s.JoinedSource)
+	return s, err
+}
+
 func scanSource(row pgx.Row) (Source, error) {
 	var s Source
 	err := row.Scan(&s.ID, &s.JobID, &s.Position, &s.SubmittedURL, &s.NormalizedURL, &s.Status,
@@ -270,7 +336,7 @@ func (p *Postgres) GetJob(ctx context.Context, owner, jobID string) (*Job, []Sou
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := p.pool.Query(ctx, `SELECT `+sourceColumns+` FROM extraction_sources s
+	rows, err := p.pool.Query(ctx, `SELECT `+sourceColumns+`, `+sourceVersionColumns+` FROM extraction_sources s
 		WHERE s.job_id = $1 ORDER BY s.position`, jobID)
 	if err != nil {
 		return nil, nil, err
@@ -278,7 +344,7 @@ func (p *Postgres) GetJob(ctx context.Context, owner, jobID string) (*Job, []Sou
 	defer rows.Close()
 	var out []Source
 	for rows.Next() {
-		s, err := scanSource(rows)
+		s, err := scanSourceFull(rows)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -537,4 +603,75 @@ func scanPending(rows pgx.Rows) (PendingSource, error) {
 	_ = json.Unmarshal(opts, &j.Options)
 	j.AI, err = decodeAI(ai)
 	return ps, err
+}
+
+// planSources decides, per source, whether to fetch, reuse a fresh result or join an
+// in-flight extraction of the same document. Document keys are locked (sorted, so
+// concurrent submissions never deadlock) for the rest of the transaction, which makes
+// concurrent duplicate submissions see each other.
+func planSources(ctx context.Context, tx pgx.Tx, owner string, sources []Source, freshness time.Duration) error {
+	keys := make([]string, 0, len(sources))
+	for _, s := range sources {
+		if s.DocumentKey != "" {
+			keys = append(keys, s.DocumentKey)
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	for _, k := range keys {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 7420010))`, k); err != nil {
+			return fmt.Errorf("lock document: %w", err)
+		}
+	}
+	firstInJob := map[string]string{} // document key -> source fetching it in this submission
+	for i := range sources {
+		src := &sources[i]
+		src.Status = contract.SourcePendingDispatch
+		if src.DocumentKey == "" {
+			continue
+		}
+		if !src.Refresh && freshness > 0 {
+			var from string
+			err := tx.QueryRow(ctx, `SELECT s.source_id::text
+				FROM extraction_documents d
+				JOIN extraction_sources s ON s.document_id = d.document_id AND s.version = d.latest_version
+				JOIN extraction_jobs j ON j.job_id = s.job_id
+				WHERE d.owner = $1 AND d.document_key = $2
+				  AND d.last_checked_at > now() - make_interval(secs => $3)
+				  AND s.status = 'succeeded' AND j.status <> 'deleting'
+				  AND EXISTS (SELECT 1 FROM extraction_results r WHERE r.source_id = s.source_id)
+				ORDER BY s.completed_at DESC LIMIT 1`, owner, src.DocumentKey, freshness.Seconds()).Scan(&from)
+			if err == nil {
+				src.ReusedFrom = &from
+				src.Status = contract.SourceSucceeded
+				continue
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("find fresh result: %w", err)
+			}
+		}
+		if !src.Refresh {
+			if leader, ok := firstInJob[src.DocumentKey]; ok {
+				src.JoinedSource, src.Status = &leader, contract.SourceWaiting
+				continue
+			}
+			var leader string
+			err := tx.QueryRow(ctx, `SELECT s.source_id::text FROM extraction_sources s
+				JOIN extraction_jobs j ON j.job_id = s.job_id
+				WHERE s.document_key = $2 AND j.owner = $1 AND j.status <> 'deleting'
+				  AND s.status IN ('pending_dispatch', 'queued', 'running', 'retry_scheduled')
+				ORDER BY s.created_at LIMIT 1`, owner, src.DocumentKey).Scan(&leader)
+			if err == nil {
+				src.JoinedSource, src.Status = &leader, contract.SourceWaiting
+				continue
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("find in-flight extraction: %w", err)
+			}
+		}
+		if _, ok := firstInJob[src.DocumentKey]; !ok {
+			firstInJob[src.DocumentKey] = src.ID
+		}
+	}
+	return nil
 }

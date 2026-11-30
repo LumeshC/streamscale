@@ -11,13 +11,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from . import contract, sandbox
+from . import contract, normalize, sandbox
 from .classify import Classification, classify
 from .config import Config
 from .connectors import connector_for, extract_sandboxed
 from .connectors.base import ConnectorOutput, ExtractContext, Limits
 from .db import AttemptFields, ResultFields
-from .errors import TRANSIENT, ExtractionError, InfraError, LeaseLost
+from .errors import PERMANENT, TRANSIENT, ExtractionError, InfraError, LeaseLost
 from .fetch import FetchedPayload, Fetcher
 from .log import redact_url, sanitize
 from .render import RendererClient, needs_render
@@ -67,6 +67,7 @@ class Store(Protocol):
         final_url: str | None,
     ) -> str: ...
     def load_outcome(self, source_id: str, attempt: int) -> dict[str, Any] | None: ...
+    def completed_followers(self, leader_id: str) -> list[dict[str, Any]]: ...
 
 
 @dataclass
@@ -437,6 +438,7 @@ class Worker:
         self.store.put(keys["result"], json.dumps(result, ensure_ascii=False).encode(), "application/json")
 
         assert a.connector_name is not None and a.connector_version is not None
+        snap = normalize.snapshot(out.title, text, metadata, sd, [ln.url for ln in out.links])
         fields = ResultFields(
             status=status,
             source_type=source_type,
@@ -460,6 +462,8 @@ class Worker:
             final_url=p.final_url,
             links=[(ln.url, ln.text, ln.rel, ln.kind) for ln in out.links],
             search_text=search_text(out.title, text),
+            normalized=snap,
+            normalized_hash=normalize.snapshot_hash(snap),
         )
         self.db.persist_success(
             doc["source_id"], attempt, self.cfg.worker_id, fields, self._attempt_fields(msg, a, "succeeded")
@@ -512,8 +516,41 @@ class Worker:
         if st is None:
             return
         msgs = self.outcome_messages(doc, msg, attempt, st)
+        if st["status"] in ("succeeded", "failed"):
+            msgs += self.follower_messages(doc, attempt)
         if msgs:
             self.producer.send(msgs)
+
+    def follower_messages(self, doc: dict[str, Any], attempt: int) -> list[tuple[str, str, bytes, dict[str, str]]]:
+        """extraction.processed for sources that joined this one (Phase 10): they finished with
+        it, so consumers (AI enrichment) see them as processed too. Deterministic message IDs
+        make republishing on redelivery harmless."""
+        out: list[tuple[str, str, bytes, dict[str, str]]] = []
+        rid = doc.get("request_id")
+        for f in self.db.completed_followers(doc["source_id"]):
+            ok = f["status"] == "succeeded"
+            err = None
+            if not ok:
+                err = {
+                    "code": f["last_error_code"] or "internal",
+                    "class": f["last_error_class"] or PERMANENT,
+                    "message": (f["last_error_message"] or "")[:1024],
+                    "retryable": False,
+                }
+            body = {
+                **contract.envelope(contract.TYPE_SOURCE_PROCESSED, f["job_id"], f["source_id"], 1, rid),
+                "final_status": f["status"],
+                "result_ref": f"s3://{self.store.bucket}/{f['result_object_key']}" if ok else None,
+                "error": err,
+                "attempts": 1,
+                "job_status": f["job_status"],
+            }
+            contract.validate_message(self.cfg.contract_dir, body)
+            hdr = {"schema_version": "1", "message_type": body["message_type"]}
+            if rid:
+                hdr["request_id"] = rid
+            out.append((self.cfg.topics.processed, f["source_id"], contract.encode(body), hdr))
+        return out
 
     def outcome_messages(
         self, doc: dict[str, Any], msg: Incoming, attempt: int, st: dict[str, Any]

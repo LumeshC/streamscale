@@ -68,6 +68,7 @@ type xenv struct {
 	proxy    testcontainers.Container
 	fixtures testcontainers.Container
 	fixIP    string
+	fixURL   string // the fixture server from the test process (mapped port)
 	pgIP     string
 	// startWorker adds another worker replica to the consumer group.
 	startWorker func() testcontainers.Container
@@ -212,6 +213,11 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatalf("fixture server: %v", err)
 	}
 	term(fx)
+	fxHost, _ := fx.Host(ctx)
+	fxPort, err := fx.MappedPort(ctx, "80/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixIP := containerIP(t, ctx, fx, pub.Name)
 	pgIP := containerIP(t, ctx, pg, pub.Name)
 
@@ -354,6 +360,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := &extraction.Service{Store: extraction.NewPostgres(rw), Publisher: pub0, Objects: objects, Log: log,
 		Settings: extraction.Settings{MaxAttempts: 3, RetryBase: time.Second, RetryMax: 2 * time.Second,
+			Freshness: time.Hour, ConfigVersion: "extraction-config/1",
 			SweepInterval: time.Second, DispatchGrace: 2 * time.Second,
 			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
 				Failed: contract.TopicFailed, Processed: contract.TopicProcessed, DLQ: contract.TopicDLQ}}}
@@ -378,7 +385,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	t.Cleanup(srv.Close)
 
 	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
-		pgIP: pgIP, startWorker: startWorker, auth: authSvc, mc: mc}
+		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
+		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -877,6 +885,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 
 	phase8Subtests(t, ctx, e)
 	phase9Subtests(t, ctx, e)
+	phase10Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

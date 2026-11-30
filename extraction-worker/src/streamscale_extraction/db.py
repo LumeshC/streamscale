@@ -12,6 +12,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from . import normalize
 from .errors import InfraError, LeaseLost
 
 
@@ -46,6 +47,8 @@ class ResultFields:
     final_url: str
     links: list[tuple[str, str | None, str | None, str]]
     search_text: str = ""  # title + text, capped at SEARCH_TEXT_BYTES (Phase 8 full-text search)
+    normalized: dict[str, Any] | None = None  # Phase 10 snapshot (normalize.snapshot)
+    normalized_hash: str | None = None
 
 
 @dataclass
@@ -202,11 +205,11 @@ class DB:
                            source_type, content_type, profile, title, text_excerpt, text_length, structured_data,
                            metadata, warnings, link_count, content_hash, bytes_fetched, raw_object_key,
                            result_object_key, text_object_key, structured_object_key, connector_name,
-                           connector_version, extracted_at, search_text, search_tsv)
+                           connector_version, extracted_at, search_text, search_tsv, normalized_hash, normalized)
                        VALUES (%(s)s, %(j)s, %(a)s, 'extraction-result/1', %(status)s, %(st)s, %(ct)s, %(profile)s,
                            %(title)s, %(excerpt)s, %(tlen)s, %(sd)s, %(meta)s, %(warn)s, %(lc)s, %(hash)s, %(bytes)s,
                            %(raw)s, %(res)s, %(txt)s, %(sobj)s, %(cn)s, %(cv)s, %(at)s,
-                           %(search)s, to_tsvector('simple', %(search)s))
+                           %(search)s, to_tsvector('simple', %(search)s), %(nhash)s, %(norm)s)
                        ON CONFLICT (source_id) DO UPDATE SET
                            attempt = EXCLUDED.attempt, status = EXCLUDED.status, source_type = EXCLUDED.source_type,
                            content_type = EXCLUDED.content_type, profile = EXCLUDED.profile, title = EXCLUDED.title,
@@ -219,7 +222,8 @@ class DB:
                            structured_object_key = EXCLUDED.structured_object_key,
                            connector_name = EXCLUDED.connector_name, connector_version = EXCLUDED.connector_version,
                            extracted_at = EXCLUDED.extracted_at,
-                           search_text = EXCLUDED.search_text, search_tsv = EXCLUDED.search_tsv
+                           search_text = EXCLUDED.search_text, search_tsv = EXCLUDED.search_tsv,
+                           normalized_hash = EXCLUDED.normalized_hash, normalized = EXCLUDED.normalized
                        WHERE EXCLUDED.attempt >= extraction_results.attempt""",
                     {
                         "s": source_id,
@@ -246,6 +250,8 @@ class DB:
                         "cv": r.connector_version,
                         "at": r.extracted_at,
                         "search": r.search_text,
+                        "nhash": r.normalized_hash,
+                        "norm": json.dumps(r.normalized, ensure_ascii=False) if r.normalized is not None else None,
                     },
                 )
                 self._c().execute("DELETE FROM extracted_links WHERE source_id = %s", (source_id,))
@@ -256,7 +262,9 @@ class DB:
                                VALUES (%s, %s, %s, %s, %s, %s)""",
                             [(source_id, i, url, text, rel, kind) for i, (url, text, rel, kind) in enumerate(r.links)],
                         )
+                self._record_version(source_id, r)
                 row = self._c().execute("SELECT extraction_recompute_job(%s) AS s", (job_id,)).fetchone()
+                self._c().execute("SELECT * FROM extraction_complete_followers(%s)", (source_id,))
                 assert row is not None
                 status: str = row["s"]
                 return status
@@ -305,11 +313,114 @@ class DB:
                 )
                 self._insert_attempt(source_id, attempt, a)
                 row = self._c().execute("SELECT extraction_recompute_job(%s) AS s", (job_id,)).fetchone()
+                if retry_at is None:  # terminal: sources waiting for this one fail the same way
+                    self._c().execute("SELECT * FROM extraction_complete_followers(%s)", (source_id,))
                 assert row is not None
                 status: str = row["s"]
                 return status
         except LeaseLost:
             raise
+        except psycopg.Error as exc:
+            self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
+            raise InfraError("postgres", exc) from exc
+
+    def _record_version(self, source_id: str, r: ResultFields) -> None:
+        """Phase 10 versioning, inside the success transaction. A new version only when the
+        normalized content differs from the document's latest version; otherwise the latest
+        version records one more check. Sources created before Phase 10 have no document key."""
+        c = self._c()
+        src = c.execute(
+            """SELECT s.document_key, s.canonical_url, s.config_version, s.version, j.owner, j.profile,
+                      j.render_mode, coalesce((j.options->>'ocr')::boolean, false) AS ocr
+                 FROM extraction_sources s JOIN extraction_jobs j ON j.job_id = s.job_id
+                WHERE s.source_id = %s""",
+            (source_id,),
+        ).fetchone()
+        if src is None or not src["document_key"] or r.normalized_hash is None or src["version"] is not None:
+            return
+        doc = c.execute(
+            """INSERT INTO extraction_documents (document_id, owner, document_key, canonical_url, profile, render_mode,
+                                                ocr, config_version)
+               VALUES (gen_random_uuid(), %(o)s, %(k)s, %(u)s, %(p)s, %(rm)s, %(ocr)s, %(cv)s)
+               ON CONFLICT (owner, document_key) DO UPDATE SET updated_at = now()
+               RETURNING document_id::text AS document_id, latest_version""",
+            {
+                "o": src["owner"],
+                "k": src["document_key"],
+                "u": src["canonical_url"],
+                "p": src["profile"],
+                "rm": src["render_mode"],
+                "ocr": src["ocr"],
+                "cv": src["config_version"] or "",
+            },
+        ).fetchone()
+        assert doc is not None
+        doc_id, latest = doc["document_id"], int(doc["latest_version"])
+        prev = None
+        if latest:
+            prev = c.execute(
+                """SELECT v.normalized_hash, r.normalized FROM extraction_versions v
+                     LEFT JOIN extraction_results r ON r.source_id = v.source_id
+                    WHERE v.document_id = %s AND v.version = %s""",
+                (doc_id, latest),
+            ).fetchone()
+        if prev is not None and prev["normalized_hash"] == r.normalized_hash:
+            c.execute(
+                """UPDATE extraction_versions SET checks = checks + 1, last_checked_at = now()
+                    WHERE document_id = %s AND version = %s""",
+                (doc_id, latest),
+            )
+            version, kind = latest, "unchanged"
+        else:
+            version, kind = latest + 1, "first" if latest == 0 else "changed"
+            summary = (
+                normalize.change_summary(prev["normalized"] if prev else None, r.normalized or {}) if latest else {}
+            )
+            c.execute(
+                """INSERT INTO extraction_versions (document_id, version, source_id, normalized_hash, raw_hash,
+                          extracted_at, connector_name, connector_version, config_version, normalizer_version,
+                          change_kind, change_summary, last_checked_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())""",
+                (
+                    doc_id,
+                    version,
+                    source_id,
+                    r.normalized_hash,
+                    r.content_hash,
+                    r.extracted_at,
+                    r.connector_name,
+                    r.connector_version,
+                    src["config_version"] or "",
+                    normalize.NORMALIZER_VERSION,
+                    kind,
+                    json.dumps(summary),
+                ),
+            )
+            c.execute("UPDATE extraction_documents SET latest_version = %s WHERE document_id = %s", (version, doc_id))
+        c.execute("UPDATE extraction_documents SET last_checked_at = now() WHERE document_id = %s", (doc_id,))
+        c.execute(
+            "UPDATE extraction_sources SET document_id = %s, version = %s, change_kind = %s WHERE source_id = %s",
+            (doc_id, version, kind, source_id),
+        )
+
+    def completed_followers(self, leader_id: str) -> list[dict[str, Any]]:
+        """Sources that joined leader_id and were completed with it (for their outcome events)."""
+        try:
+            with self._tx():
+                return list(
+                    self._c()
+                    .execute(
+                        """SELECT s.source_id::text AS source_id, s.job_id::text AS job_id, s.status,
+                                  s.normalized_url, s.last_error_code, s.last_error_class, s.last_error_message,
+                                  j.status AS job_status, r.result_object_key
+                             FROM extraction_sources s
+                             JOIN extraction_jobs j ON j.job_id = s.job_id
+                             LEFT JOIN extraction_results r ON r.source_id = s.source_id
+                            WHERE s.joined_source_id = %s AND s.status IN ('succeeded', 'failed')""",
+                        (leader_id,),
+                    )
+                    .fetchall()
+                )
         except psycopg.Error as exc:
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc

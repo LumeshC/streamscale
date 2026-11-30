@@ -11,7 +11,19 @@ export type SourceStatus =
   | "retry_scheduled"
   | "succeeded"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "waiting";
+
+export type ChangeKind = "first" | "changed" | "unchanged" | "reused";
+
+/** Phase 10 document/version fields of a source. */
+export interface VersionInfo {
+  document_id?: string | null;
+  version?: number | null;
+  change_kind?: ChangeKind | null;
+  reused_from_source_id?: string | null;
+  joined_source_id?: string | null;
+}
 export type Profile = "auto" | "generic" | "news" | "ecommerce";
 export type RenderMode = "auto" | "never" | "always";
 
@@ -113,7 +125,7 @@ export interface SourceError {
   message: string | null;
 }
 
-export interface Source {
+export interface Source extends VersionInfo {
   source_id: string;
   position: number;
   url: string;
@@ -157,7 +169,7 @@ export interface Artifact {
   href: string;
 }
 
-export interface SourceSummary {
+export interface SourceSummary extends VersionInfo {
   source_id: string;
   position: number;
   url: string;
@@ -253,6 +265,72 @@ export interface SubmitRequest {
   render: RenderMode;
   options: { ocr: boolean };
   ai?: AIRequest;
+  refresh?: boolean;
+}
+
+export interface DocumentInfo {
+  document_id: string;
+  canonical_url: string;
+  profile: string;
+  render: string;
+  ocr: boolean;
+  config_version: string;
+  latest_version: number;
+  created_at: string;
+  updated_at: string;
+  last_checked_at: string | null;
+}
+
+export interface ChangeSummary {
+  previous_available?: boolean;
+  title_changed?: boolean;
+  text?: { paragraphs_added: number; paragraphs_removed: number; paragraphs_changed: number; similarity: number };
+  metadata?: { added: number; removed: number; changed: number };
+  structured?: { added: number; removed: number; changed: number };
+  links?: { added: number; removed: number };
+}
+
+export interface DocumentVersion {
+  version: number;
+  normalized_hash: string;
+  raw_hash: string;
+  extracted_at: string;
+  connector_name: string;
+  connector_version: string;
+  config_version: string;
+  normalizer_version: string;
+  change_kind: "first" | "changed";
+  change_summary: ChangeSummary;
+  checks: number;
+  last_checked_at: string;
+  source_id: string | null;
+  job_id: string | null;
+  content_available: boolean;
+}
+
+export interface Hunk {
+  op: "equal" | "delete" | "insert";
+  from_start: number;
+  to_start: number;
+  count: number;
+  paragraphs?: string[];
+}
+
+export interface KeyedChange {
+  key: string;
+  from: unknown;
+  to: unknown;
+}
+
+export interface VersionDiff {
+  title: [string | null, string | null] | null;
+  unchanged: boolean;
+  text: { paragraphs_added: number; paragraphs_removed: number; truncated: boolean; hunks: Hunk[] };
+  metadata: { added: number; removed: number; changed: number };
+  structured: { added: number; removed: number; changed: number };
+  metadata_changes?: KeyedChange[];
+  structured_changes?: KeyedChange[];
+  links: { added: string[]; removed: string[] };
 }
 
 /** Browser URL for an API href (artifact/export downloads ride the session cookie). */
@@ -294,6 +372,14 @@ export const api = {
       `/v1/extractions/${id}/ai`,
       { method: "POST", body },
     ),
+
+  getDocument: (id: string, signal?: AbortSignal) =>
+    request<{ document: DocumentInfo; versions: DocumentVersion[] }>(`/v1/documents/${id}`, { signal }),
+  compareVersions: (id: string, from: number, to: number, signal?: AbortSignal) =>
+    request<{ document_id: string; from: number; to: number; diff: VersionDiff }>(`/v1/documents/${id}/compare`, {
+      query: { from, to },
+      signal,
+    }),
 
   listKeys: (signal?: AbortSignal) => request<{ data: ApiKey[] }>("/v1/auth/keys", { signal }),
   createKey: (name: string) =>

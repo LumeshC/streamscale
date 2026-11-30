@@ -129,12 +129,46 @@ func main() {
 		fmt.Fprint(w, "<html><head><title>Flaky Fixture</title></head><body><p>Recovered after a retry: "+
 			"the glacier survey found thinning ice along the northern ridge.</p></body></html>")
 	})
+	// /evolving/{token} (Phase 10): the nth fetch of a path returns version n of a page.
+	// Fetches 1 and 2 differ only in a clock time and tracking parameters (normalized: the
+	// same content); fetch 3+ changes a paragraph, adds one, adds a link and changes the
+	// description. /fetches?path=… returns how often a path was fetched.
+	var evoMu sync.Mutex
+	evoCount := map[string]int{}
+	mux.HandleFunc("/evolving/", func(w http.ResponseWriter, r *http.Request) {
+		evoMu.Lock()
+		evoCount[r.URL.Path]++
+		n := evoCount[r.URL.Path]
+		evoMu.Unlock()
+		clock, src, desc := "10:31", "a", "A survey of coastal birds."
+		second := "<p>Terns arrived in April and nested on the gravel spit.</p>"
+		extra, link := "", ""
+		if n == 2 {
+			clock, src = "11:47", "b"
+		}
+		if n >= 3 {
+			clock, src, desc = "09:05", "c", "A survey of coastal birds, revised."
+			second = "<p>Terns arrived in May and nested on the dunes.</p>"
+			extra = "<p>A pair of ospreys was seen for the first time.</p>"
+			link = `<a href="/fixtures/news.html">Related news</a>`
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<html><head><title>Coastal Birds</title><meta name="description" content="%s"></head><body>`+
+			`<p>Updated %s UTC</p><p>The spring count covered twelve kilometres of shoreline.</p>%s%s`+
+			`<p><a href="/fixtures/article.html?utm_source=%s">Methods</a> %s</p></body></html>`,
+			desc, clock, second, extra, src, link)
+	})
+	mux.HandleFunc("/fetches", func(w http.ResponseWriter, r *http.Request) {
+		evoMu.Lock()
+		defer evoMu.Unlock()
+		fmt.Fprint(w, evoCount[r.URL.Query().Get("path")])
+	})
 	mux.HandleFunc("/hits", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, hits.Load())
 	})
 
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/hits" {
+		if r.URL.Path != "/hits" && r.URL.Path != "/fetches" {
 			hits.Add(1)
 		}
 		log.Printf("%s %s", r.Method, r.URL.Path)
