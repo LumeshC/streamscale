@@ -5,10 +5,12 @@ slows the extraction pipeline: it only inserts idempotent ai_runs rows and commi
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from . import contract, metrics
+from opentelemetry.trace import SpanKind
+
+from . import contract, metrics, tracing
 from .config import Config
 from .db import EnqueueTarget, NewRun
 from .features import SUPPORTED, identity
@@ -32,6 +34,7 @@ class Incoming:
     offset: int
     key: str | None
     value: bytes
+    headers: dict[str, str] = field(default_factory=dict)  # trace headers (Phase 11.3)
 
 
 def planned_runs(cfg: Config, provider: str, model: str, embed_model: str, options: dict[str, Any]) -> list[NewRun]:
@@ -67,6 +70,18 @@ class TriggerHandler:
 
     def handle(self, msg: Incoming) -> int:
         """Returns the number of runs queued. Raises InfraError (do not commit) on DB/Kafka failure."""
+        # Phase 11.3: continue the extraction's trace; queued runs store it (ai_runs.trace_parent).
+        with tracing.tracer().start_as_current_span(
+            "ai trigger",
+            context=tracing.extract_headers(msg.headers),
+            kind=SpanKind.CONSUMER,
+            attributes={"messaging.system": "kafka", "messaging.destination.name": msg.topic},
+        ) as span:
+            queued = self._handle(msg)
+            span.set_attribute("ai.runs_queued", queued)
+            return queued
+
+    def _handle(self, msg: Incoming) -> int:
         try:
             doc = contract.decode(self.cfg.contract_dir, msg.value)
         except contract.SchemaError as exc:

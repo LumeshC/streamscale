@@ -3,6 +3,9 @@ package consume
 import (
 	"context"
 	"errors"
+	"github.com/LumeshC/streamscale/pkg/obs"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"time"
 
@@ -165,7 +168,19 @@ func (p *Processor) summarize(ctx context.Context) {
 }
 
 // HandleMessage processes a single Kafka message. Exported for unit tests.
-func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) error {
+func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) (err error) {
+	// Phase 11.3: continue the producer's trace (the generator samples about 1 % of events).
+	ctx, span := obs.Tracer().Start(obs.ExtractKafka(ctx, &msg), "events process",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", p.topic),
+			attribute.Int("messaging.kafka.partition", msg.Partition)))
+	defer func() {
+		if err != nil {
+			obs.SpanError(span, "not_committed")
+		}
+		span.End()
+	}()
 	start := p.now()
 	p.metrics.read(p.topic, msg.Partition, msg.Offset, msg.HighWaterMark)
 	e, parseErr := decodeAndValidate(msg.Value)
@@ -226,7 +241,8 @@ func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) error 
 	now := p.now()
 	p.metrics.stored(e, string(outcome), now.Sub(start), now)
 	// One line per event only at DEBUG (Phase 11): at INFO this was ~1 GB of logs a week.
-	p.log.Debug("event processed",
+	span.SetAttributes(attribute.String("event.type", string(e.EventType)), attribute.String("event.outcome", string(outcome)))
+	p.log.DebugContext(ctx, "event processed",
 		"event_id", e.EventID,
 		"event_type", e.EventType,
 		"outcome", outcome,
@@ -251,7 +267,8 @@ func decodeAndValidate(payload []byte) (event.Event, error) {
 func (p *Processor) toDLQ(ctx context.Context, msg kafka.Message, eventID string, attempts int, err error,
 	start time.Time) error {
 	c := classify.Of(err)
-	p.log.Error("sending event to dlq",
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("event.outcome", "dlq"))
+	p.log.ErrorContext(ctx, "sending event to dlq",
 		"event_id", eventID,
 		"error_class", c.Class,
 		"error_code", c.Reason,

@@ -11,9 +11,10 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from opentelemetry.trace import SpanKind
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import metrics
+from . import metrics, tracing
 from .errors import AIError
 
 log = logging.getLogger("intelligence-worker")
@@ -67,8 +68,11 @@ def serve(
                 self._send(400, {"error": "bad_request", "message": "text must be 1-1000 characters"})
                 return
             mx = metrics.active()
+            ctx = tracing.extract_headers({k.lower(): v for k, v in self.headers.items()})
             try:
-                self._send(200, embed(text))
+                with tracing.tracer().start_as_current_span("ai embed query", context=ctx, kind=SpanKind.SERVER):
+                    result = embed(text)
+                self._send(200, result)
                 if mx is not None:
                     mx.embed.labels("ok").inc()
             except AIError as exc:

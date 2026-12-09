@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import tracing
+
 _RESERVED = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime"}
 
 
@@ -26,6 +28,7 @@ class JSONFormatter(logging.Formatter):
             "level": record.levelname.replace("WARNING", "WARN"),
             "msg": record.getMessage(),
             "service": self.service,
+            **tracing.ids(),  # trace_id, span_id of the current span (Phase 11.3)
         }
         for k, v in record.__dict__.items():
             if k not in _RESERVED and not k.startswith("_"):

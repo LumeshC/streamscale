@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from . import contract, metrics, normalize, sandbox
+from opentelemetry.trace import Span, SpanKind
+
+from . import contract, metrics, normalize, sandbox, tracing
 from .classify import Classification, classify
 from .config import Config
 from .connectors import connector_for, extract_sandboxed
@@ -91,6 +93,7 @@ class Incoming:
     offset: int
     key: str | None
     value: bytes
+    headers: dict[str, str] = field(default_factory=dict)  # trace headers (Phase 11.3)
 
 
 @dataclass
@@ -142,6 +145,25 @@ class Worker:
 
     def handle(self, msg: Incoming) -> None:
         """Process one message. Raises Delay (not due) or InfraError (do not commit)."""
+        # Phase 11.3: continue the trace of whoever published the message (the API request).
+        with tracing.tracer().start_as_current_span(
+            "extraction attempt",
+            context=tracing.extract_headers(msg.headers),
+            kind=SpanKind.CONSUMER,
+            attributes={"messaging.system": "kafka", "messaging.destination.name": msg.topic},
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span:
+            try:
+                self._handle(msg, span)
+            except Delay:
+                span.set_attribute("extraction.outcome", "delayed")
+                raise
+            except InfraError as exc:
+                tracing.error(span, f"infra_{exc.dependency}")
+                raise
+
+    def _handle(self, msg: Incoming, span: Span) -> None:
         doc = self._decode(msg)
         if doc is None:
             return
@@ -162,6 +184,7 @@ class Worker:
             )
             raise Delay(datetime.now(UTC) + timedelta(seconds=wait))
         source_id, attempt = doc["source_id"], int(doc["attempt"])
+        span.set_attributes({"job_id": doc["job_id"], "source_id": source_id, "extraction.attempt": attempt})
         claim = self.db.claim(source_id, attempt, self.cfg.worker_id, self.cfg.lease_s)
         if not claim.claimed:
             if claim.attempts == attempt and claim.status in ("succeeded", "failed", "retry_scheduled"):
@@ -192,6 +215,9 @@ class Worker:
             },
         )
         a = self._run(doc)
+        if a.error is not None:
+            tracing.error(span, a.error.code)
+        span.set_attribute("extraction.outcome", "failed" if a.error else "succeeded")
         mx = metrics.active()
         connector = a.classification.source_type if a.classification else None
         try:
@@ -330,7 +356,8 @@ class Worker:
     def _run(self, doc: dict[str, Any]) -> Attempt:
         a = Attempt(started=datetime.now(UTC))
         try:
-            a.payload = self._fetch_checked(doc["normalized_url"])
+            with tracing.tracer().start_as_current_span("extraction fetch"):
+                a.payload = self._fetch_checked(doc["normalized_url"])
             a.classification = classify(
                 a.payload.body,
                 a.payload.declared_content_type,

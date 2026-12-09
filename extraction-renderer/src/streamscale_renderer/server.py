@@ -10,8 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
+from opentelemetry.trace import SpanKind
 from prometheus_client import CONTENT_TYPE_LATEST
 
+from . import tracing
 from .browser import Job, Pool, RenderError
 from .config import Config
 from .metrics import Metrics
@@ -75,6 +77,14 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
                 return
             start = time.monotonic()
             host = ""
+            # Phase 11.3: the render joins the worker's attempt trace.
+            span_cm = tracing.tracer().start_as_current_span(
+                "render",
+                context=tracing.extract_headers({k.lower(): v for k, v in self.headers.items()}),
+                kind=SpanKind.SERVER,
+                record_exception=False,
+            )
+            span = span_cm.__enter__()
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0 or length > MAX_BODY:
@@ -99,7 +109,11 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
             took = time.monotonic() - start
             if metrics is not None:
                 metrics.rendered(outcome, took)
+            span.set_attribute("render.outcome", outcome)
+            if outcome != "ok":
+                tracing.error(span, outcome)
             log.info("render", extra={"outcome": outcome, "duration_ms": int(took * 1000), "host": host})
+            span_cm.__exit__(None, None, None)
 
         def log_message(self, *args: object) -> None:
             return

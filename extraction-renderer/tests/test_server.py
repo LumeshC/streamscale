@@ -148,3 +148,37 @@ def test_metrics(server: Any) -> None:
     assert "secret.example" not in body and "token" not in body
     m.rendered("something_new", 0.1)
     assert m.registry.get_sample_value("streamscale_render_total", {"outcome": "other"}) == 1
+
+
+def test_render_joins_the_callers_trace() -> None:
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exp = InMemorySpanExporter()
+    tp = TracerProvider()
+    tp.add_span_processor(SimpleSpanProcessor(exp))
+    trace.set_tracer_provider(tp)
+    srv = serve(FakePool(RenderError("render_timeout", "t", 504)), Config(listen_addr="127.0.0.1:0"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    req = urllib.request.Request(
+        base + "/render",
+        data=json.dumps({"url": "https://a.example/x?token=s"}).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        },
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(req, timeout=5)
+    finally:
+        srv.shutdown()
+    (span,) = [s for s in exp.get_finished_spans() if s.name == "render"]
+    assert format(span.context.trace_id, "032x") == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert span.attributes["render.outcome"] == "render_timeout"
+    assert span.status.status_code == trace.StatusCode.ERROR
+    assert all("token" not in str(v) for v in span.attributes.values())

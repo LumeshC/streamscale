@@ -17,6 +17,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from . import tracing
 from .errors import AIError, InfraError, LeaseLost, Usage
 from .providers.base import Chunk, Document
 
@@ -61,6 +62,7 @@ class ClaimedRun:
     model: str
     prompt_version: str
     options: dict[str, Any]
+    trace_parent: str | None = None  # W3C traceparent of the trace that queued the run (Phase 11.3)
 
 
 @dataclass(frozen=True)
@@ -91,8 +93,8 @@ class Terminal:
 
 
 _ENQUEUE_SQL = """INSERT INTO ai_runs (run_id, job_id, source_id, owner, feature, config_hash, content_hash,
-                                    max_attempts, provider, model, prompt_version, options)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                    max_attempts, provider, model, prompt_version, options, trace_parent)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (source_id, feature, config_hash, content_hash) DO """
 # Triggered by extraction.processed: an existing run (in any state) is left alone.
 _ENQUEUE = _ENQUEUE_SQL + "NOTHING RETURNING run_id"
@@ -101,6 +103,7 @@ _ENQUEUE_RESET = (
     _ENQUEUE_SQL
     + """UPDATE
        SET status = 'queued', attempts = 0, next_attempt_at = now(), updated_at = now(), error_code = NULL,
+           trace_parent = EXCLUDED.trace_parent,
            error_class = NULL, error_message = NULL, max_attempts = EXCLUDED.max_attempts, completed_at = NULL
      WHERE ai_runs.status = 'failed'
  RETURNING run_id"""
@@ -113,7 +116,7 @@ _CLAIM = """UPDATE ai_runs SET status = 'running', attempts = attempts + 1, leas
                               ORDER BY next_attempt_at, created_at
                               LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING run_id::text, job_id::text, source_id::text, owner, feature, config_hash, content_hash, attempts,
-                   max_attempts, provider, model, prompt_version, options"""
+                   max_attempts, provider, model, prompt_version, options, trace_parent"""
 
 # {sets} is one of the fixed fragments passed by succeed/fail/skip (never user input).
 _FINISH = sql.SQL(
@@ -215,6 +218,7 @@ class DB:
                         r.model,
                         r.prompt_version,
                         Jsonb(r.options),
+                        tracing.current_traceparent(),
                     ),
                 )
                 n += cur.rowcount

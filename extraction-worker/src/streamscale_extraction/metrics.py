@@ -9,9 +9,11 @@ from contextlib import contextmanager
 from functools import wraps
 from typing import Any, TypeVar
 
+from opentelemetry.trace import SpanKind
 from prometheus_client import REGISTRY as DEFAULT_REGISTRY
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
+from . import tracing
 from .errors import known_codes
 
 NS = "streamscale"
@@ -132,7 +134,10 @@ class Metrics:
     def stage(self, connector: str | None, stage: str) -> Iterator[None]:
         t0 = time.monotonic()
         try:
-            yield
+            with tracing.tracer().start_as_current_span(f"extraction {stage}") as span:
+                if connector:
+                    span.set_attribute("extraction.connector", bounded(connector, CONNECTORS))
+                yield
         finally:
             self.duration.labels(bounded(connector, CONNECTORS) if connector else "none", stage).observe(
                 time.monotonic() - t0
@@ -167,12 +172,16 @@ def timed_db(metrics: Callable[[], Metrics | None], name: str) -> Callable[[F], 
                 return fn(*args, **kwargs)
             t0 = time.monotonic()
             outcome = "error"
-            try:
-                out = fn(*args, **kwargs)
-                outcome = "ok"
-                return out
-            finally:
-                m.db.labels(name, outcome).observe(time.monotonic() - t0)
+            # A child span inside a sampled trace (operation name only, never SQL or values).
+            with tracing.tracer().start_as_current_span(
+                f"db {name}", kind=SpanKind.CLIENT, attributes={"db.system": "postgresql", "db.operation.name": name}
+            ):
+                try:
+                    out = fn(*args, **kwargs)
+                    outcome = "ok"
+                    return out
+                finally:
+                    m.db.labels(name, outcome).observe(time.monotonic() - t0)
 
         return wrapper  # type: ignore[return-value]
 

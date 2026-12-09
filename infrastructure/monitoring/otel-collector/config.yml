@@ -1,0 +1,43 @@
+# Phase 11.3: OpenTelemetry Collector. Services send OTLP/HTTP (port 4318); spans are
+# batched and forwarded to Tempo. Its own metrics are scraped by Prometheus (:8888).
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 150
+    spike_limit_mib: 40
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+  # Defence in depth: never keep request URLs with query strings if a library adds them.
+  attributes/redact:
+    actions:
+      - key: url.full
+        action: delete
+      - key: url.query
+        action: delete
+      - key: http.url
+        action: delete
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+service:
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [otlp/tempo]

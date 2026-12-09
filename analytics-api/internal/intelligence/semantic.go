@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"io"
 	"net/http"
 	"strconv"
@@ -54,6 +55,7 @@ func (c *EmbedClient) EmbedQuery(ctx context.Context, text string) (*QueryVector
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	obs.InjectHTTP(ctx, req) // Phase 11.3: the embed call joins the search request's trace
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrEmbedUnavailable, err)

@@ -7,7 +7,7 @@ from typing import Any
 
 from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 
-from . import metrics
+from . import metrics, tracing
 from .errors import InfraError
 
 log = logging.getLogger("extraction-worker.kafka")
@@ -55,11 +55,12 @@ class OutboundProducer:
 
         try:
             for topic, key, value, headers in messages:
+                hdrs = tracing.inject(dict(headers))  # Phase 11.3: outcome events stay in the trace
                 self._p.produce(
                     topic,
                     key=key.encode(),
                     value=value,
-                    headers=[(k, v.encode()) for k, v in headers.items()],
+                    headers=[(k, v.encode()) for k, v in hdrs.items()],
                     on_delivery=cb,
                 )
             remaining = self._p.flush(20)

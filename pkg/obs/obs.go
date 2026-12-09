@@ -18,6 +18,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Namespace prefixes every StreamScale metric.
@@ -122,6 +124,7 @@ func (m *HTTPMetrics) Wrap(next http.Handler) http.Handler {
 			}
 			route := RouteLabel(r.Pattern)
 			method := MethodLabel(r.Method)
+			nameSpan(r, route)
 			m.requests.WithLabelValues(route, method, strconv.Itoa(code)).Inc()
 			m.duration.WithLabelValues(route, method).Observe(time.Since(start).Seconds())
 		}()
@@ -209,12 +212,20 @@ func NewQueryTracer(reg prometheus.Registerer) *QueryTracer {
 type queryKey struct{}
 
 type queryStart struct {
-	op string
-	at time.Time
+	op   string
+	at   time.Time
+	span trace.Span
 }
 
 func (t *QueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, queryKey{}, queryStart{op: Operation(d.SQL), at: time.Now()})
+	op := Operation(d.SQL)
+	qs := queryStart{op: op, at: time.Now()}
+	// A child span only inside a sampled trace (statement kind only, never SQL text).
+	if trace.SpanFromContext(ctx).IsRecording() {
+		ctx, qs.span = Tracer().Start(ctx, "db "+op, trace.WithSpanKind(trace.SpanKindClient),
+			trace.WithAttributes(attribute.String("db.system", "postgresql"), attribute.String("db.operation.name", op)))
+	}
+	return context.WithValue(ctx, queryKey{}, qs)
 }
 
 func (t *QueryTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
@@ -227,6 +238,12 @@ func (t *QueryTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.Trac
 		outcome = "error"
 	}
 	t.hist.WithLabelValues(s.op, outcome).Observe(time.Since(s.at).Seconds())
+	if s.span != nil {
+		if d.Err != nil {
+			SpanError(s.span, "db_error")
+		}
+		s.span.End()
+	}
 }
 
 var leadingComment = regexp.MustCompile(`^(\s|--[^\n]*\n|/\*.*?\*/)*`)

@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from . import tracing
 from .errors import ExtractionError
 
 MIN_STATIC_TEXT = 200
@@ -66,7 +67,9 @@ class RendererClient:
         try:
             with httpx.Client(timeout=t / 1000 + 15, trust_env=False, transport=self._transport) as c:
                 resp = c.post(
-                    self.base_url + "/render", json={"url": url, "timeout_ms": t, "max_html_bytes": self.max_html_bytes}
+                    self.base_url + "/render",
+                    json={"url": url, "timeout_ms": t, "max_html_bytes": self.max_html_bytes},
+                    headers=tracing.inject({}),  # Phase 11.3: the render joins the attempt's trace
                 )
         except httpx.TimeoutException as exc:
             raise ExtractionError("render_timeout", "renderer did not answer in time") from exc

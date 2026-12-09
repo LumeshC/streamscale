@@ -98,7 +98,7 @@ make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password (
 make list-users
 make delete-user EMAIL=you@example.com              # deletes the account and all of its data (asks to confirm)
 make dead-letters                                   # failed messages; make replay-dead-letter ID=… / discard-dead-letter ID=…
-make grafana-password && make up-monitoring         # optional: Grafana :3001, Prometheus :9090, Alertmanager :9093 (docs/phase-11.md)
+make grafana-password && make up-monitoring         # optional: Grafana :3001, Prometheus :9090, Alertmanager :9093, Tempo :3200 (docs/phase-11.md)
 ```
 
 Then open http://localhost:3000/extractions and sign in. From there you can submit one URL

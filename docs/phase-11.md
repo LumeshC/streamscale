@@ -100,8 +100,9 @@ Server-side PostgreSQL, Redis and Kafka broker metrics come from exporters in 11
 ## Logging (11.1)
 
 - Same JSON shape everywhere: `time`, `level`, `service`, `msg`, plus `request_id`
-  (correlation ID), `job_id`, `source_id`, `error_code`, `error_class` where they apply;
-  `trace_id`/`span_id` follow in 11.3. Redaction is unchanged (no query strings, secrets, page
+  (correlation ID), `job_id`, `source_id`, `error_code`, `error_class` where they apply, and
+  `trace_id`/`span_id` on every line logged inside a span (11.3; Go: lines logged with a
+  context, e.g. the API access log; Python: automatically). Redaction is unchanged (no query strings, secrets, page
   text or prompts).
 - The stream processor no longer logs every event at INFO (about 1 GB a week): per-event lines
   are DEBUG (`LOG_LEVEL=debug`), and every 30 s it logs **`events summary`** with counts by
@@ -131,6 +132,8 @@ Optional: `make up` is unchanged. **`make up-monitoring`** starts the stack plus
 | postgres-exporter | `prometheuscommunity/postgres-exporter:v0.16.0` | internal | dev credentials of the stack |
 | redis-exporter | `oliver006/redis_exporter:v1.66.0` | internal | |
 | kafka-exporter | `danielqsj/kafka-exporter:v1.8.0` | internal | consumer-group lag per topic and partition, topic offsets, brokers |
+| OpenTelemetry Collector | `otel/opentelemetry-collector:0.114.0` | internal (OTLP :4318/:4317) | batches spans to Tempo; drops `url.full`/`url.query` attributes as a safeguard (11.3) |
+| Tempo | `grafana/tempo:2.6.1` | http://127.0.0.1:3200 | traces kept **48 h** (volume `streamscale_tempo`); Grafana data source `Tempo` (11.3) |
 
 All UIs listen on 127.0.0.1 only. Prometheus joins the three Compose networks so it can reach
 the renderer and worker on the internal ones; it has no write or admin API enabled. Memory: about
@@ -257,6 +260,49 @@ Restart Redis; check memory (dashboard 7).
 Prometheus deletes the oldest data at 2 GB. Check the Docker disk (`colima ssh -- df -h
 /var/lib/docker`); lower `--storage.tsdb.retention.size` if the disk is tight.
 
+## Tracing (11.3)
+
+OpenTelemetry SDKs (Go `go.opentelemetry.io/otel` 1.32, Python `opentelemetry-sdk` 1.28) export
+over **OTLP/HTTP** to the collector, which forwards to Tempo (decision D2).
+
+| Variable | Default | |
+|---|---|---|
+| `OTEL_ENABLED` | `false` | `make up-monitoring` sets `true`; `make up` turns it off again |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | |
+| `OTEL_SAMPLE_RATIO` | `1` | traces **started** by a service; children follow their parent (parent-based). The event generator and stream processor use `OTEL_EVENTS_SAMPLE_RATIO` (default **0.01**) because of their rate |
+
+**Propagation** (W3C `traceparent`/`tracestate`), always on, also when export is off, so a
+trace passes through untraced services unchanged:
+
+| Boundary | Carrier |
+|---|---|
+| client → API | HTTP headers (a `traceparent` sent by a client is continued) |
+| API → worker, worker → outcome events, sweeper/DLQ messages | Kafka message headers |
+| event generator → stream processor → `events.dlq` | Kafka message headers |
+| worker → renderer, API → intelligence worker (query embedding) | HTTP headers |
+| AI trigger → AI run (executed later from the `ai_runs` queue) | `ai_runs.trace_parent` (migration `0011_tracing.sql`) |
+
+Not propagated on purpose: the worker's fetches through the egress proxy (a `traceparent`
+would reach third-party websites).
+
+**Spans**
+
+| Service | Spans |
+|---|---|
+| analytics-api | `METHOD /route/{template}` (server, with `http.route`, status), `kafka publish` (producer), `db <statement kind>` |
+| event-generator, stream-processor | `events produce` → `events process` (consumer, event type and outcome) → `db begin/insert/commit` |
+| extraction-worker | `extraction attempt` (consumer: job, source, attempt, outcome, error type) → `extraction fetch`, `parse`, `render`, `persist`, `db <store method>` |
+| extraction-renderer | `render` (server, outcome) |
+| intelligence-worker | `ai trigger`, `ai run <feature>` (job, source, model, attempt), `ai embed query` |
+
+Span attributes never contain URLs with query strings, SQL text, owners, emails, page text,
+prompts or query text; job and source IDs are allowed (spec §4). Failed spans carry a bounded
+`error.type` (the error code).
+
+**Finding a request**: take `trace_id` from any log line (or send your own `traceparent`) and
+open it in Grafana → Explore → Tempo, or search by attribute, e.g.
+`{ span.job_id = "<job id>" }` or `{ resource.service.name = "extraction-worker" && status = error }`.
+
 ## Tests (11.1)
 
 | Suite | Covers |
@@ -331,3 +377,70 @@ increment shows in `increase()`).
 - A consumer holding no partitions is not visible in its health check; for the extraction
   worker `ExtractionWorkerStalled` catches it, for the intelligence worker only growing lag does.
 - No host disk, host CPU, container or Kafka JVM metrics (see Monitoring stack).
+
+## Tests (11.3)
+
+| Suite | Covers |
+|---|---|
+| Go `pkg/obs`, `pkg/logging` (`-race`) | Kafka-header and header-map propagation; server span named `GET /v1/jobs/{id}` continuing an incoming `traceparent`, status code, no raw path or query; DB child spans only inside traces and without SQL text; context passed on unchanged with export off; defaults; `trace_id`/`span_id` added to log lines logged inside a span only |
+| stream processor, API | the processor's `events process` span continues the producer's trace; every published message gets a `traceparent` from the request (existing headers kept) and a `kafka publish` span |
+| extraction worker | the attempt continues the `traceparent` from Kafka headers (consumer span, job/source/outcome attributes), fetch/parse/persist children, failure marks the span with the error code; DB child spans; produced messages and renderer calls carry the trace; logs carry `trace_id`; no URL, query or token in any span attribute; pass-through provider keeps the trace with export off |
+| renderer | the render request joins the caller's trace; outcome and error status; no URL in attributes |
+| intelligence worker | trigger and queued-run spans continue the trace (the run via `ai_runs.trace_parent`), the embed endpoint joins the search request's trace without the query text; integration test: `trace_parent` stored on enqueue and returned on claim in PostgreSQL |
+| e2e | a request with a `traceparent` produces `extraction.completed` and `extraction.processed` messages that carry the same trace ID (API → Kafka → worker → Kafka), with export off |
+| configuration | `otelcol validate` added to `make monitoring-check` |
+
+Regression at the end of 11.3: Go unit (30 packages), extraction e2e 19/19, stream-processor
+and analytics e2e (migration up/down with 0011), extraction worker unit 190 + integration 11,
+intelligence worker unit 74 + integration 7, renderer 17, `make monitoring-check`.
+
+## Live check (11.3, 2026-12-09)
+
+- `make up-monitoring` with tracing: collector 22 MB, Tempo 40 MB; 15 of 15 scrape targets up.
+- Event pipeline: sampled traces `events produce` (generator) → `events process` (processor) →
+  `db begin/insert/commit`; about 20 event traces in 2 minutes at 1 % sampling.
+- One extraction request (`render: always`, AI keywords) sent with a known `traceparent`:
+  **one trace, 27 spans, 4 services** — `POST /v1/extractions` and its DB statements and
+  `kafka publish` (API) → `extraction attempt`, fetch, render, persist and store calls (worker)
+  → `render` (renderer) → `ai trigger` and the later `ai run keywords` (AI worker). Every
+  service's log lines for it carry the same `trace_id`. Grafana shows the trace through the
+  Tempo data source (after a restart of Grafana, which reads data sources at start).
+- Found by the e2e test: with export off, the Python services used the API's no-op tracer,
+  which drops incoming context. They now install a pass-through provider (no export, no own
+  traces, follows sampled parents).
+
+## Acceptance review (spec §9)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Both pipelines expose the metrics of §2; dashboards 1–8 show them live | Met | metric catalogue above; every service scraped (15/15 targets); 118 dashboard queries evaluated without errors, the remaining empty ones only for events that had not happened (no 5xx, no renders) |
+| 2 | Operators can find bottlenecks and failures from dashboards | Met | per-stage, per-connector, per-partition and per-dependency panels; errors by class and code, retries, dead letters; the live checks found a stopped processor (lag, alerts), a worker holding no partitions (queued jobs, flat worker messages) and kafka-exporter's −1 lag from the dashboards |
+| 3 | A request is followed API → Kafka → worker in one trace; log line → trace | Met | live trace of 27 spans across 4 services incl. the asynchronous AI run; `trace_id` in all four services' logs; e2e propagation test |
+| 4 | Alerts exist, are unit-tested and fire on a simulated failure | Met | 17 rules, promtool tests for firing and quiet cases; live: `ServiceDown` (2 min 17 s), `EventProcessorStalled`, `KafkaConsumerLagHigh` fired for a stopped processor and resolved after recovery |
+| 5 | No high-cardinality labels; no secrets or content in metrics, logs, spans | Met | label allow-list enforced in Go and Python tests; route templates only; span attributes tested for URLs, queries, tokens, SQL, query text; collector drops `url.full`/`url.query` |
+| 6 | `make up` behaves as before (plus D4); Phase 7–10 suites pass | Met | monitoring is a profile; tracing off by default; full regression above |
+| 7 | Docs cover metrics, dashboards, thresholds and runbooks, tracing, setup, limitations | Met | this document; README; `.env.example` |
+| 8 | No Kubernetes | Met | Compose only |
+
+### Changed behaviour
+
+- The stream processor logs an `events summary` every 30 s instead of one line per event (and no
+  user IDs); Compose restarts crashed services and rotates logs; Kafka keeps its data on a
+  volume.
+- The analytics API listens on an internal ops port `:8092` for metrics and health.
+- Messages and internal HTTP calls carry `traceparent`/`tracestate` headers; `ai_runs` has a
+  `trace_parent` column (migration 0011).
+
+### Carried forward
+
+- Host disk/CPU, container and Kafka JVM metrics are not collected (no node exporter, cAdvisor
+  or JMX); the Docker disk filled up twice in this phase — watch it.
+- After Kafka is recreated empty, librdkafka consumers may hold no partitions until restarted;
+  `ExtractionWorkerStalled` covers the extraction worker, the intelligence worker only shows as
+  lag.
+- No log aggregation (logs stay in `docker logs`); trace IDs make a log line findable, but there
+  is no log search UI.
+- `EventProcessorStalled` needs about 10 min when the processor is gone (`ServiceDown` covers it
+  after 2 min).
+- After `make down-monitoring` the services keep trying to export traces until `make up` turns
+  tracing off.

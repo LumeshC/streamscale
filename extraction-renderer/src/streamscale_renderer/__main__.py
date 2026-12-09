@@ -7,7 +7,7 @@ import logging
 import sys
 from datetime import UTC, datetime
 
-from . import RENDERER_VERSION
+from . import RENDERER_VERSION, tracing
 from .browser import Pool
 from .config import Config
 from .metrics import Metrics
@@ -23,6 +23,7 @@ class JSONFormatter(logging.Formatter):
             "level": record.levelname.replace("WARNING", "WARN"),
             "msg": record.getMessage(),
             "service": "extraction-renderer",
+            **tracing.ids(),
         }
         out.update({k: v for k, v in record.__dict__.items() if k not in self._reserved})
         return json.dumps(out, default=str)
@@ -35,6 +36,7 @@ def main() -> None:
     log = logging.getLogger("extraction-renderer")
     cfg = Config.from_env()
     metrics = Metrics()  # Phase 11: /metrics on the internal port
+    tracing.setup("extraction-renderer")  # Phase 11.3
     pool = Pool(cfg, metrics)
     pool.start()
     srv = serve(pool, cfg, metrics)

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -75,7 +76,8 @@ func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 		// Directly around the mux, so the matched pattern (route template) is visible.
 		inner = a.httpMetrics.Wrap(mux)
 	}
-	return httpx.ChainSkipTimeout(inner, log, timeout, a.skipTimeout)
+	// Outermost: the server span exists for the whole chain, so the access log has its trace ID.
+	return obs.TraceHTTP(httpx.ChainSkipTimeout(inner, log, timeout, a.skipTimeout))
 }
 
 func templateMatch(tmpl, path string) bool {

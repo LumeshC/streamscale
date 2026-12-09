@@ -8,6 +8,10 @@ import (
 	"github.com/LumeshC/streamscale/pkg/obs"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestSubmissionMetrics(t *testing.T) {
@@ -73,5 +77,39 @@ func TestInstrumentedPublisherAndSweeperMetrics(t *testing.T) {
 	nilM.submitted("accepted", nil)
 	if v := obs.LabelViolations(reg, 100); len(v) != 0 {
 		t.Fatal(v)
+	}
+}
+
+type capturePub struct{ got []Outgoing }
+
+func (c *capturePub) Publish(_ context.Context, m []Outgoing) error {
+	c.got = append(c.got, m...)
+	return nil
+}
+func (*capturePub) Close() error { return nil }
+
+func TestPublisherCarriesTraceContext(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp)))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	defer otel.SetTracerProvider(prev)
+
+	ctx, req := otel.Tracer("t").Start(context.Background(), "POST /v1/extractions")
+	cp := &capturePub{}
+	_ = InstrumentedPublisher{Publisher: cp, M: nil}.Publish(ctx, []Outgoing{{Topic: "extraction.jobs"},
+		{Topic: "extraction.jobs", Headers: map[string]string{"request_id": "r1"}}})
+	req.End()
+	for _, m := range cp.got {
+		tp := m.Headers["traceparent"]
+		if len(tp) != 55 || tp[3:35] != req.SpanContext().TraceID().String() {
+			t.Fatalf("traceparent %q", tp)
+		}
+	}
+	if cp.got[1].Headers["request_id"] != "r1" {
+		t.Fatal("existing headers lost")
+	}
+	if spans := exp.GetSpans(); len(spans) != 2 || spans[0].Name != "kafka publish" {
+		t.Fatalf("spans %v", spans)
 	}
 }

@@ -11,7 +11,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from . import metrics
+from opentelemetry import trace
+
+from . import metrics, tracing
 from .db import ClaimedRun, SourceText, Terminal
 from .errors import AIError, InfraError, LeaseLost, Usage
 from .providers.base import Chunk, Document, FeatureResult, Toolkit
@@ -103,8 +105,21 @@ class Runner:
         if run is None:
             return False
         started = time.monotonic()
+        # Phase 11.3: the run continues the trace that queued it (it executes later, from the DB queue).
+        parent = tracing.extract_headers({"traceparent": run.trace_parent} if run.trace_parent else None)
         try:
-            self._execute(run, started)
+            with tracing.tracer().start_as_current_span(
+                f"ai run {metrics.bounded(run.feature, metrics.FEATURES)}",
+                context=parent,
+                attributes={
+                    "job_id": run.job_id,
+                    "source_id": run.source_id,
+                    "ai.feature": run.feature,
+                    "ai.model": metrics.model_label(run.model),
+                    "ai.attempt": run.attempts,
+                },
+            ):
+                self._execute(run, started)
         except LeaseLost:
             log.warning("run lease lost; outcome dropped", extra={"run_id": run.run_id, "feature": run.feature})
         return True
@@ -139,6 +154,7 @@ class Runner:
             if run.feature == "embeddings":
                 self.store.save_chunks(run, self.worker_id, result.chunks)
         except AIError as err:
+            tracing.error(trace.get_current_span(), err.code)
             self._failed(run, err, started)
             return
         except InfraError:

@@ -3,6 +3,7 @@ package dlq
 import (
 	"context"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"log/slog"
 	"strconv"
 	"time"
@@ -90,6 +91,7 @@ func (p *KafkaPublisher) Publish(ctx context.Context, payload []byte, meta Meta)
 		Headers: headers,
 		Time:    time.Now().UTC(),
 	}
+	obs.InjectKafka(ctx, &msg) // the dead letter stays in the event's trace
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
 		return classify.FromKafka(fmt.Errorf("dlq publish: %w", err))
 	}

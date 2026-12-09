@@ -10,7 +10,7 @@ from typing import Any
 
 from confluent_kafka import KafkaError
 
-from . import WORKER_VERSION, contract, metrics
+from . import WORKER_VERSION, contract, metrics, tracing
 from .config import Config
 from .db import DB, Terminal
 from .errors import AIError, InfraError
@@ -31,6 +31,7 @@ INFRA_BACKOFF_S = 5.0
 def main() -> None:
     log = setup("intelligence-worker")
     metrics.install(metrics.Metrics())  # Phase 11: /metrics on the health listener
+    tracing.setup("intelligence-worker")  # Phase 11.3: exported only with OTEL_ENABLED=true
     cfg = Config.from_env()
     kit = build_toolkit(cfg)
     producer = OutboundProducer(cfg.kafka_brokers)
@@ -147,7 +148,12 @@ def main() -> None:
                 continue
             key = m.key()
             msg = Incoming(
-                m.topic(), m.partition(), m.offset(), key.decode(errors="replace") if key else None, m.value() or b""
+                m.topic(),
+                m.partition(),
+                m.offset(),
+                key.decode(errors="replace") if key else None,
+                m.value() or b"",
+                tracing.kafka_headers(m.headers()),
             )
             try:
                 handler.handle(msg)

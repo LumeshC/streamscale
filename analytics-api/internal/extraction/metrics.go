@@ -5,6 +5,8 @@ package extraction
 
 import (
 	"context"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/obs"
@@ -174,8 +176,22 @@ type InstrumentedPublisher struct {
 
 // Publish forwards to the publisher and records the outcome per topic.
 func (p InstrumentedPublisher) Publish(ctx context.Context, msgs []Outgoing) error {
+	// Phase 11.3: one producer span per batch; each message carries its trace context, so
+	// the worker's attempt continues the request's trace.
+	ctx, span := obs.Tracer().Start(ctx, "kafka publish", trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("messaging.system", "kafka"), attribute.Int("messaging.batch.message_count", len(msgs))))
+	defer span.End()
+	for i := range msgs {
+		if msgs[i].Headers == nil {
+			msgs[i].Headers = map[string]string{}
+		}
+		obs.InjectMap(ctx, msgs[i].Headers)
+	}
 	start := time.Now()
 	err := p.Publisher.Publish(ctx, msgs)
+	if err != nil {
+		obs.SpanError(span, "kafka_produce_failed")
+	}
 	if p.M == nil {
 		return err
 	}

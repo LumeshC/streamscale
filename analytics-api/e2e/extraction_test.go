@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"io"
 	"log/slog"
 	"net/http"
@@ -361,7 +362,11 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := &extraction.Service{Store: extraction.NewPostgres(rw), Publisher: pub0, Objects: objects, Log: log,
+	// As the API's main does: W3C propagation (export off), so trace context is carried on.
+	if _, err := obs.SetupTracing(ctx, "analytics-api-e2e", obs.TraceConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &extraction.Service{Store: extraction.NewPostgres(rw), Publisher: extraction.InstrumentedPublisher{Publisher: pub0}, Objects: objects, Log: log,
 		Settings: extraction.Settings{MaxAttempts: 3, RetryBase: time.Second, RetryMax: 2 * time.Second,
 			Freshness: time.Hour, ConfigVersion: "extraction-config/1",
 			SweepInterval: time.Second, DispatchGrace: 2 * time.Second,
@@ -893,6 +898,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase9Subtests(t, ctx, e)
 	phase10Subtests(t, ctx, e)
 	phase102Subtests(t, ctx, e)
+	phase113Subtests(t, ctx, e)
 	phase103Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {

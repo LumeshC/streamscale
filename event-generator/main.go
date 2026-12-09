@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"net/http"
 	"os"
 	"os/signal"
@@ -46,6 +48,14 @@ func main() {
 	}()
 
 	gen := generate.New(cfg.Seed, cfg.UserPool)
+	// Phase 11.3: tracing; set OTEL_SAMPLE_RATIO (about 0.01) to trace a sample of events.
+	stopTracing, err := obs.SetupTracing(ctx, "event-generator", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() { _ = stopTracing(context.Background()) }()
+
 	// Phase 11: Prometheus metrics on the health listener (/metrics).
 	reg := obs.NewRegistry("event-generator")
 	generated := prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: obs.Namespace,
@@ -89,7 +99,10 @@ func main() {
 		case <-ticker.C:
 			e := gen.Next()
 			t0 := time.Now()
-			err := producer.Write(ctx, e)
+			pctx, span := obs.Tracer().Start(ctx, "events produce", trace.WithSpanKind(trace.SpanKindProducer),
+				trace.WithAttributes(attribute.String("event.type", string(e.EventType))))
+			err := producer.Write(pctx, e)
+			span.End()
 			produceSeconds.Observe(time.Since(t0).Seconds())
 			if err != nil {
 				produceErrors.WithLabelValues(cfg.Topic).Inc()

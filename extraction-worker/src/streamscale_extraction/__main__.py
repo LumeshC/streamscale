@@ -8,7 +8,7 @@ from typing import Any
 
 import redis
 
-from . import WORKER_VERSION, metrics
+from . import WORKER_VERSION, metrics, tracing
 from .config import Config
 from .db import DB
 from .errors import InfraError, init_catalog
@@ -25,6 +25,7 @@ from .worker import Worker
 def main() -> None:
     log = setup("extraction-worker")
     metrics.install(metrics.Metrics())  # Phase 11: /metrics on the health listener
+    tracing.setup("extraction-worker")  # Phase 11.3: exported only with OTEL_ENABLED=true
     cfg = Config.from_env()
     init_catalog(cfg.contract_dir)
     if not cfg.respect_robots:

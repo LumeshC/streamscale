@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from . import metrics
+from . import metrics, tracing
 from .errors import InfraError
 from .kafka_io import tp
 from .worker import Delay, Incoming
@@ -67,7 +67,12 @@ class ConsumerLoop:
     def process(self, m: Any) -> None:
         key = m.key()
         msg = Incoming(
-            m.topic(), m.partition(), m.offset(), key.decode(errors="replace") if key else None, m.value() or b""
+            m.topic(),
+            m.partition(),
+            m.offset(),
+            key.decode(errors="replace") if key else None,
+            m.value() or b"",
+            tracing.kafka_headers(m.headers() if hasattr(m, "headers") else None),
         )
         err: InfraError | None = None
         mx = metrics.active()

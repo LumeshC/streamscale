@@ -36,6 +36,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Phase 11.3: tracing (exported only with OTEL_ENABLED=true).
+	stopTracing, err := obs.SetupTracing(ctx, "stream-processor", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() { _ = stopTracing(context.Background()) }()
+
 	// Phase 11: Prometheus metrics on the health listener (/metrics).
 	reg := obs.NewRegistry("stream-processor")
 	tracer := obs.NewQueryTracer(reg)

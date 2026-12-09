@@ -262,3 +262,22 @@ def test_chunks_lease_guard_replacement_and_cosine_ranking(dsn: str) -> None:
     assert count(dsn, "SELECT count(*) FROM ai_chunks WHERE source_id = %s", src) == 1
     assert count(dsn, "SELECT count(*) FROM ai_chunks WHERE source_id = %s AND text = 'new!'", src) == 1
     db.close()
+
+
+def test_queued_runs_remember_their_trace(dsn: str) -> None:
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from streamscale_intelligence import tracing
+
+    trace.set_tracer_provider(TracerProvider())
+    db = DB(dsn)
+    t = seed(dsn)
+    parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    with tracing.tracer().start_as_current_span("trigger", context=tracing.extract_headers({"traceparent": parent})):
+        assert db.enqueue(t, [new_run("summary", "sha256:trace")], 3, reset_failed=False) == 1
+    claimed = db.claim("w1", 60)
+    while claimed is not None and claimed.config_hash != "sha256:trace":
+        claimed = db.claim("w1", 60)
+    assert claimed is not None and claimed.trace_parent is not None
+    assert claimed.trace_parent.split("-")[1] == "4bf92f3577b34da6a3ce929d0e0e4736"

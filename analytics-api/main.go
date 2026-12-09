@@ -32,6 +32,18 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Phase 11.3: tracing (exported only with OTEL_ENABLED=true; context is always propagated).
+	stopTracing, err := obs.SetupTracing(ctx, "analytics-api", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = stopTracing(c)
+	}()
+
 	// Phase 11: Prometheus metrics, served on the internal ops listener only.
 	reg := obs.NewRegistry("analytics-api")
 	tracer := obs.NewQueryTracer(reg)

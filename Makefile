@@ -56,7 +56,7 @@ down:
 	$(COMPOSE) down -v
 
 # ---- Phase 11.2: optional monitoring stack (Compose profile "monitoring") ----
-MONITORING_SERVICES := prometheus alertmanager grafana postgres-exporter redis-exporter kafka-exporter
+MONITORING_SERVICES := prometheus alertmanager grafana postgres-exporter redis-exporter kafka-exporter otel-collector tempo
 PROMTOOL := docker run --rm --entrypoint promtool -v $(CURDIR)/infrastructure/monitoring/prometheus:/etc/prometheus -w /etc/prometheus prom/prometheus:v2.55.1
 
 # Writes a random Grafana admin password to .env (git-ignored) unless one is set; never prints it.
@@ -68,8 +68,8 @@ grafana-password:
 
 up-monitoring:
 	@grep -q '^GRAFANA_ADMIN_PASSWORD=.' .env 2>/dev/null || (echo "GRAFANA_ADMIN_PASSWORD is not set: run make grafana-password first" && exit 2)
-	$(COMPOSE) --profile monitoring up --build -d
-	@echo "Grafana http://127.0.0.1:3001  Prometheus http://127.0.0.1:9090  Alertmanager http://127.0.0.1:9093"
+	OTEL_ENABLED=true $(COMPOSE) --profile monitoring up --build -d
+	@echo "Grafana http://127.0.0.1:3001  Prometheus http://127.0.0.1:9090  Alertmanager http://127.0.0.1:9093  Tempo http://127.0.0.1:3200"
 
 # Stops the monitoring containers (data stays in its volumes).
 down-monitoring:
@@ -85,6 +85,7 @@ monitoring-check:
 	$(PROMTOOL) check config prometheus.yml
 	$(PROMTOOL) test rules alerts_test.yml
 	docker run --rm --entrypoint amtool -v $(CURDIR)/infrastructure/monitoring/alertmanager:/a prom/alertmanager:v0.27.0 check-config /a/alertmanager.yml
+	docker run --rm -v $(CURDIR)/infrastructure/monitoring/otel-collector:/c otel/opentelemetry-collector:0.114.0 validate --config=/c/config.yml
 	go test ./infrastructure/monitoring/ -count=1
 	@python3 infrastructure/monitoring/grafana/build_dashboards.py >/dev/null && \
 	git diff --quiet -- infrastructure/monitoring/grafana/dashboards || \
