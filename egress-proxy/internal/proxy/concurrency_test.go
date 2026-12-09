@@ -12,6 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/LumeshC/streamscale/pkg/obs"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestParseDomainLimits(t *testing.T) {
@@ -184,5 +188,43 @@ func TestUnknownHostIsDNSNotFound(t *testing.T) {
 	r.Body.Close()
 	if r.Header.Get(HeaderEgressError) != CodeConnectFailed {
 		t.Fatalf("temporary DNS failure: %q", r.Header.Get(HeaderEgressError))
+	}
+}
+
+func TestEgressMetrics(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	var px *Proxy
+	m := NewMetrics(reg, func() float64 { return px.Inflight() })
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("hello")) }))
+	defer up.Close()
+	port := portOf(t, up.URL)
+	e := newEnv(t, []string{"127.0.0.1"}, []int{port}, func(o *Options) {
+		o.Metrics = m
+		o.Dialer.Lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "gone.example.com" {
+				return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+			}
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+	})
+	px = New(Options{})
+	c := e.client(nil)
+	for _, u := range []string{fmt.Sprintf("http://ok.example.com:%d/secret?token=x", port), "http://gone.example.com/",
+		"http://localhost/"} {
+		if r, err := c.Get(u); err == nil {
+			r.Body.Close()
+		}
+	}
+	if testutil.ToFloat64(m.requests.WithLabelValues("allowed", "forward")) != 1 ||
+		testutil.ToFloat64(m.requests.WithLabelValues(CodeDNSNotFound, "forward")) != 1 ||
+		testutil.ToFloat64(m.requests.WithLabelValues("blocked_host", "forward")) != 1 ||
+		testutil.ToFloat64(m.bytes.WithLabelValues("forward")) != 5 {
+		t.Fatal("egress metrics")
+	}
+	if v := obs.LabelViolations(reg, 50); len(v) != 0 {
+		t.Fatal(v)
+	}
+	if DecisionLabel("blocked_host:internal") != "blocked_host" || DecisionLabel("weird") != "other" {
+		t.Fatal("DecisionLabel")
 	}
 }

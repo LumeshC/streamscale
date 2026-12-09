@@ -1,4 +1,4 @@
-"""Internal HTTP API: POST /render, GET /healthz, GET /readyz. Reachable only on the
+"""Internal HTTP API: POST /render, GET /healthz, GET /readyz, GET /metrics (Phase 11). Reachable only on the
 ss-egress network (by the worker); never published on the host."""
 
 from __future__ import annotations
@@ -10,8 +10,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
+from prometheus_client import CONTENT_TYPE_LATEST
+
 from .browser import Job, Pool, RenderError
 from .config import Config
+from .metrics import Metrics
 
 log = logging.getLogger("extraction-renderer")
 MAX_BODY = 16 * 1024
@@ -39,7 +42,7 @@ def validate(body: Any, cfg: Config) -> Job:
     return Job(url=url, timeout_ms=min(timeout, cfg.timeout_ms), max_html_bytes=min(max_html, cfg.max_html_bytes))
 
 
-def make_handler(pool: Pool, cfg: Config) -> type[BaseHTTPRequestHandler]:
+def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> type[BaseHTTPRequestHandler]:
     class H(BaseHTTPRequestHandler):
         def _send(self, code: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode()
@@ -55,6 +58,14 @@ def make_handler(pool: Pool, cfg: Config) -> type[BaseHTTPRequestHandler]:
             elif self.path == "/readyz":
                 ok = pool.alive()
                 self._send(200 if ok else 503, {"status": "ready" if ok else "not_ready"})
+            elif self.path == "/metrics" and metrics is not None:
+                metrics.queue.set(pool.jobs.qsize())
+                data = metrics.text()
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPE_LATEST)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             else:
                 self._send(404, {"error": "not_found"})
 
@@ -85,10 +96,10 @@ def make_handler(pool: Pool, cfg: Config) -> type[BaseHTTPRequestHandler]:
             except RenderError as exc:
                 self._send(exc.status, {"error": exc.code, "message": exc.message})
                 outcome = exc.code
-            log.info(
-                "render",
-                extra={"outcome": outcome, "duration_ms": int((time.monotonic() - start) * 1000), "host": host},
-            )
+            took = time.monotonic() - start
+            if metrics is not None:
+                metrics.rendered(outcome, took)
+            log.info("render", extra={"outcome": outcome, "duration_ms": int(took * 1000), "host": host})
 
         def log_message(self, *args: object) -> None:
             return
@@ -96,6 +107,7 @@ def make_handler(pool: Pool, cfg: Config) -> type[BaseHTTPRequestHandler]:
     return H
 
 
-def serve(pool: Pool, cfg: Config) -> ThreadingHTTPServer:
+def serve(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> ThreadingHTTPServer:
     host, _, port = cfg.listen_addr.rpartition(":")
-    return ThreadingHTTPServer((host or "0.0.0.0", int(port)), make_handler(pool, cfg))  # noqa: S104 - container port
+    handler = make_handler(pool, cfg, metrics)
+    return ThreadingHTTPServer((host or "0.0.0.0", int(port)), handler)  # noqa: S104 - container port

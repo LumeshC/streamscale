@@ -70,7 +70,12 @@ func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NotFound("no route for "+r.URL.Path))
 	})
-	return httpx.ChainSkipTimeout(mux, log, timeout, a.skipTimeout)
+	var inner http.Handler = mux
+	if a.httpMetrics != nil {
+		// Directly around the mux, so the matched pattern (route template) is visible.
+		inner = a.httpMetrics.Wrap(mux)
+	}
+	return httpx.ChainSkipTimeout(inner, log, timeout, a.skipTimeout)
 }
 
 func templateMatch(tmpl, path string) bool {

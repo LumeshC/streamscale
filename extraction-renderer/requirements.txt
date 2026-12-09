@@ -1,2 +1,4 @@
 # Must match the Playwright Docker image tag (mcr.microsoft.com/playwright/python:v1.52.0-noble).
 playwright==1.52.0
+# Phase 11 metrics (Apache-2.0).
+prometheus-client==0.21.1

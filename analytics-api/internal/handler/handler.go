@@ -4,6 +4,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"log/slog"
 	"math"
 	"math/big"
@@ -42,6 +43,8 @@ type Options struct {
 	MethodRoutes []httpx.MethodRoute
 	// SkipTimeout exempts long downloads from the global request deadline.
 	SkipTimeout func(*http.Request) bool
+	// HTTPMetrics records every request by route template (Phase 11); nil = none.
+	HTTPMetrics *obs.HTTPMetrics
 }
 
 // API holds handler dependencies.
@@ -58,6 +61,7 @@ type API struct {
 	anomaly      anomaly.Options
 	methodRoutes []httpx.MethodRoute
 	skipTimeout  func(*http.Request) bool
+	httpMetrics  *obs.HTTPMetrics
 }
 
 func New(o Options) *API {
@@ -88,6 +92,7 @@ func New(o Options) *API {
 		now: o.Now, openapi: o.OpenAPI, anomaly: o.Anomaly,
 		methodRoutes: o.MethodRoutes,
 		skipTimeout:  o.SkipTimeout,
+		httpMetrics:  o.HTTPMetrics,
 	}
 }
 

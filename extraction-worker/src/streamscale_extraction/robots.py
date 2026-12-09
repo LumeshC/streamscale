@@ -15,6 +15,7 @@ from collections import OrderedDict
 from typing import Protocol
 from urllib.parse import urlsplit
 
+from . import metrics
 from .errors import ExtractionError
 from .fetch import Fetcher
 
@@ -66,6 +67,14 @@ class MemoryCache:
         return 0
 
 
+def _redis_timed(command: str, t0: float, ok: bool) -> None:
+    m = metrics.active()
+    if m is not None:
+        m.redis.labels(command).observe(time.monotonic() - t0)
+        if not ok:
+            m.redis_errors.labels(command).inc()
+
+
 class RedisCache:
     """Best-effort: Redis errors fall through to the in-process cache."""
 
@@ -74,31 +83,41 @@ class RedisCache:
         self.fallback = fallback
 
     def get(self, key: str) -> str | None:
+        t0 = time.monotonic()
         try:
             v = self.client.get(key)  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - optional dependency
+            _redis_timed("get", t0, False)
             return self.fallback.get(key)
+        _redis_timed("get", t0, True)
         return v.decode() if isinstance(v, bytes) else v
 
     def set(self, key: str, value: str, ttl_s: int) -> None:
         self.fallback.set(key, value, ttl_s)
+        t0 = time.monotonic()
         try:
             self.client.set(key, value, ex=ttl_s)  # type: ignore[attr-defined]
+            _redis_timed("set", t0, True)
         except Exception as exc:  # noqa: BLE001 - optional dependency
+            _redis_timed("set", t0, False)
             log.debug("robots cache write to redis failed", extra={"err": type(exc).__name__})
 
     def reserve(self, key: str, ttl_ms: int) -> int:
         """Shared across workers; falls back to this worker's own reservations without Redis."""
+        t0 = time.monotonic()
         try:
             for _ in range(2):
                 if self.client.set(key, "1", nx=True, px=ttl_ms):  # type: ignore[attr-defined]
+                    _redis_timed("setnx", t0, True)
                     return 0
                 left = int(self.client.pttl(key))  # type: ignore[attr-defined]
                 if left > 0:
+                    _redis_timed("setnx", t0, True)
                     return left
                 # expired between SET and PTTL: try again
             return 0
         except Exception as exc:  # noqa: BLE001 - optional dependency
+            _redis_timed("setnx", t0, False)
             log.debug("crawl-delay reservation in redis failed", extra={"err": type(exc).__name__})
             return self.fallback.reserve(key, ttl_ms)
 

@@ -1,5 +1,15 @@
+# Phase 11: rotate container logs (10 MB x 3 per container); long-running services restart
+# after a crash (a stream processor once stayed down for five days).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
+    restart: unless-stopped
     # postgres:16-alpine plus pgvector (Phase 9); same libc and collation as before.
     image: streamscale-postgres:16-pgvector
     build:
@@ -24,6 +34,8 @@ services:
   # Losing this container loses only "last few minutes" views; PostgreSQL is the
   # system of record.
   redis:
+    logging: *default-logging
+    restart: unless-stopped
     image: redis:7-alpine
     command:
       - redis-server
@@ -45,6 +57,8 @@ services:
       retries: 20
 
   kafka:
+    logging: *default-logging
+    restart: unless-stopped
     image: apache/kafka:3.8.0
     hostname: kafka
     ports:
@@ -64,6 +78,12 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      # Phase 11: the log lives on a named volume, so recreating the container (any change
+      # to this service) keeps topics, messages and consumer offsets. CLUSTER_ID must stay
+      # the same as long as the volume exists.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - streamscale_kafka:/var/lib/kafka/data
     networks: [default, ss-backend]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list"]
@@ -73,6 +93,7 @@ services:
       start_period: 15s
 
   kafka-init:
+    logging: *default-logging
     image: apache/kafka:3.8.0
     depends_on:
       kafka:
@@ -93,6 +114,8 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
   stream-processor:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: stream-processor/Dockerfile
@@ -137,6 +160,8 @@ services:
       start_period: 10s
 
   analytics-api:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: analytics-api/Dockerfile
@@ -191,6 +216,8 @@ services:
       start_period: 5s
 
   dashboard:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../../dashboard
     depends_on:
@@ -205,6 +232,8 @@ services:
       retries: 10
 
   event-generator:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: event-generator/Dockerfile
@@ -236,6 +265,8 @@ services:
   # API, so AWS S3 (or any S3-compatible store) can replace it. Not published
   # on the host; analytics-api and the worker reach it on Docker networks.
   objectstore:
+    logging: *default-logging
+    restart: unless-stopped
     image: versity/versitygw:v1.0.13
     command: ["posix", "/data"]
     environment:
@@ -246,6 +277,7 @@ services:
     networks: [default, ss-backend]
 
   objectstore-init:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: extraction-worker/Dockerfile
@@ -275,6 +307,8 @@ services:
   # The ONLY outbound path for extraction traffic: validates every dialed IP
   # (SSRF), per-domain rate limits, byte/time caps. Not published on the host.
   egress-proxy:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: egress-proxy/Dockerfile
@@ -308,6 +342,8 @@ services:
   # namespaces it needs, and CAP_SYS_CHROOT is the only capability in the bounding
   # set (the browser runs as the non-root pwuser with no effective capabilities).
   extraction-renderer:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: extraction-renderer/Dockerfile
@@ -335,6 +371,8 @@ services:
   # route, so every fetch must go through egress-proxy. Scale with
   # `docker compose up --scale extraction-worker=3` (extraction.jobs has 6 partitions).
   extraction-worker:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: extraction-worker/Dockerfile
@@ -370,6 +408,8 @@ services:
   # runs opt-in features with a local model (Ollama on the host, decision D2). It never
   # fetches URLs; it is on the default network only to reach the model server.
   intelligence-worker:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: intelligence-worker/Dockerfile
@@ -395,6 +435,7 @@ services:
 volumes:
   streamscale_pg:
   streamscale_objects:
+  streamscale_kafka:
 
 networks:
   # Internal-only networks: containers on them have no route to the internet.

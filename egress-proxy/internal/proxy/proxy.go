@@ -47,6 +47,7 @@ type Options struct {
 	MaxBytes       int64
 	MaxConns       int
 	Concurrency    *Concurrency // Phase 10.3: per-domain connection limit (nil = none)
+	Metrics        *Metrics     // Phase 11 (nil = none)
 }
 
 // Proxy is an http.Handler.
@@ -90,7 +91,11 @@ type logEntry struct {
 	start                      time.Time
 }
 
+// Inflight is the number of open requests and tunnels.
+func (p *Proxy) Inflight() float64 { return float64(p.inflight.Load()) }
+
 func (p *Proxy) logConn(e *logEntry) {
+	p.o.Metrics.observe(e)
 	// Never log paths, query strings or headers.
 	p.o.Log.Info("egress",
 		"method", e.method, "host", e.host, "port", e.port, "ip", e.ip,

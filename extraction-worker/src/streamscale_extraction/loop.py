@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from . import metrics
 from .errors import InfraError
 from .kafka_io import tp
 from .worker import Delay, Incoming
@@ -69,29 +70,44 @@ class ConsumerLoop:
             m.topic(), m.partition(), m.offset(), key.decode(errors="replace") if key else None, m.value() or b""
         )
         err: InfraError | None = None
-        for i, wait in enumerate((0.0, *INFRA_RETRIES)):
-            if wait:
-                self.sleep(wait)
-            try:
-                self.worker.handle(msg)
-                err = None
-                break
-            except Delay as d:
-                # Not due: rewind and pause this partition only; other partitions keep flowing.
-                self.consumer.pause([tp(msg.topic, msg.partition)])
-                self.consumer.seek(tp(msg.topic, msg.partition, msg.offset))
-                self.paused[(msg.topic, msg.partition)] = d.until
-                return
-            except InfraError as exc:
-                err = exc
-                log.warning(
-                    "worker dependency failed", extra={"dependency": exc.dependency, "try": i + 1, "err": str(exc)}
-                )
+        mx = metrics.active()
+        topic = metrics.bounded(msg.topic, metrics.TOPICS)
+        if mx is not None:
+            mx.busy.set(1)
+        try:
+            for i, wait in enumerate((0.0, *INFRA_RETRIES)):
+                if wait:
+                    self.sleep(wait)
+                try:
+                    self.worker.handle(msg)
+                    err = None
+                    break
+                except Delay as d:
+                    # Not due: rewind and pause this partition only; other partitions keep flowing.
+                    self.consumer.pause([tp(msg.topic, msg.partition)])
+                    self.consumer.seek(tp(msg.topic, msg.partition, msg.offset))
+                    self.paused[(msg.topic, msg.partition)] = d.until
+                    if mx is not None:
+                        mx.messages.labels(topic, "delayed").inc()
+                    return
+                except InfraError as exc:
+                    err = exc
+                    log.warning(
+                        "worker dependency failed",
+                        extra={"dependency": exc.dependency, "try": i + 1, "err": str(exc)},
+                    )
+        finally:
+            if mx is not None:
+                mx.busy.set(0)
         if err is not None:
+            if mx is not None:
+                mx.messages.labels(topic, "infra_error").inc()
             # Never commit: the message is re-read after the back-off; no attempt is charged.
             self.infra_ok, self.last_infra_error = False, str(err)
             self.consumer.seek(tp(msg.topic, msg.partition, msg.offset))
             self.sleep(INFRA_BACKOFF_S)
             return
+        if mx is not None:
+            mx.messages.labels(topic, "processed").inc()
         self.infra_ok = True
         self.consumer.commit(message=m, asynchronous=False)

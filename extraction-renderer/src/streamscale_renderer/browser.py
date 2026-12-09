@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .config import Config
+from .metrics import Metrics
 
 log = logging.getLogger("extraction-renderer")
 
@@ -114,8 +115,9 @@ def render_page(browser: Any, job: Job, cfg: Config) -> dict[str, Any]:
 
 
 class Pool:
-    def __init__(self, cfg: Config) -> None:
+    def __init__(self, cfg: Config, metrics: Metrics | None = None) -> None:
         self.cfg = cfg
+        self.metrics = metrics
         self.jobs: queue.Queue[Job] = queue.Queue(maxsize=cfg.concurrency * 4)
         self.threads: list[threading.Thread] = []
         self.ready = threading.Event()
@@ -166,12 +168,16 @@ class Pool:
                 except Exception as exc:  # noqa: BLE001 - browser crashes must not kill the thread
                     log.warning("render crashed", extra={"exc_type": type(exc).__name__})
                     job.error = RenderError("render_failed", f"renderer error ({type(exc).__name__})")
+                    if self.metrics is not None:
+                        self.metrics.restarts.labels("crash").inc()
                     browser = self._restart(pw, browser)
                     renders = 0
                 finally:
                     job.done.set()
                 renders += 1
                 if renders >= self.cfg.recycle_after:
+                    if self.metrics is not None:
+                        self.metrics.restarts.labels("recycle").inc()
                     browser = self._restart(pw, browser)
                     renders = 0
 

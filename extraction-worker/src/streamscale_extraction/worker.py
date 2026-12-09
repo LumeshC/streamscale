@@ -3,6 +3,7 @@ classify → extract → store → persist → produce → (caller) commit."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -12,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from . import contract, normalize, sandbox
+from . import contract, metrics, normalize, sandbox
 from .classify import Classification, classify
 from .config import Config
 from .connectors import connector_for, extract_sandboxed
@@ -153,6 +154,8 @@ class Worker:
         # is not due yet is neither claimed nor charged an attempt.
         wait = self.robots.crawl_wait(doc["normalized_url"])
         if wait > 0:
+            if (mx := metrics.active()) is not None:
+                mx.crawl_waits.inc()
             log.info(
                 "crawl_delay: host not due yet; message delayed",
                 extra={"source_id": doc["source_id"], "wait_s": round(wait, 3)},
@@ -189,17 +192,28 @@ class Worker:
             },
         )
         a = self._run(doc)
+        mx = metrics.active()
+        connector = a.classification.source_type if a.classification else None
         try:
-            if a.error is None:
-                self._persist_success(doc, msg, attempt, a)
-            else:
-                self._persist_failure(doc, msg, attempt, a)
+            with mx.stage(connector, "persist") if mx else contextlib.nullcontext():
+                if a.error is None:
+                    self._persist_success(doc, msg, attempt, a)
+                else:
+                    self._persist_failure(doc, msg, attempt, a)
         except LeaseLost:
             log.warning(
                 "lease_lost: another worker or the sweeper took over; result dropped",
                 extra={"source_id": source_id, "attempt": attempt},
             )
             return
+        if mx is not None:
+            e = a.error
+            mx.attempt("failed" if e else "succeeded", e.error_class if e else None, e.code if e else None, connector)
+            if a.payload is not None:
+                mx.bytes.labels(metrics.bounded(connector, metrics.SOURCE_TYPES)).observe(len(a.payload.body))
+                mx.duration.labels(metrics.bounded(connector, metrics.CONNECTORS), "fetch").observe(
+                    a.payload.fetch_ms / 1000
+                )
         self._publish_outcome(doc, msg, attempt)
 
     # ---------- decode ----------
@@ -246,6 +260,10 @@ class Worker:
     def _dlq(
         self, msg: Incoming, reason: str, cls: str, attempts: int, error: str, job_id: str, source_id: str
     ) -> tuple[str, str, bytes, dict[str, str]]:
+        if (mx := metrics.active()) is not None:
+            mx.dlq.labels(
+                metrics.bounded(reason, {"retries_exhausted", "malformed_message", "unsupported_schema_version"})
+            ).inc()
         headers = {
             "dlq.reason": reason,
             "dlq.kind": cls,
@@ -283,7 +301,9 @@ class Worker:
         """Render the page in the isolated browser and extract the resulting DOM."""
         assert a.payload is not None and a.classification is not None
         static = a.payload
-        r = self.renderer.render(static.final_url)
+        mx = metrics.active()
+        with mx.stage("html", "render") if mx else contextlib.nullcontext():
+            r = self.renderer.render(static.final_url)
         body = r.html.encode()
         a.payload = FetchedPayload(
             url=static.url,
@@ -331,9 +351,11 @@ class Worker:
             if a.classification.source_type == "html" and mode == "always":
                 self._render(a, ctx)
             else:
-                static_out: ConnectorOutput = self._extract(
-                    a.classification.source_type, a.payload, a.classification, ctx
-                )
+                mx = metrics.active()
+                with mx.stage(a.classification.source_type, "parse") if mx else contextlib.nullcontext():
+                    static_out: ConnectorOutput = self._extract(
+                        a.classification.source_type, a.payload, a.classification, ctx
+                    )
                 a.output = static_out
                 if (
                     a.classification.source_type == "html"
@@ -492,13 +514,17 @@ class Worker:
             normalized=snap,
             normalized_hash=nhash,
         )
-        self.db.persist_success(
+        status = self.db.persist_success(
             doc["source_id"], attempt, self.cfg.worker_id, fields, self._attempt_fields(msg, a, "succeeded")
         )
+        if (mx := metrics.active()) is not None:
+            mx.job_status(status)
         log.info(
             "extraction attempt succeeded",
             extra={
                 "source_id": doc["source_id"],
+                "job_id": doc["job_id"],
+                "request_id": doc.get("request_id"),
                 "attempt": attempt,
                 "source_type": source_type,
                 "bytes": len(p.body),
@@ -534,7 +560,7 @@ class Worker:
         if e.error_class == TRANSIENT and attempt < int(doc["max_attempts"]):
             delay = retry_delay_s(attempt, self.cfg.retry_base_s, self.cfg.retry_max_s, e.retry_after_s)
             retry_at = datetime.now(UTC) + timedelta(seconds=delay)
-        self.db.persist_failure(
+        status = self.db.persist_failure(
             doc["source_id"],
             attempt,
             self.cfg.worker_id,
@@ -544,14 +570,23 @@ class Worker:
             content_type=a.classification.content_type if a.classification else None,
             final_url=a.payload.final_url if a.payload else None,
         )
+        if (mx := metrics.active()) is not None:
+            mx.job_status(status)
+            if retry_at is not None:
+                mx.retries.labels(metrics.error_code(e.code)).inc()
         log.info(
             "extraction attempt failed",
             extra={
                 "source_id": doc["source_id"],
+                "job_id": doc["job_id"],
+                "request_id": doc.get("request_id"),
                 "attempt": attempt,
                 "code": e.code,
                 "class": e.error_class,
+                "error_code": e.code,
+                "error_class": e.error_class,
                 "will_retry": retry_at is not None,
+                "status": status,
             },
         )
 

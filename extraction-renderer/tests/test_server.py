@@ -124,3 +124,27 @@ def test_pool_capacity() -> None:
     with pytest.raises(RenderError) as ei:
         pool.submit(Job("https://a.example/", 1000, 10))
     assert ei.value.code == "render_busy" and ei.value.status == 503
+
+
+def test_metrics(server: Any) -> None:
+    from prometheus_client import CollectorRegistry
+
+    from streamscale_renderer.metrics import Metrics
+
+    m = Metrics(CollectorRegistry())
+    pool = FakePool(RenderError("render_timeout", "t", 504))
+    srv = serve(pool, Config(listen_addr="127.0.0.1:0"), m)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        post(base, {"url": "https://secret.example/path?token=abc"})
+        post(base, {"url": "file:///etc/passwd"})
+        body = urllib.request.urlopen(base + "/metrics", timeout=5).read().decode()
+    finally:
+        srv.shutdown()
+    assert 'streamscale_render_total{outcome="render_timeout"} 1.0' in body
+    assert 'streamscale_render_total{outcome="bad_request"} 1.0' in body
+    assert "streamscale_render_queue_depth" in body
+    assert "secret.example" not in body and "token" not in body
+    m.rendered("something_new", 0.1)
+    assert m.registry.get_sample_value("streamscale_render_total", {"outcome": "other"}) == 1

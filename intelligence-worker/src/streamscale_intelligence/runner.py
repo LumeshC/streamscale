@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from . import metrics
 from .db import ClaimedRun, SourceText, Terminal
 from .errors import AIError, InfraError, LeaseLost, Usage
 from .providers.base import Chunk, Document, FeatureResult, Toolkit
@@ -113,15 +114,19 @@ class Runner:
 
     def _execute(self, run: ClaimedRun, started: float) -> None:
         src = self.store.source_text(run.source_id)
+        mx = metrics.active()
+        reason = None
         if src is None or src.job_status in INACTIVE_JOB or src.source_status in INACTIVE_SOURCE:
-            self.store.skip(run, self.worker_id, "the job or source was deleted or cancelled")
-            return
-        if src.content_hash != run.content_hash:
+            reason = "the job or source was deleted or cancelled"
+        elif src.content_hash != run.content_hash:
             # The source was extracted again; the new result gets its own runs.
-            self.store.skip(run, self.worker_id, "the source content changed since this run was queued")
-            return
-        if not src.document.text.strip():
-            self.store.skip(run, self.worker_id, "no text was extracted from this source")
+            reason = "the source content changed since this run was queued"
+        elif not src.document.text.strip():
+            reason = "no text was extracted from this source"
+        if reason is not None or src is None:
+            self.store.skip(run, self.worker_id, reason or "no source")
+            if mx is not None:
+                mx.skipped(run.feature)
             return
         try:
             if run.feature != "keywords":
@@ -143,10 +148,20 @@ class Runner:
             self._failed(run, AIError("internal", f"internal error ({type(exc).__name__})"), started)
             return
         term = self.store.succeed(run, self.worker_id, result.output, result.usage, self._ms(started))
+        if mx is not None:
+            mx.succeeded(
+                run.feature,
+                run.model,
+                time.monotonic() - started,
+                result.usage.input_tokens,
+                result.usage.output_tokens,
+            )
         log.info(
             "ai run succeeded",
             extra={
                 "run_id": run.run_id,
+                "job_id": run.job_id,
+                "source_id": run.source_id,
                 "feature": run.feature,
                 "model": run.model,
                 "attempt": run.attempts,
@@ -183,6 +198,8 @@ class Runner:
         if err.retryable and run.attempts < run.max_attempts:
             retry_at = self.now() + backoff(run.attempts, self.retry_base_s)
         term = self.store.fail(run, self.worker_id, err, retry_at, self._ms(started))
+        if (mx := metrics.active()) is not None:
+            mx.failed(run.feature, err.code, retry_at is not None, time.monotonic() - started)
         log.warning(
             "ai run failed" if retry_at is None else "ai run will retry",
             extra={
@@ -192,6 +209,10 @@ class Runner:
                 "attempt": run.attempts,
                 "code": err.code,
                 "class": err.error_class,
+                "error_code": err.code,
+                "error_class": err.error_class,
+                "job_id": run.job_id,
+                "source_id": run.source_id,
                 "retry_at": retry_at.isoformat() if retry_at else None,
                 "duration_ms": self._ms(started),
             },

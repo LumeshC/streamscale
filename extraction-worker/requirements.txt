@@ -16,3 +16,5 @@ pillow==11.2.1
 pytesseract==0.3.13
 # Milestone 7.3 news profile (Apache-2.0; pulls htmldate, justext, courlan: Apache/BSD).
 trafilatura==2.0.0
+# Phase 11 metrics (Apache-2.0).
+prometheus-client==0.21.1

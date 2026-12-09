@@ -168,6 +168,7 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 	ownerID, credential := owner(r)
 	sub, err := ParseSubmission(r, h.Policy, h.MaxURLsPerJob)
 	if err != nil {
+		h.Service.Metrics.rejected("rejected")
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -187,6 +188,7 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Conflict {
+		h.Service.Metrics.rejected("conflict")
 		httpx.WriteError(w, r, httpx.NewError(http.StatusConflict, httpx.CodeIdempotencyConflict,
 			"Idempotency-Key was already used with a different request body"))
 		return
@@ -196,6 +198,9 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 	if res.Replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
 		status = http.StatusOK
+		h.Service.Metrics.rejected("replayed")
+	} else {
+		h.Service.Metrics.submitted("accepted", res.Sources)
 	}
 	httpx.WriteJSON(w, status, viewJob(res.Job, res.Sources))
 }

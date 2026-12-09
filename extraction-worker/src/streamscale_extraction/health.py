@@ -1,4 +1,4 @@
-"""/healthz and /readyz, same contract as pkg/health."""
+"""/healthz and /readyz, same contract as pkg/health; /metrics for Prometheus (Phase 11)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,10 @@ import json
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from prometheus_client import CONTENT_TYPE_LATEST
+
+from . import metrics
 
 
 def serve(addr: str, ready: Callable[[], tuple[bool, dict[str, str]]]) -> ThreadingHTTPServer:
@@ -18,6 +22,14 @@ def serve(addr: str, ready: Callable[[], tuple[bool, dict[str, str]]]) -> Thread
             elif self.path == "/readyz":
                 ok, checks = ready()
                 self._send(200 if ok else 503, {"status": "ready" if ok else "not_ready", "checks": checks})
+            elif self.path == "/metrics":
+                m = metrics.active()
+                data = m.text() if m is not None else b""
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPE_LATEST)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             else:
                 self._send(404, {"error": "not_found"})
 

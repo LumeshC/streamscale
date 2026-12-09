@@ -49,6 +49,9 @@ type Service struct {
 	NewID     func() string
 
 	cleanup cleanupState
+
+	// Phase 11 metrics; nil = not recorded.
+	Metrics *Metrics
 }
 
 func (s *Service) staleAfter() time.Duration {
@@ -317,6 +320,7 @@ func (s *Service) Retry(ctx context.Context, owner, jobID string, sourceIDs []st
 	if err != nil {
 		return nil, nil, err
 	}
+	s.Metrics.retried(len(retried))
 	msgs := make([]Outgoing, len(retried))
 	ids := make([]string, len(retried))
 	for i, src := range retried {
@@ -359,6 +363,8 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 			done, released, err := fs.SweepFollowers(ctx, s.Settings.DispatchGrace)
 			if len(done) > 0 || released > 0 {
 				s.Log.Info("waiting sources recovered", "completed", len(done), "released", released)
+				s.Metrics.swept("followers_completed", len(done))
+				s.Metrics.swept("followers_released", released)
 			}
 			if err != nil {
 				return err
@@ -375,6 +381,7 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 			n, err := pg.SweepDeleted(ctx, 20, del)
 			if n > 0 {
 				s.Log.Info("extraction jobs purged", "jobs", n)
+				s.Metrics.swept("purged", n)
 			}
 			if err != nil {
 				return err
@@ -406,6 +413,7 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 				s.Publisher.Publish)
 			if n > 0 {
 				s.Log.Warn("stale sources re-dispatched", "sources", n)
+				s.Metrics.swept("stale_recovered", n)
 			}
 			if err != nil {
 				return err
@@ -414,6 +422,7 @@ func (s *Service) SweepOnce(ctx context.Context, sw Sweeper) (dispatched, recove
 				return err
 			} else if n > 0 {
 				s.Log.Warn("stale job status recomputed", "jobs", n)
+				s.Metrics.swept("stale_jobs", n)
 			}
 		}
 		for {
@@ -440,8 +449,12 @@ func (s *Service) RunSweeper(ctx context.Context, sw Sweeper) {
 			return
 		case <-t.C:
 			sctx, cancel := context.WithTimeout(ctx, s.Settings.SweepInterval)
+			t0 := time.Now()
 			d, r, err := s.SweepOnce(sctx, sw)
 			cancel()
+			s.Metrics.sweepDone(time.Since(t0), err)
+			s.Metrics.swept("dispatched", d)
+			s.Metrics.swept("lease_expired", r)
 			if err != nil {
 				s.Log.Warn("extraction sweep failed", "err", err)
 			} else if d > 0 || r > 0 {

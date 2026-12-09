@@ -130,6 +130,7 @@ type DLQRecorder struct {
 	Topics  []string
 	Store   DeadLetterStore
 	Log     *slog.Logger
+	Metrics *Metrics // Phase 11; nil = not recorded
 }
 
 // Run consumes until ctx ends. A message is committed only after it was stored; storage
@@ -175,6 +176,7 @@ func (r *DLQRecorder) Run(ctx context.Context) {
 				return
 			}
 		}
+		r.Metrics.recorded(dl)
 		r.Log.Info("dead letter recorded", "topic", m.Topic, "partition", m.Partition, "offset", m.Offset,
 			"reason", dl.Reason)
 		if err := rd.CommitMessages(ctx, m); err != nil && ctx.Err() == nil {
@@ -457,6 +459,10 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, da DeadLetterAdmin, id i
 		return nil, err
 	}
 	s.Log.Info("dead letter replayed", "id", id, "mode", plan.Mode, "actor", actor)
+	s.Metrics.resolved("replayed")
+	if plan.Mode == "requeued" {
+		s.Metrics.retried(1)
+	}
 	if plan.Mode == "requeued" && s.Publisher != nil {
 		msg := s.jobMessage(*plan.Job, *plan.Source, plan.Source.Attempts+1, nil, nil)
 		if err := s.Publisher.Publish(ctx, []Outgoing{msg}); err != nil {

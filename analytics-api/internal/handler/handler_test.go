@@ -15,9 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/live"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"github.com/LumeshC/streamscale/pkg/rtstate"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 var now = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -456,4 +460,37 @@ func TestDatabaseOutageIs503(t *testing.T) {
 	if rec.Code != 503 || errCode(body) != "unavailable" || strings.Contains(rec.Body.String(), "dial tcp") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestHTTPMetricsUseRouteTemplates(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now },
+		DefaultRange: time.Hour, MaxRange: 7 * 24 * time.Hour, OpenAPI: []byte("openapi: 3.0.3\n"),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), HTTPMetrics: obs.NewHTTPMetrics(reg),
+		MethodRoutes: []httpx.MethodRoute{{Method: "GET", Path: "/v1/things/{id}",
+			Handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }}}})
+	h := a.Router(slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
+	for _, p := range []string{"/metrics/overview", "/v1/things/0d4c2e11-1111-4111-8111-111111111111", "/v1/things/x",
+		"/no/such/path"} {
+		get(t, h, p)
+	}
+	body := scrape(t, reg)
+	for _, want := range []string{`route="/metrics/overview"`, `code="204",method="GET",route="/v1/things/{id}"`, `route="/"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "0d4c2e11") || strings.Contains(body, "/no/such/path") {
+		t.Fatal("raw paths leaked into labels")
+	}
+	if v := obs.LabelViolations(reg, 100); len(v) != 0 {
+		t.Fatal(v)
+	}
+}
+
+func scrape(t *testing.T, reg *prometheus.Registry) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	return rec.Body.String()
 }

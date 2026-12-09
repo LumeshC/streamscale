@@ -34,13 +34,14 @@ type Options struct {
 	Password string
 	DB       int
 	Timeout  time.Duration
+	Hook     redis.Hook // Phase 11 command metrics; nil = none
 }
 
 func NewRedis(o Options) *Redis {
 	if o.Timeout <= 0 {
 		o.Timeout = 300 * time.Millisecond
 	}
-	return &Redis{
+	r := &Redis{
 		rdb: redis.NewClient(&redis.Options{
 			Addr:                  o.Addr,
 			Password:              o.Password,
@@ -57,6 +58,10 @@ func NewRedis(o Options) *Redis {
 		timeout: o.Timeout,
 		now:     time.Now,
 	}
+	if o.Hook != nil {
+		r.rdb.AddHook(o.Hook)
+	}
+	return r
 }
 
 func (r *Redis) Snapshot(ctx context.Context, window time.Duration) (rtstate.Snapshot, error) {

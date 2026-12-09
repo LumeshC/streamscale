@@ -7,6 +7,7 @@ from typing import Any
 
 from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 
+from . import metrics
 from .errors import InfraError
 
 log = logging.getLogger("extraction-worker.kafka")
@@ -63,12 +64,24 @@ class OutboundProducer:
                 )
             remaining = self._p.flush(20)
         except (KafkaException, BufferError) as exc:
+            _count(messages, ok=False)
             raise InfraError("kafka", exc) from exc
         if remaining or errors:
+            _count(messages, ok=False)
             raise InfraError("kafka", RuntimeError(f"{remaining} undelivered, errors={errors[:3]}"))
+        _count(messages, ok=True)
 
     def close(self) -> None:
         self._p.flush(10)
+
+
+def _count(messages: list[tuple[str, str, bytes, dict[str, str]]], ok: bool) -> None:
+    m = metrics.active()
+    if m is None:
+        return
+    for topic, *_ in messages:
+        t = metrics.bounded(topic, metrics.TOPICS)
+        (m.produced if ok else m.produce_errors).labels(t).inc()
 
 
 def tp(topic: str, partition: int, offset: int | None = None) -> TopicPartition:

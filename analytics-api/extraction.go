@@ -16,13 +16,22 @@ import (
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
+	"github.com/LumeshC/streamscale/pkg/obs"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 )
 
 // setupExtraction wires the Phase 7 /v1/extractions routes. Nothing here may
 // stop the existing API from starting: Kafka, S3 and Redis are optional at
 // runtime (submissions queue as pending_dispatch; downloads return 503).
-func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) ([]httpx.MethodRoute,
+// observability carries the Phase 11 metrics plumbing into the extraction setup.
+type observability struct {
+	reg    *prometheus.Registry
+	tracer *obs.QueryTracer
+	redis  *obs.RedisMetrics
+}
+
+func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, ob observability) ([]httpx.MethodRoute,
 	func(*http.Request) bool, func(), error) {
 	ec := cfg.Extraction
 	if !ec.Enabled {
@@ -40,18 +49,20 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 	policy := netguard.Policy{AllowedPorts: ports, MaxURLLength: ec.MaxURLLength}
 
 	pool, err := repo.NewPool(ctx, repo.PoolConfig{
-		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true,
+		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true, Tracer: ob.tracer,
 	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	store := extraction.NewPostgres(pool)
 	stops := []func(){pool.Close}
+	metrics := extraction.NewMetrics(ob.reg)
+	ob.reg.MustRegister(obs.NewPoolCollector(pool, "extraction"), extraction.NewDeadLetterCollector(pool))
 
 	var pub extraction.Publisher
 	if cfg.KafkaEnabled {
 		kp := extraction.NewKafkaPublisher(cfg.KafkaBrokers, 5*time.Second)
-		pub = kp
+		pub = extraction.InstrumentedPublisher{Publisher: kp, M: metrics}
 		stops = append(stops, func() { _ = kp.Close() })
 		topics := map[string]int{
 			ec.Topics.Jobs: ec.JobsPartitions, ec.Topics.Retry: ec.JobsPartitions,
@@ -86,6 +97,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 	if cfg.RedisEnabled {
 		rc := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
 			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond})
+		rc.AddHook(ob.redis.Hook())
 		stops = append(stops, func() { _ = rc.Close() })
 		limiter = &extraction.RedisSubmitLimiter{Client: rc, PerMinute: ec.SubmitPerMinute, Log: log}
 		throttle = &auth.RedisThrottle{Client: rc, MaxFailures: cfg.Auth.LoginMaxFailures, Window: cfg.Auth.LoginWindow,
@@ -97,7 +109,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 			SessionIdle: cfg.Auth.SessionIdle}}
 
 	svc := &extraction.Service{
-		Store: store, Publisher: pub, Objects: objects, Log: log,
+		Store: store, Publisher: pub, Objects: objects, Log: log, Metrics: metrics,
 		Settings: extraction.Settings{
 			MaxAttempts: ec.MaxAttempts, RetryBase: ec.RetryBase, RetryMax: ec.RetryMax,
 			SweepInterval: ec.SweepInterval, DispatchGrace: ec.DispatchGrace,
@@ -129,7 +141,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger) (
 	}()
 	if cfg.KafkaEnabled && ec.DLQRecorder { // Phase 10.3: record DLQ messages for the admin view
 		rec := &extraction.DLQRecorder{Brokers: cfg.KafkaBrokers, GroupID: ec.DLQGroup,
-			Topics: []string{ec.Topics.DLQ, intelcontract.TopicDLQ}, Store: store, Log: log}
+			Topics: []string{ec.Topics.DLQ, intelcontract.TopicDLQ}, Store: store, Log: log, Metrics: metrics}
 		go rec.Run(sweepCtx)
 	}
 	stops = append([]func(){cancelSweep}, stops...)

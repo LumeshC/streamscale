@@ -11,6 +11,9 @@ import (
 
 type Config struct {
 	HTTPAddr string
+	// OpsAddr serves /metrics, /healthz and /readyz for operators (Phase 11). It is never
+	// published: the public port's /metrics/* routes are business data.
+	OpsAddr string
 
 	DatabaseURL string
 	DBMaxConns  int32
@@ -116,6 +119,7 @@ type ExtractionTopics struct {
 func Load() (Config, error) {
 	c := Config{
 		HTTPAddr:           envcfg.String("API_HTTP_ADDR", ":8082"),
+		OpsAddr:            envcfg.String("API_OPS_ADDR", ":8092"),
 		DatabaseURL:        envcfg.String("DATABASE_URL", "postgres://streamscale:streamscale@localhost:5432/streamscale?sslmode=disable"),
 		DBMaxConns:         int32(envcfg.Int("API_DB_MAX_CONNS", 10)),
 		DBStatementTimeout: ms("API_DB_STATEMENT_TIMEOUT_MS", 10*time.Second),

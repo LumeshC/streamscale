@@ -12,8 +12,9 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from . import normalize
+from . import metrics, normalize
 from .errors import InfraError, LeaseLost
+from .metrics import timed_db
 
 
 @dataclass
@@ -104,6 +105,7 @@ class DB:
     def _tx(self) -> Any:
         return self._c().transaction()
 
+    @timed_db(metrics.active, "claim")
     def claim(self, source_id: str, attempt: int, worker_id: str, lease_s: int) -> ClaimResult:
         try:
             with self._tx():
@@ -187,6 +189,7 @@ class DB:
             ),
         )
 
+    @timed_db(metrics.active, "persist_success")
     def persist_success(self, source_id: str, attempt: int, worker_id: str, r: ResultFields, a: AttemptFields) -> str:
         try:
             with self._tx():
@@ -274,6 +277,7 @@ class DB:
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc
 
+    @timed_db(metrics.active, "persist_failure")
     def persist_failure(
         self,
         source_id: str,
@@ -403,6 +407,7 @@ class DB:
             (doc_id, version, kind, source_id),
         )
 
+    @timed_db(metrics.active, "job_owner")
     def job_owner(self, job_id: str) -> str:
         try:
             with self._tx():
@@ -414,6 +419,7 @@ class DB:
             raise LeaseLost(job_id)  # the job is gone (deleted): drop the work
         return str(row["owner"])
 
+    @timed_db(metrics.active, "reserve_object")
     def reserve_object(self, key: str, owner: str, sha256_hex: str, kind: str, size: int) -> bool:
         """Register a content-addressed object and mark it as referenced now. Returns True when
         the caller must upload it (new, or a previous upload never completed). An object the
@@ -440,6 +446,7 @@ class DB:
             raise InfraError("objects", RuntimeError("stored object is being cleaned up; retry later"))
         return bool(row["state"] == "pending")
 
+    @timed_db(metrics.active, "touch_object")
     def touch_object(self, key: str) -> bool:
         """Mark a live object as referenced now. False if it no longer exists; raises InfraError
         while the cleanup job is deleting it (retry later)."""
@@ -463,6 +470,7 @@ class DB:
             raise InfraError("objects", RuntimeError("stored object is being cleaned up; retry later"))
         return bool(row["state"] == "live")
 
+    @timed_db(metrics.active, "object_live")
     def object_live(self, key: str) -> None:
         try:
             with self._tx():
@@ -475,6 +483,7 @@ class DB:
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc
 
+    @timed_db(metrics.active, "latest_version_objects")
     def latest_version_objects(self, source_id: str) -> dict[str, Any] | None:
         """The stored objects of the latest version of this source's document (Phase 10.2), so
         an extraction whose normalized content is unchanged can reference them instead of
@@ -500,6 +509,7 @@ class DB:
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc
 
+    @timed_db(metrics.active, "completed_followers")
     def completed_followers(self, leader_id: str) -> list[dict[str, Any]]:
         """Sources that joined leader_id and were completed with it (for their outcome events)."""
         try:
@@ -522,6 +532,7 @@ class DB:
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc
 
+    @timed_db(metrics.active, "load_outcome")
     def load_outcome(self, source_id: str, attempt: int) -> dict[str, Any] | None:
         """State needed to (re)publish an attempt's outcome messages."""
         try:

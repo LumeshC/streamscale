@@ -8,7 +8,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from . import contract
+from . import contract, metrics
 from .config import Config
 from .db import EnqueueTarget, NewRun
 from .features import SUPPORTED, identity
@@ -104,3 +104,5 @@ class TriggerHandler:
             "dlq.error": reason[:500],
         }
         self.dlq.send([(self.cfg.topic_dlq, msg.key or "", msg.value, headers)])
+        if (mx := metrics.active()) is not None:
+            mx.dlq.labels("malformed_message").inc()

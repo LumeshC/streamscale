@@ -173,6 +173,7 @@ func (s *Service) RunCleanup(ctx context.Context, ls LifecycleStore) CleanupRepo
 }
 
 func (s *Service) recordCleanup(rep CleanupReport) {
+	s.Metrics.cleaned(rep)
 	s.cleanup.mu.Lock()
 	s.cleanup.last = rep
 	s.cleanup.mu.Unlock()

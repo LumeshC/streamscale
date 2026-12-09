@@ -16,6 +16,7 @@ import (
 	"github.com/LumeshC/streamscale/egress-proxy/internal/proxy"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/logging"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -47,6 +48,17 @@ func main() {
 		}()
 	}
 
+	// Phase 11: Prometheus metrics on the health listener (/metrics).
+	reg := obs.NewRegistry("egress-proxy")
+	var px *proxy.Proxy
+	metrics := proxy.NewMetrics(reg, func() float64 {
+		if px == nil {
+			return 0
+		}
+		return px.Inflight()
+	})
+	redisMetrics := obs.NewRedisMetrics(reg)
+
 	overrides, err := proxy.ParseDomainLimits(cfg.DomainLimits)
 	if err != nil {
 		log.Error("invalid EGRESS_DOMAIN_LIMITS", "err", err)
@@ -54,7 +66,7 @@ func main() {
 	}
 	local := &proxy.LocalLimiter{RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides}
 	var limiter proxy.Limiter = local
-	healthOpts := []health.Option{}
+	healthOpts := []health.Option{health.WithRoutes(obs.Route(reg))}
 	if cfg.RedisEnabled {
 		rc := redis.NewClient(&redis.Options{
 			Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
@@ -62,12 +74,13 @@ func main() {
 			WriteTimeout: 200 * time.Millisecond, PoolSize: 20, MaxRetries: 1,
 		})
 		defer func() { _ = rc.Close() }()
+		rc.AddHook(redisMetrics.Hook())
 		limiter = &proxy.RedisLimiter{Client: rc, RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides,
 			Local: local, Log: log}
 		healthOpts = append(healthOpts, health.WithInfo("redis", func(c context.Context) error { return rc.Ping(c).Err() }))
 	}
 
-	p := proxy.New(proxy.Options{
+	px = proxy.New(proxy.Options{
 		Policy:         cfg.Policy(),
 		Dialer:         &proxy.Dialer{Policy: cfg.Policy(), Timeout: cfg.ConnectTimeout},
 		Limiter:        limiter,
@@ -79,7 +92,9 @@ func main() {
 		MaxConns:       cfg.MaxConns,
 		Concurrency: &proxy.Concurrency{Default: cfg.DomainConcurrency, Overrides: overrides,
 			Wait: cfg.DomainWait},
+		Metrics: metrics,
 	})
+	p := px
 	defer p.Close()
 
 	srv := &http.Server{

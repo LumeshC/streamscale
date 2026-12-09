@@ -10,7 +10,7 @@ from typing import Any
 
 from confluent_kafka import KafkaError
 
-from . import WORKER_VERSION, contract
+from . import WORKER_VERSION, contract, metrics
 from .config import Config
 from .db import DB, Terminal
 from .errors import AIError, InfraError
@@ -30,6 +30,7 @@ INFRA_BACKOFF_S = 5.0
 
 def main() -> None:
     log = setup("intelligence-worker")
+    metrics.install(metrics.Metrics())  # Phase 11: /metrics on the health listener
     cfg = Config.from_env()
     kit = build_toolkit(cfg)
     producer = OutboundProducer(cfg.kafka_brokers)

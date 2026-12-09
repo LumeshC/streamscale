@@ -11,11 +11,13 @@ from typing import Any
 
 import httpx
 import pytest
+from prometheus_client import CollectorRegistry
 
 from streamscale_extraction.config import Config, _default_contract_dir
 from streamscale_extraction.db import AttemptFields, ClaimResult, ResultFields
 from streamscale_extraction.errors import LeaseLost, init_catalog
 from streamscale_extraction.fetch import Fetcher, FetchLimits
+from streamscale_extraction.metrics import Metrics, install
 from streamscale_extraction.robots import MemoryCache, Robots
 from streamscale_extraction.storage import MemoryStore
 from streamscale_extraction.worker import Worker
@@ -283,3 +285,9 @@ def harness(site: Site) -> Harness:
 @pytest.fixture(autouse=True)
 def _quiet_logs(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
+
+
+@pytest.fixture(autouse=True)
+def mx() -> Metrics:
+    """A fresh metrics registry per test (Phase 11)."""
+    return install(Metrics(CollectorRegistry()))

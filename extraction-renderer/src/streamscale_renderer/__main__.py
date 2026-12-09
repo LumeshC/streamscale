@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from . import RENDERER_VERSION
 from .browser import Pool
 from .config import Config
+from .metrics import Metrics
 from .server import serve
 
 
@@ -33,9 +34,10 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, handlers=[h])
     log = logging.getLogger("extraction-renderer")
     cfg = Config.from_env()
-    pool = Pool(cfg)
+    metrics = Metrics()  # Phase 11: /metrics on the internal port
+    pool = Pool(cfg, metrics)
     pool.start()
-    srv = serve(pool, cfg)
+    srv = serve(pool, cfg, metrics)
     log.info(
         "renderer listening",
         extra={

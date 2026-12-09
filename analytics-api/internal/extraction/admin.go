@@ -192,6 +192,7 @@ func (h *Handler) discardDeadLetter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Service.Log.Info("dead letter discarded", "id", id, "actor", actor)
+	h.Service.Metrics.resolved("discarded")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "status": DLDiscarded})
 }
 
@@ -291,6 +292,11 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.NewError(http.StatusConflict, httpx.CodeIdempotencyConflict,
 			"Idempotency-Key was already used with a different request body"))
 		return
+	}
+	if res.Replayed {
+		h.Service.Metrics.rejected("replayed")
+	} else {
+		h.Service.Metrics.submitted("refresh", res.Sources)
 	}
 	if !res.Replayed {
 		if err := rf.SetRefreshOf(r.Context(), res.Job.ID, orig.ID); err != nil {

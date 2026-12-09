@@ -11,6 +11,9 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from prometheus_client import CONTENT_TYPE_LATEST
+
+from . import metrics
 from .errors import AIError
 
 log = logging.getLogger("intelligence-worker")
@@ -33,6 +36,14 @@ def serve(
             elif self.path == "/readyz":
                 ok, checks = ready()
                 self._send(200 if ok else 503, {"status": "ready" if ok else "not_ready", "checks": checks})
+            elif self.path == "/metrics":
+                m = metrics.active()
+                data = m.text() if m is not None else b""
+                self.send_response(200)
+                self.send_header("Content-Type", CONTENT_TYPE_LATEST)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             else:
                 self._send(404, {"error": "not_found"})
 
@@ -55,11 +66,16 @@ def serve(
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_QUERY_CHARS:
                 self._send(400, {"error": "bad_request", "message": "text must be 1-1000 characters"})
                 return
+            mx = metrics.active()
             try:
                 self._send(200, embed(text))
+                if mx is not None:
+                    mx.embed.labels("ok").inc()
             except AIError as exc:
                 status = 503 if exc.retryable else 502
                 self._send(status, {"error": exc.code, "message": exc.message[:300]})
+                if mx is not None:
+                    mx.embed.labels(metrics.bounded(exc.code, metrics.CODES)).inc()
 
         def _send(self, code: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode()

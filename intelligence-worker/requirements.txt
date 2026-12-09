@@ -3,3 +3,5 @@ confluent-kafka==2.10.0
 psycopg[binary]==3.2.9
 httpx==0.28.1
 jsonschema==4.23.0
+# Phase 11 metrics (Apache-2.0).
+prometheus-client==0.21.1

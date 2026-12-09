@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"strconv"
 	"time"
 
@@ -20,6 +21,8 @@ type PoolConfig struct {
 	// ReadWrite drops default_transaction_read_only. Only the Phase 7
 	// extraction pool sets it; metrics endpoints keep a read-only pool.
 	ReadWrite bool
+	// Tracer observes statement durations (Phase 11); nil = none.
+	Tracer *obs.QueryTracer
 }
 
 // NewPool builds a pgx pool. Connections are opened lazily, so the API starts
@@ -46,6 +49,7 @@ func NewPool(ctx context.Context, c PoolConfig) (*pgxpool.Pool, error) {
 	} else {
 		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
 	}
+	obs.InstrumentPool(cfg, c.Tracer)
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
