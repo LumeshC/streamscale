@@ -63,6 +63,28 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	reg.MustRegister(m.jobsSubmitted, m.sourcesSubmitted, m.retries, m.produced, m.produceErrors, m.produceSeconds,
 		m.sweeper, m.sweepSeconds, m.cleanupRuns, m.cleanupObjects, m.cleanupBytes, m.dlqRecorded, m.dlqReplays)
+	// Start the known series at 0: a counter that first appears at 3 shows no increase.
+	for _, o := range []string{"accepted", "replayed", "conflict", "rejected", "refresh"} {
+		m.jobsSubmitted.WithLabelValues(o)
+	}
+	for _, k := range []string{"fetch", "reused", "joined"} {
+		m.sourcesSubmitted.WithLabelValues(k)
+	}
+	for _, a := range []string{"dispatched", "lease_expired", "stale_recovered", "stale_jobs", "followers_completed",
+		"followers_released", "purged"} {
+		m.sweeper.WithLabelValues(a)
+	}
+	for _, o := range []string{"ok", "error"} {
+		m.cleanupRuns.WithLabelValues(o)
+	}
+	for _, t := range []string{"extraction.dlq", "intelligence.dlq"} {
+		for r := range dlqReasons {
+			m.dlqRecorded.WithLabelValues(t, r)
+		}
+	}
+	for _, a := range []string{"replayed", "discarded"} {
+		m.dlqReplays.WithLabelValues(a)
+	}
 	return m
 }
 

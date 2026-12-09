@@ -31,6 +31,10 @@ class Metrics:
             f"{NS}_browser_restarts_total", "Chromium restarts by reason (crash, recycle).", ["reason"], registry=r
         )
         self.queue = Gauge(f"{NS}_render_queue_depth", "Render jobs waiting for a browser.", registry=r)
+        for o in OUTCOMES:  # known series start at 0
+            self.renders.labels(o)
+        for reason in ("crash", "recycle"):
+            self.restarts.labels(reason)
 
     def rendered(self, outcome: str, seconds: float) -> None:
         o = outcome if outcome in OUTCOMES else "other"

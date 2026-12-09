@@ -62,7 +62,7 @@ func TestInstrumentedPublisherAndSweeperMetrics(t *testing.T) {
 	m.recorded(DeadLetter{Topic: "extraction.dlq", Reason: "retries_exhausted"})
 	m.recorded(DeadLetter{Topic: "extraction.dlq", Reason: "made up reason"})
 	if testutil.ToFloat64(m.sweeper.WithLabelValues("stale_recovered")) != 3 ||
-		testutil.CollectAndCount(m.sweeper) != 1 ||
+		testutil.ToFloat64(m.sweeper.WithLabelValues("purged")) != 0 ||
 		testutil.ToFloat64(m.cleanupObjects) != 3 || testutil.ToFloat64(m.cleanupBytes) != 300 ||
 		testutil.ToFloat64(m.cleanupRuns.WithLabelValues("error")) != 1 ||
 		testutil.ToFloat64(m.dlqRecorded.WithLabelValues("extraction.dlq", "other")) != 1 {

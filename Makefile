@@ -1,13 +1,14 @@
 .PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
-	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval
+	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
+	grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
 
 test-unit:
-	go test ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/...
+	go test ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/... ./infrastructure/monitoring/
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists.
 COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
@@ -53,6 +54,41 @@ up:
 
 down:
 	$(COMPOSE) down -v
+
+# ---- Phase 11.2: optional monitoring stack (Compose profile "monitoring") ----
+MONITORING_SERVICES := prometheus alertmanager grafana postgres-exporter redis-exporter kafka-exporter
+PROMTOOL := docker run --rm --entrypoint promtool -v $(CURDIR)/infrastructure/monitoring/prometheus:/etc/prometheus -w /etc/prometheus prom/prometheus:v2.55.1
+
+# Writes a random Grafana admin password to .env (git-ignored) unless one is set; never prints it.
+grafana-password:
+	@touch .env; \
+	if grep -q '^GRAFANA_ADMIN_PASSWORD=.' .env; then echo "GRAFANA_ADMIN_PASSWORD is already set in .env"; \
+	else printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$$(openssl rand -hex 24)" >> .env; \
+	echo "GRAFANA_ADMIN_PASSWORD added to .env (sign in to Grafana as admin; the value is only in .env)"; fi
+
+up-monitoring:
+	@grep -q '^GRAFANA_ADMIN_PASSWORD=.' .env 2>/dev/null || (echo "GRAFANA_ADMIN_PASSWORD is not set: run make grafana-password first" && exit 2)
+	$(COMPOSE) --profile monitoring up --build -d
+	@echo "Grafana http://127.0.0.1:3001  Prometheus http://127.0.0.1:9090  Alertmanager http://127.0.0.1:9093"
+
+# Stops the monitoring containers (data stays in its volumes).
+down-monitoring:
+	$(COMPOSE) --profile monitoring stop $(MONITORING_SERVICES)
+
+# Regenerates the provisioned dashboards from build_dashboards.py.
+monitoring-dashboards:
+	python3 infrastructure/monitoring/grafana/build_dashboards.py
+
+# Prometheus config and rules, rule unit tests, Alertmanager config, dashboard/rule metric checks,
+# and that the committed dashboards match the generator.
+monitoring-check:
+	$(PROMTOOL) check config prometheus.yml
+	$(PROMTOOL) test rules alerts_test.yml
+	docker run --rm --entrypoint amtool -v $(CURDIR)/infrastructure/monitoring/alertmanager:/a prom/alertmanager:v0.27.0 check-config /a/alertmanager.yml
+	go test ./infrastructure/monitoring/ -count=1
+	@python3 infrastructure/monitoring/grafana/build_dashboards.py >/dev/null && \
+	git diff --quiet -- infrastructure/monitoring/grafana/dashboards || \
+	(echo "dashboards differ from build_dashboards.py output (run make monitoring-dashboards and commit)" && exit 1)
 
 logs:
 	$(COMPOSE) logs -f stream-processor event-generator analytics-api

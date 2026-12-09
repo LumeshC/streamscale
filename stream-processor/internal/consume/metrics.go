@@ -61,6 +61,18 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		lagByPartition: map[int]int64{},
 	}
 	reg.MustRegister(m.received, m.processed, m.failed, m.dlq, m.duration, m.endToEnd, m.lag, m.lastOffset)
+	// Known series start at 0 (a counter first seen at N shows no increase).
+	for _, t := range event.AllTypes {
+		for _, o := range []string{"inserted", "duplicate"} {
+			m.processed.WithLabelValues(string(t), o)
+		}
+	}
+	for _, c := range []string{"malformed", "permanent", "transient"} {
+		m.failed.WithLabelValues(c)
+	}
+	for _, r := range []string{"invalid_json", "validation_failed", "retries_exhausted"} {
+		m.dlq.WithLabelValues(r)
+	}
 	return m
 }
 

@@ -116,6 +116,15 @@ class Metrics:
             f"{NS}_redis_command_seconds", "Redis command duration.", ["command"], buckets=FAST, registry=r
         )
         self.redis_errors = Counter(f"{NS}_redis_errors_total", "Failed Redis commands.", ["command"], registry=r)
+        # Known series start at 0 (a counter first seen at N shows no increase in Prometheus).
+        for status in JOB_TERMINAL:
+            self.jobs_completed.labels(status)
+        for topic in ("extraction.jobs", "extraction.retry"):
+            for outcome in ("processed", "delayed", "infra_error"):
+                self.messages.labels(topic, outcome)
+        for reason in ("retries_exhausted", "malformed_message", "unsupported_schema_version"):
+            self.dlq.labels(reason)
+        self.attempts.labels("succeeded", "none", "none")
 
     # ---- helpers ----
 

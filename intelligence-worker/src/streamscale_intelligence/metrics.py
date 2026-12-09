@@ -61,6 +61,11 @@ class Metrics:
             f"{NS}_ai_query_embeddings_total", "Search query embeddings by outcome.", ["outcome"], registry=r
         )
         self.dlq = Counter(f"{NS}_ai_dlq_total", "Messages sent to intelligence.dlq.", ["reason"], registry=r)
+        # Known series start at 0 (a counter first seen at N shows no increase in Prometheus).
+        for f in FEATURES:
+            for st in ("succeeded", "failed", "retry", "skipped"):
+                self.runs.labels(f, st)
+        self.dlq.labels("malformed_message")
 
     def succeeded(self, feature: str, model: str | None, seconds: float, input_tokens: int, output_tokens: int) -> None:
         f = bounded(feature, FEATURES)
