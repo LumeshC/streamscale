@@ -161,6 +161,9 @@ def events() -> Board:
                               ("streamscale_kafka_consumer_lag", "processor view {{partition}}")])
     b.ts("Failures", [("sum by (error_class) (rate(streamscale_events_failed_total[5m]))", "{{error_class}}"),
                       ("sum by (reason) (rate(streamscale_events_dlq_total[5m]))", "dlq {{reason}}")], "ops")
+    b.ts("Event retention", [("sum by (kind) (increase(streamscale_event_retention_deleted_total[1h]))", "deleted/h {{kind}}"),
+                             ("sum by (outcome) (increase(streamscale_event_retention_runs_total[1h]))", "runs/h {{outcome}}")],
+         description="Expired rows deleted (EVENTS_RETENTION_DAYS; 0 = off).")
     return b
 
 

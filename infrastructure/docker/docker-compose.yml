@@ -99,6 +99,8 @@ services:
       kafka:
         condition: service_healthy
     restart: "no"
+    environment:
+      EVENTS_RETENTION_DAYS: ${EVENTS_RETENTION_DAYS:-0}
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
@@ -110,6 +112,13 @@ services:
         for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
         done
+        # With event retention on, events stay in Kafka for 1 day (instead of 7), so PostgreSQL
+        # always keeps an event longer than Kafka can redeliver it. Off: back to the defaults.
+        if [ "$${EVENTS_RETENTION_DAYS:-0}" -ge 2 ] 2>/dev/null; then
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name events --add-config retention.ms=86400000,segment.ms=3600000 || exit 1
+        elif /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --describe --entity-type topics --entity-name events | grep -q 'retention.ms=86400000'; then
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name events --delete-config retention.ms,segment.ms || exit 1
+        fi
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
@@ -147,6 +156,9 @@ services:
       PROCESSOR_RETRY_MAX_MS: "2000"
       ANALYTICS_ENABLED: "true"
       ANALYTICS_ALLOWED_LATENESS_MS: "30000"
+      # Delete raw events and processing records after N days (0 = keep; otherwise >= 2).
+      EVENTS_RETENTION_DAYS: ${EVENTS_RETENTION_DAYS:-0}
+      EVENTS_CLEANUP_INTERVAL_S: ${EVENTS_CLEANUP_INTERVAL_S:-3600}
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
       REDIS_POOL_SIZE: "20"

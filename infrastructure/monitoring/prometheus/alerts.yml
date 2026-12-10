@@ -55,6 +55,14 @@ groups:
           summary: "{{ $value | humanize }} events went to events.dlq in 15 minutes"
           runbook: "docs/phase-11.md#eventsdeadlettered"
 
+      - alert: EventRetentionFailing
+        expr: sum(increase(streamscale_event_retention_runs_total{outcome="error"}[3h])) > 1.5
+        labels: { severity: warning }
+        annotations:
+          summary: "Expired events are not being deleted"
+          description: "At least two event retention runs failed in 3 hours; the database keeps growing."
+          runbook: "docs/phase-11.md#eventretentionfailing"
+
   - name: extraction
     rules:
       - alert: ExtractionWorkerStalled

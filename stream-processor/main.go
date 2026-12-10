@@ -20,6 +20,7 @@ import (
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
 	"github.com/LumeshC/streamscale/stream-processor/internal/dlq"
 	"github.com/LumeshC/streamscale/stream-processor/internal/realtime"
+	"github.com/LumeshC/streamscale/stream-processor/internal/retention"
 	"github.com/LumeshC/streamscale/stream-processor/internal/retry"
 	"github.com/LumeshC/streamscale/stream-processor/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -137,6 +138,23 @@ func main() {
 		}
 	}()
 
+	// Deletes expired events (off unless EVENTS_RETENTION_DAYS is set).
+	cleaner := retention.New(retention.Config{
+		Days: cfg.EventsRetentionDays, Interval: cfg.EventsCleanupInterval,
+		StartDelay: 30 * time.Second, Pause: 50 * time.Millisecond,
+	}, func(c context.Context) (retention.Session, bool, error) {
+		s, ok, err := pg.BeginRetention(c)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		return s, true, nil
+	}, reg, log)
+	cleanerDone := make(chan struct{})
+	go func() {
+		defer close(cleanerDone)
+		cleaner.Run(ctx)
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- proc.Run(ctx)
@@ -154,6 +172,8 @@ func main() {
 	}
 
 	shutdownHTTP(srv)
+	stop()
+	<-cleanerDone // releases its connection before the pool closes
 	log.Info("shutdown complete")
 }
 

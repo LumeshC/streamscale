@@ -2,7 +2,7 @@
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
-	grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
+	compact-events grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
@@ -99,6 +99,15 @@ psql:
 
 count:
 	$(COMPOSE) exec postgres psql -U streamscale -d streamscale -c "SELECT COUNT(*) AS events FROM events;"
+
+# Returns the space of deleted events to the disk (docs/event-retention.md). Pauses the stream
+# processor (Kafka holds new events) and needs free space for a copy of the remaining rows.
+compact-events:
+	@$(COMPOSE) stop stream-processor && \
+	trap '$(COMPOSE) start stream-processor' EXIT && \
+	$(COMPOSE) exec -T -e PGOPTIONS='-c lock_timeout=60s' postgres psql -v ON_ERROR_STOP=1 -U streamscale -d streamscale \
+		-c "VACUUM (FULL, ANALYZE) processing_status" -c "VACUUM (FULL, ANALYZE) events" \
+		-c "SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) AS size FROM pg_class WHERE relname IN ('events', 'processing_status')"
 
 topic:
 	$(COMPOSE) exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events

@@ -47,6 +47,8 @@ names, no values that look like IDs, URLs, emails or text, at most 64 characters
 | `streamscale_event_end_to_end_seconds` | histogram | — | event timestamp → stored (shows backlogs) |
 | `streamscale_kafka_consumer_lag` | gauge | `topic`, `partition` | high-water mark − offset − 1 at the last read |
 | `streamscale_kafka_consumer_offset` | gauge | `topic`, `partition` | last offset read |
+| `streamscale_event_retention_runs_total` | counter | `outcome` (`ok`, `error`, `skipped`) | event retention runs ([event-retention.md](event-retention.md)) |
+| `streamscale_event_retention_deleted_total` | counter | `kind` (`event`, `processing_status`) | expired rows deleted |
 | `streamscale_kafka_produce_seconds`, `streamscale_kafka_produce_errors_total` | | `topic` | generator produce calls |
 
 Events per second: `rate(streamscale_events_processed_total[1m])`.
@@ -184,6 +186,7 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | KafkaConsumerLagCritical | a consumer group lags > 100 000 messages | 10 m | critical |
 | EventProcessorStalled | messages arrive on `events` but the processor reads none | 5 m | critical |
 | EventsDeadLettered | more than 10 events went to `events.dlq` in 15 min | — | warning |
+| EventRetentionFailing | at least 2 event retention runs failed in 3 h | — | warning |
 | ExtractionWorkerStalled | messages arrive on `extraction.jobs`/`retry` but the worker handled none in 15 min | 10 m | critical |
 | ExtractionFailureRateHigh | > 25 % of attempts fail (at least 20 attempts in 15 min) | 15 m | warning |
 | ExtractionRetryRateHigh | retries > 30 % of attempts (at least 20 attempts) | 15 m | warning |
@@ -220,6 +223,10 @@ and Kafka connectivity. It resumes from its committed offsets after a restart.
 ### eventsdeadlettered
 `events.dlq` reasons on dashboard 2/8. `invalid_json`/`validation_failed` = bad producer input;
 `retries_exhausted` = database trouble (dashboard 6).
+
+### eventretentionfailing
+The processor's log line `event retention failed` has the cause (usually the database or a lock).
+Each run retries; until one succeeds the event tables grow. See [event-retention.md](event-retention.md).
 
 ### extractionworkerstalled
 Is the worker up (ServiceDown)? If it is, check its partitions:

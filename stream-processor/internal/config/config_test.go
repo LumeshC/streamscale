@@ -35,3 +35,21 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("lateness %v", c.AllowedLateness)
 	}
 }
+
+func TestEventRetentionSettings(t *testing.T) {
+	for _, tc := range []struct {
+		days, interval string
+		want           int
+		ok             bool
+	}{
+		{"", "", 0, true}, {"0", "", 0, true}, {"2", "60", 2, true},
+		{"1", "", 0, false}, {"-1", "", 0, false}, {"2d", "", 0, false}, {"2", "5", 0, false}, {"2", "x", 0, false},
+	} {
+		t.Setenv("EVENTS_RETENTION_DAYS", tc.days)
+		t.Setenv("EVENTS_CLEANUP_INTERVAL_S", tc.interval)
+		c, err := Load()
+		if (err == nil) != tc.ok || c.EventsRetentionDays != tc.want {
+			t.Errorf("days=%q interval=%q: got %d, %v", tc.days, tc.interval, c.EventsRetentionDays, err)
+		}
+	}
+}

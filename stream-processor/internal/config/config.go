@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/envcfg"
@@ -25,6 +27,27 @@ type Config struct {
 	AnalyticsEnabled bool
 	RedisEnabled     bool
 	Redis            realtime.Config
+	// EventsRetentionDays deletes events and processing records after this many days (0 = keep).
+	EventsRetentionDays   int
+	EventsCleanupInterval time.Duration
+}
+
+// MinEventsRetentionDays keeps stored events longer than Kafka can redeliver them (Compose
+// keeps the events topic for 1 day when retention is on): a redelivered event whose row was
+// already deleted would be stored and counted again.
+const MinEventsRetentionDays = 2
+
+// strictInt is for settings that delete data: a typo must stop the start, not fall back.
+func strictInt(key string, def int) (int, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a whole number", key)
+	}
+	return n, nil
 }
 
 func ms(key string, def time.Duration) time.Duration {
@@ -87,6 +110,21 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
+	days, err := strictInt("EVENTS_RETENTION_DAYS", 0)
+	if err != nil {
+		return Config{}, err
+	}
+	if days != 0 && days < MinEventsRetentionDays {
+		return Config{}, fmt.Errorf("EVENTS_RETENTION_DAYS must be 0 (keep) or >= %d", MinEventsRetentionDays)
+	}
+	interval, err := strictInt("EVENTS_CLEANUP_INTERVAL_S", 3600)
+	if err != nil {
+		return Config{}, err
+	}
+	if interval < 60 || interval > 86400 {
+		return Config{}, fmt.Errorf("EVENTS_CLEANUP_INTERVAL_S must be 60..86400")
+	}
+	c.EventsRetentionDays, c.EventsCleanupInterval = days, time.Duration(interval)*time.Second
 	if c.MaxRetries < 1 {
 		c.MaxRetries = 1
 	}
