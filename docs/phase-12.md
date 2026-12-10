@@ -1,8 +1,8 @@
 # Phase 12 — Production readiness
 
 Specification, decisions and milestones: [specs/phase-12-spec.md](specs/phase-12-spec.md).
-Done: **12.1**. Not done: image publishing and scans (12.2), Kubernetes (12.3), load and failure tests
-(12.4), backups (12.5).
+Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"). Not done: Kubernetes
+(12.3), load and failure tests (12.4), backups (12.5).
 
 ## Several stream processors
 
@@ -63,6 +63,64 @@ startup.
   only. The dashboard (3000) and API (8082) are unchanged.
 - PostgreSQL and the object store still start as root in Compose, and the monitoring images are not pinned
   by digest.
+
+## CI/CD
+
+| Workflow | Runs on | Contents |
+|---|---|---|
+| `checks.yml` | every push and pull request | gofmt, `go vet`, staticcheck, ruff, mypy, type checks, unit tests of all services, monitoring checks, workflow lint |
+| `verify.yml` | pull requests, Mondays, by hand | end-to-end and integration suites, govulncheck, pip-audit, npm audit, secret scan of the history, CodeQL, build and Trivy scan of every image |
+| `release.yml` | `main` | both of the above, then publishing |
+| `deploy.yml` | by hand, from `main` | checks the signatures of a version, then deploys. **No cluster exists, so it stops there with an error.** |
+
+Most steps are `make` targets, so they run the same way on a Mac: `make lint`, `audit`, `scan-secrets`,
+`scan-images [NAME=egress-proxy]`, `workflow-lint`. CodeQL runs only on GitHub.
+
+**Publishing.** Each image is built on an amd64 and an arm64 machine and pushed without a tag. It is
+scanned, and only when all images pass are they signed and tagged `ghcr.io/lumeshc/streamscale/<name>:0.12.<run>`.
+There is no `latest`. Every image carries an SBOM and build provenance. Signing is keyless: there is no
+key to keep, and the signature names this repository's `release.yml` on `main`, recorded in Sigstore's public
+log. `infrastructure/images.json` lists the images. To check one:
+
+```bash
+cosign verify ghcr.io/lumeshc/streamscale/analytics-api:0.12.1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/LumeshC/streamscale/.github/workflows/release.yml@refs/heads/main
+```
+
+**Vulnerabilities.** A build fails on:
+
+- images: critical or high, with a fix available (also secrets found in an image);
+- npm: critical or high, with a fix; CodeQL: rated 7.0 or higher;
+- Go: any with a fix that our code reaches; Python: any with a fix (these tools give no severity).
+
+Exceptions go in `infrastructure/security/exceptions.yaml` with a reason and an expiry date at most 90 days
+ahead. There are none now. `.gitleaksignore` lists one false alarm, a made-up key in a unit test.
+
+Our images install the security updates released since their base image, so two builds of one commit can
+differ. Deployments therefore use digests.
+
+`go-redis` stays at 9.17.3: compiling 9.24.1 needs 1.5 GB of memory instead of 0.5 GB, which made image builds
+fail in a 4 GB Docker VM.
+
+**Not covered:** the Kafka, Redis, object store and monitoring images are other projects' builds and do not
+block ours. On 2026-12-10 the Kafka 3.8.0, Redis 7.4.12 and versitygw 1.0.13 images had fixable critical or
+high findings. Choosing their versions is part of 12.3.
+
+**Permissions.** Workflow tokens are read-only, except in the two publishing jobs of `release.yml`. Actions are
+pinned by commit, and Dependabot proposes updates weekly, a week after each release.
+
+### Before the first release
+
+These change GitHub, so each needs the owner's approval:
+
+1. Push the branch and open a pull request. This is the first real run of the workflows.
+2. Protect `main`: changes only through pull requests (no approvals needed, as there is one
+   maintainer); `Checks passed` and `Verification passed` required on an up-to-date branch; no force pushes or deletion;
+   also for administrators.
+3. Create the environments `staging` and `production`, both only from `main`, with the owner as required
+   reviewer for `production`. Without this, GitHub creates them unprotected on first use.
+4. Turn on Dependabot alerts and security updates, and require actions pinned by commit.
+5. Merge. `release.yml` then publishes the first images. New packages on a personal account start private;
+   make each one public in its package settings.
 
 ## Tests
 

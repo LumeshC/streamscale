@@ -31,11 +31,11 @@ import (
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -90,7 +90,7 @@ func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, 
 	if !ok {
 		t.Fatalf("container not on network %s", netName)
 	}
-	return n.IPAddress
+	return n.IPAddress.String()
 }
 
 func dumpLogs(t *testing.T, ctx context.Context, name string, c testcontainers.Container) {
@@ -189,7 +189,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	term(obj)
 	objHost, _ := obj.Host(ctx)
 	objPort, _ := obj.MappedPort(ctx, "7070/tcp")
-	objEndpoint := fmt.Sprintf("%s:%d", objHost, objPort.Int())
+	objEndpoint := fmt.Sprintf("%s:%d", objHost, objPort.Num())
 	mc, err := minio.New(objEndpoint, &minio.Options{Creds: credentials.NewStaticV4(s3User, s3Secret, ""),
 		Region: "us-east-1", BucketLookup: minio.BucketLookupPath})
 	if err != nil {
@@ -199,9 +199,18 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatalf("bucket: %v", err)
 	}
 
+	// Fixed names, so a run replaces the images of the last one; `make test-extraction-e2e` removes
+	// the replaced ones by this label.
 	build := func(dockerfile, target string) testcontainers.FromDockerfile {
 		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true,
-			BuildOptionsModifier: func(o *types.ImageBuildOptions) { o.Target = target }}
+			Repo: "streamscale-e2e", Tag: filepath.Base(filepath.Dir(dockerfile)),
+			BuildOptionsModifier: func(o *client.ImageBuildOptions) {
+				o.Target = target
+				if o.Labels == nil {
+					o.Labels = map[string]string{}
+				}
+				o.Labels["streamscale.e2e"] = "true"
+			}}
 	}
 
 	fx, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{

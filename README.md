@@ -35,8 +35,9 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 10 | Duplicate and version handling, data lifecycle, reliability and admin tools ([docs/phase-10.md](docs/phase-10.md)) |
 | 11 | Optional monitoring: Prometheus, Grafana, alerts, traces ([docs/phase-11.md](docs/phase-11.md)) |
 | 12.1 | Services that are safe to run as several copies, secure connections, hardened images ([docs/phase-12.md](docs/phase-12.md)) |
+| 12.2 | CI/CD: security scans, signed images, deployment stages ([docs/phase-12.md](docs/phase-12.md#cicd)) |
 
-Not yet: CI/CD for images, Kubernetes, autoscaling, backups (Phase 12.2–12.5, [spec](docs/specs/phase-12-spec.md)).
+Not yet: Kubernetes, autoscaling, backups (Phase 12.3–12.5, [spec](docs/specs/phase-12-spec.md)).
 
 ## Prerequisites
 
@@ -350,7 +351,7 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
 - `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
 - `docs/phase-11.md` — monitoring, alerts and tracing
-- `docs/phase-12.md` — running several copies, outages, secure connections, images
+- `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD
 - `docs/specs/phase-12-spec.md` — Phase 12 specification and acceptance criteria
 
 ## Known limitations

@@ -2,13 +2,15 @@
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
+	staticcheck audit audit-go audit-python audit-npm scan-secrets scan-image scan-images workflow-lint \
 	compact-events grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
 
 # A repo-root .env (git-ignored) is passed to Compose when present, e.g. EXTRACTION_API_KEYS.
 COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wildcard .env),--env-file .env)
 
+# CI adds GOTESTFLAGS=-race.
 test-unit:
-	go test ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/... ./infrastructure/monitoring/
+	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./infrastructure/monitoring/ ./infrastructure/security/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists.
 COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
@@ -22,6 +24,10 @@ POSTGRES_IMAGE := streamscale-postgres:16-pgvector
 postgres-image:
 	@$(COLIMA_ENV); docker build -q -t $(POSTGRES_IMAGE) infrastructure/docker/postgres >/dev/null
 
+# The extraction suite builds its images under fixed names; this removes only the ones a newer run
+# replaced (untagged and carrying the suite's label).
+E2E_PRUNE := docker image prune -f --filter label=streamscale.e2e=true
+
 # Existing integration suites. The Phase 7 full-pipeline test builds several
 # images and runs separately (make test-extraction-e2e).
 test-e2e: postgres-image
@@ -32,7 +38,8 @@ test-e2e: postgres-image
 # against local fixture servers only (no external websites).
 test-extraction-e2e: postgres-image
 	@$(COLIMA_ENV); \
-	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v
+	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v; status=$$?; \
+	$(E2E_PRUNE); exit $$status
 
 bench:
 	go test ./stream-processor/internal/analytics -bench=BenchmarkOnEvent -benchmem -count=3
@@ -45,7 +52,8 @@ bench-extraction:
 test-extraction-perf: postgres-image
 	@$(COLIMA_ENV); \
 	EXTRACTION_PERF=1 EXTRACTION_PERF_OUT=$(CURDIR)/docs/benchmarks/phase-7-extraction.json \
-	go test ./analytics-api/e2e -run 'TestExtractionPerf' -count=1 -timeout 45m -v
+	go test ./analytics-api/e2e -run 'TestExtractionPerf' -count=1 -timeout 45m -v; status=$$?; \
+	$(E2E_PRUNE); exit $$status
 
 test: test-unit test-e2e
 
@@ -134,13 +142,73 @@ api:
 lint: worker-lint renderer-lint intelligence-lint
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: files need formatting" && exit 1)
 	go vet ./...
+	$(MAKE) staticcheck
+
+# ---- Phase 12.2: security checks (CI runs these same targets; docs/phase-12.md) ----
+PYTHON_IMAGE := python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+AUDIT := go run ./infrastructure/security/audit
+SCANS := .scans
+
+staticcheck:
+	go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
+# Known vulnerabilities in dependencies. Exceptions: infrastructure/security/exceptions.yaml.
+audit: audit-go audit-python audit-npm
+
+audit-go:
+	@mkdir -p $(SCANS)
+	go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -format json ./... > $(SCANS)/go.json
+	$(AUDIT) -tool govulncheck < $(SCANS)/go.json
+
+# pip-audit and npm audit exit 1 when they find something; the audit command decides, and it
+# refuses a report that is missing or incomplete.
+audit-python:
+	@mkdir -p $(SCANS); for d in extraction-worker extraction-renderer intelligence-worker; do \
+		echo "$$d"; docker run --rm -v $(CURDIR)/$$d:/w:ro $(PYTHON_IMAGE) sh -c \
+			'pip -q --disable-pip-version-check install --root-user-action ignore pip-audit==2.10.1 >&2 && pip-audit -r /w/requirements-dev.txt -f json --progress-spinner off' \
+			> $(SCANS)/$$d.json; \
+		$(AUDIT) -tool pip-audit < $(SCANS)/$$d.json || exit 1; done
+
+audit-npm:
+	@mkdir -p $(SCANS); docker run --rm -v $(CURDIR)/dashboard:/app:ro -w /app $(NODE_IMAGE) npm audit --json > $(SCANS)/npm.json; \
+	$(AUDIT) -tool npm < $(SCANS)/npm.json
+
+# Secrets anywhere in the git history (never prints them).
+scan-secrets:
+	docker run --rm -v $(CURDIR):/repo:ro $(GITLEAKS_IMAGE) git /repo --redact --no-banner -v --gitleaks-ignore-path /repo/.gitleaksignore
+
+# Fails on critical or high vulnerabilities that have a fix: make scan-image IMAGE=name:tag
+scan-image:
+	@test -n "$(IMAGE)" || (echo "usage: make scan-image IMAGE=name:tag" && exit 2)
+	$(AUDIT) -tool exceptions
+	docker run --rm -v streamscale-trivy-cache:/root/.cache -v /var/run/docker.sock:/var/run/docker.sock \
+		-v $(CURDIR)/infrastructure/security/exceptions.yaml:/exceptions.yaml:ro $(TRIVY_IMAGE) \
+		image --quiet --scanners vuln,secret --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 --ignorefile /exceptions.yaml $(IMAGE)
+
+# Builds and scans every image of infrastructure/images.json, or one: make scan-images NAME=egress-proxy
+scan-images:
+	@python3 -c 'import json; [print(i["name"], i["context"], i["dockerfile"], i["target"]) for i in json.load(open("infrastructure/images.json")) if "$(NAME)" in ("", i["name"])]' | \
+	{ n=0; while read -r name context file target; do n=$$((n+1)); \
+		docker build -q -t streamscale-scan-$$name -f $$file $${target:+--target $$target} $$context </dev/null && \
+		$(MAKE) --no-print-directory scan-image IMAGE=streamscale-scan-$$name </dev/null || exit 1; \
+		docker rmi streamscale-scan-$$name >/dev/null; done; \
+	test $$n -gt 0 || { echo "no image named $(NAME)"; exit 2; }; }
+
+# Syntax, shell scripts and security of the GitHub workflows.
+workflow-lint:
+	docker run --rm -v $(CURDIR):/repo:ro -w /repo $(ACTIONLINT_IMAGE) -color
+	docker run --rm -v $(CURDIR)/.github:/repo/.github:ro $(PYTHON_IMAGE) sh -c \
+		'pip -q --disable-pip-version-check install --root-user-action ignore zizmor==1.33.1 && zizmor --offline --config /repo/.github/zizmor.yml /repo/.github'
 
 # ---- dashboard (React + TypeScript) ----
-# Runs Node in Docker, so no local Node.js install is needed. With Node 20+
+# Runs Node in Docker, so no local Node.js install is needed. With Node 24
 # installed you can instead run the npm scripts in ./dashboard directly.
 # -it only when attached to a terminal (CI and agents have no TTY).
 NODE := docker run --rm $(shell [ -t 0 ] && echo -it) -v $(CURDIR)/dashboard:/app -w /app
-NODE_IMAGE := node:20.18.1-alpine
+NODE_IMAGE := node:24.24.0-alpine3.24
 
 dashboard-install:
 	$(NODE) $(NODE_IMAGE) npm ci

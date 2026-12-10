@@ -8,6 +8,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/analyti
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/streamscale-admin ./analytics-api/cmd/streamscale-admin
 
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# Security updates released after the pinned base image. Deployments pin the built image by digest.
+RUN apk upgrade --no-cache
 COPY --from=build /out/analytics-api /usr/local/bin/analytics-api
 COPY --from=build /out/streamscale-admin /usr/local/bin/streamscale-admin
 USER 65534:65534

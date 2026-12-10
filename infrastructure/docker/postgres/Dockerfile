@@ -14,5 +14,11 @@ RUN llvm=$(pg_config --configure | grep -o "llvm[0-9][0-9]*" | head -1) \
  && make install DESTDIR=/out
 
 FROM postgres:16.16-alpine3.24@sha256:6d14bd89e560af73e76c1ce98b4f1a655b54df8799135d84e857d2b5e9607da8
+# Security updates released after the pinned base image. Deployments pin the built image by digest.
+# su-exec replaces gosu, which the base image ships built with an old Go version. The link is in
+# another directory, so the old file is really gone from the image and not only covered by the link.
+RUN apk upgrade --no-cache && apk add --no-cache su-exec \
+ && rm /usr/local/bin/gosu && ln -s /sbin/su-exec /usr/bin/gosu \
+ && gosu postgres true
 COPY --from=build /out/usr/local/lib/postgresql/ /usr/local/lib/postgresql/
 COPY --from=build /out/usr/local/share/postgresql/extension/ /usr/local/share/postgresql/extension/

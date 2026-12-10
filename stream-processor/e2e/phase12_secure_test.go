@@ -12,13 +12,14 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
@@ -95,7 +96,7 @@ func TestSecureConnections(t *testing.T) {
 	kc := start(testcontainers.ContainerRequest{
 		Image: "apache/kafka:3.8.0", ExposedPorts: []string{"9094/tcp"},
 		HostConfigModifier: func(h *container.HostConfig) {
-			h.PortBindings = nat.PortMap{"9094/tcp": {{HostIP: "127.0.0.1", HostPort: port}}}
+			h.PortBindings = network.PortMap{network.MustParsePort("9094/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: port}}}
 		},
 		Files: []testcontainers.ContainerFile{file(append(append([]byte{}, key...), cert...), "/certs/server.pem"), file(ca, "/certs/ca.pem")},
 		Env: map[string]string{

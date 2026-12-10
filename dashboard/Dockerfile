@@ -11,7 +11,8 @@ RUN npm run build
 # Serve it with nginx, which also proxies /api/* to analytics-api. Runs as the unprivileged nginx
 # user and writes only to /tmp, so the root filesystem can be read-only.
 FROM nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
-RUN rm /etc/nginx/conf.d/default.conf
+# Security updates released after the pinned base image. Deployments pin the built image by digest.
+RUN apk upgrade --no-cache && rm /etc/nginx/conf.d/default.conf
 COPY nginx-main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/templates/dashboard.conf.template
 COPY security-headers.conf /etc/nginx/snippets/security-headers.conf

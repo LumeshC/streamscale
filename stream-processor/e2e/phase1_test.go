@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -192,12 +191,8 @@ func TestPhase1GeneratorToPostgres(t *testing.T) {
 // buildGenerator compiles ./event-generator into a temp dir.
 func buildGenerator(t *testing.T) string {
 	t.Helper()
-	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(goBin); err != nil {
-		goBin = "go"
-	}
 	out := filepath.Join(t.TempDir(), "event-generator")
-	cmd := exec.Command(goBin, "build", "-o", out, "./event-generator")
+	cmd := exec.Command("go", "build", "-o", out, "./event-generator")
 	cmd.Dir = filepath.Join("..", "..") // module root, from stream-processor/e2e
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build event-generator: %v\n%s", err, b)

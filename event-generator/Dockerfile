@@ -7,6 +7,8 @@ COPY event-generator ./event-generator
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/event-generator ./event-generator
 
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# Security updates released after the pinned base image. Deployments pin the built image by digest.
+RUN apk upgrade --no-cache
 COPY --from=build /out/event-generator /usr/local/bin/event-generator
 USER 65534:65534
 EXPOSE 8080
