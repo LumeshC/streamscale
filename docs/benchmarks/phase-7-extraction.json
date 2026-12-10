@@ -1,0 +1,38 @@
+{
+  "runs": [
+    {
+      "workers": 1,
+      "submit_samples": 50,
+      "submit_single_url_p50_ms": 8.43,
+      "submit_single_url_p95_ms": 13.091,
+      "batch_urls": 100,
+      "batch_submit_ms": 32.976,
+      "batch_time_to_terminal_s": 2.824978916,
+      "sources_per_second": 35.39849428030209,
+      "fetch_p50_ms": 13,
+      "fetch_p95_ms": 14,
+      "extract_p50_ms": 6,
+      "extract_p95_ms": 6,
+      "source_submit_to_done_p50_ms": 1369.655,
+      "source_submit_to_done_p95_ms": 2556.051,
+      "succeeded": 100
+    },
+    {
+      "workers": 3,
+      "submit_samples": 50,
+      "submit_single_url_p50_ms": 9.671,
+      "submit_single_url_p95_ms": 15.884,
+      "batch_urls": 100,
+      "batch_submit_ms": 40.739,
+      "batch_time_to_terminal_s": 5.422376167,
+      "sources_per_second": 18.442099352787302,
+      "fetch_p50_ms": 18,
+      "fetch_p95_ms": 43,
+      "extract_p50_ms": 9,
+      "extract_p95_ms": 18,
+      "source_submit_to_done_p50_ms": 4200.823,
+      "source_submit_to_done_p95_ms": 5092.547,
+      "succeeded": 100
+    }
+  ]
+}

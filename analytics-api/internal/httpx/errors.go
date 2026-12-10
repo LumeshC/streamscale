@@ -17,7 +17,32 @@ const (
 	CodeTimeout          = "timeout"
 	CodeUnavailable      = "unavailable"
 	CodeInternal         = "internal"
+
+	// Phase 7 (extraction routes).
+	CodeUnauthorized         = "unauthorized"
+	CodePayloadTooLarge      = "payload_too_large"
+	CodeUnsupportedMediaType = "unsupported_media_type"
+	CodeIdempotencyConflict  = "idempotency_conflict"
+	CodeRateLimited          = "rate_limited"
+
+	// Phase 8.
+	CodeCSRFFailed     = "csrf_failed"
+	CodeForbidden      = "forbidden"
+	CodeNothingToRetry = "nothing_to_retry"
+	CodeRetryLimit     = "retry_limit"
+
+	// Phase 10.3.
+	CodeAlreadyResolved = "already_resolved"
+	CodeNotReplayable   = "not_replayable"
 )
+
+// MethodRoute is a method-qualified route (Phase 7+ /v1 API). The OpenAPI sync
+// test compares these (METHOD path) pairs with the spec.
+type MethodRoute struct {
+	Method  string
+	Path    string // OpenAPI-style template, e.g. /v1/extractions/{job_id}
+	Handler http.HandlerFunc
+}
 
 // FieldError describes one invalid input.
 type FieldError struct {
@@ -56,6 +81,18 @@ func NotFound(msg string) *APIError {
 
 func Unavailable(msg string, cause error) *APIError {
 	return &APIError{Status: http.StatusServiceUnavailable, Code: CodeUnavailable, Message: msg, cause: cause}
+}
+
+// NewError builds an APIError with an explicit status and code.
+func NewError(status int, code, msg string) *APIError {
+	return &APIError{Status: status, Code: code, Message: msg}
+}
+
+// InvalidBody is a 400 for request-body validation failures (same code as
+// query validation, so clients handle one shape).
+func InvalidBody(details ...FieldError) *APIError {
+	return &APIError{Status: http.StatusBadRequest, Code: CodeInvalidParameter,
+		Message: "one or more request fields are invalid", Details: details}
 }
 
 // FromError maps any error to an APIError. Deadline errors become 504 so

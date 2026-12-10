@@ -1,6 +1,19 @@
+# Phase 11: rotate container logs (10 MB x 3 per container); long-running services restart
+# after a crash (a stream processor once stayed down for five days).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
-    image: postgres:16-alpine
+    logging: *default-logging
+    restart: unless-stopped
+    # postgres:16-alpine plus pgvector (Phase 9); same libc and collation as before.
+    image: streamscale-postgres:16-pgvector
+    build:
+      context: postgres
     environment:
       POSTGRES_USER: streamscale
       POSTGRES_PASSWORD: streamscale
@@ -14,12 +27,15 @@ services:
       retries: 20
     volumes:
       - streamscale_pg:/var/lib/postgresql/data
+    networks: [default, ss-backend]
 
   # Real-time state only (Phase 4). Pure cache: no RDB/AOF persistence, bounded
   # memory, LRU eviction among TTL'd keys (every processor key has a TTL).
   # Losing this container loses only "last few minutes" views; PostgreSQL is the
   # system of record.
   redis:
+    logging: *default-logging
+    restart: unless-stopped
     image: redis:7-alpine
     command:
       - redis-server
@@ -33,6 +49,7 @@ services:
       - volatile-lru
     ports:
       - "6379:6379"
+    networks: [default, ss-backend]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -40,6 +57,8 @@ services:
       retries: 20
 
   kafka:
+    logging: *default-logging
+    restart: unless-stopped
     image: apache/kafka:3.8.0
     hostname: kafka
     ports:
@@ -59,6 +78,13 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      # Phase 11: the log lives on a named volume, so recreating the container (any change
+      # to this service) keeps topics, messages and consumer offsets. CLUSTER_ID must stay
+      # the same as long as the volume exists.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - streamscale_kafka:/var/lib/kafka/data
+    networks: [default, ss-backend]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list"]
       interval: 5s
@@ -67,20 +93,38 @@ services:
       start_period: 15s
 
   kafka-init:
+    logging: *default-logging
     image: apache/kafka:3.8.0
     depends_on:
       kafka:
         condition: service_healthy
     restart: "no"
+    environment:
+      EVENTS_RETENTION_DAYS: ${EVENTS_RETENTION_DAYS:-0}
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events.dlq --partitions 3 --replication-factor 1
+        for t in extraction.jobs extraction.retry; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
+        done
+        for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
+        done
+        # With event retention on, events stay in Kafka for 1 day (instead of 7), so PostgreSQL
+        # always keeps an event longer than Kafka can redeliver it. Off: back to the defaults.
+        if [ "$${EVENTS_RETENTION_DAYS:-0}" -ge 2 ] 2>/dev/null; then
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name events --add-config retention.ms=86400000,segment.ms=3600000 || exit 1
+        elif /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --describe --entity-type topics --entity-name events | grep -q 'retention.ms=86400000'; then
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --entity-type topics --entity-name events --delete-config retention.ms,segment.ms || exit 1
+        fi
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
   stream-processor:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: stream-processor/Dockerfile
@@ -96,6 +140,9 @@ services:
       redis:
         condition: service_started
     environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SAMPLE_RATIO: ${OTEL_EVENTS_SAMPLE_RATIO:-0.01}
       KAFKA_BROKERS: kafka:9092
       KAFKA_TOPIC: events
       KAFKA_PARTITIONS: "3"
@@ -109,6 +156,9 @@ services:
       PROCESSOR_RETRY_MAX_MS: "2000"
       ANALYTICS_ENABLED: "true"
       ANALYTICS_ALLOWED_LATENESS_MS: "30000"
+      # Delete raw events and processing records after N days (0 = keep; otherwise >= 2).
+      EVENTS_RETENTION_DAYS: ${EVENTS_RETENTION_DAYS:-0}
+      EVENTS_CLEANUP_INTERVAL_S: ${EVENTS_CLEANUP_INTERVAL_S:-3600}
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
       REDIS_POOL_SIZE: "20"
@@ -125,6 +175,8 @@ services:
       start_period: 10s
 
   analytics-api:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: analytics-api/Dockerfile
@@ -137,6 +189,8 @@ services:
       redis:
         condition: service_started
     environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       API_HTTP_ADDR: ":8082"
       DATABASE_URL: postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
       API_DB_MAX_CONNS: "10"
@@ -148,6 +202,27 @@ services:
       KAFKA_GROUP_ID: streamscale-processor
       KAFKA_TOPIC: events
       LOG_LEVEL: info
+      # Phase 7 service keys (optional; see `make extraction-key`). Phase 8 users sign in instead.
+      EXTRACTION_API_KEYS: ${EXTRACTION_API_KEYS:-}
+      # Local development over http://localhost: the session cookie cannot be Secure.
+      # Production (HTTPS) must keep the default (true).
+      API_COOKIE_SECURE: "false"
+      API_AI_EMBED_URL: http://intelligence-worker:8086 # Phase 9 semantic search (query embeddings)
+      # Phase 10: reuse window and identity; 10.2 retention (0 = keep) and cleanup of unreferenced files.
+      EXTRACTION_FRESHNESS_S: ${EXTRACTION_FRESHNESS_S:-3600}
+      EXTRACTION_CONFIG_VERSION: ${EXTRACTION_CONFIG_VERSION:-extraction-config/1}
+      RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-0}
+      RETENTION_RESULTS_DAYS: ${RETENTION_RESULTS_DAYS:-0}
+      RETENTION_VERSIONS_KEEP: ${RETENTION_VERSIONS_KEEP:-0}
+      CLEANUP_INTERVAL_S: ${CLEANUP_INTERVAL_S:-3600}
+      CLEANUP_GRACE_S: ${CLEANUP_GRACE_S:-3600}
+      # Phase 10.3: stale threshold; the API records extraction.dlq / intelligence.dlq.
+      EXTRACTION_STALE_JOB_S: ${EXTRACTION_STALE_JOB_S:-3600}
+      API_DLQ_RECORDER: ${API_DLQ_RECORDER:-true}
+      S3_ENDPOINT: http://objectstore:7070
+      S3_BUCKET: streamscale-extraction
+      S3_ACCESS_KEY_ID: streamscale-dev # dev only
+      S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
     ports:
       - "8082:8082"
     healthcheck:
@@ -158,6 +233,8 @@ services:
       start_period: 5s
 
   dashboard:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../../dashboard
     depends_on:
@@ -172,6 +249,8 @@ services:
       retries: 10
 
   event-generator:
+    logging: *default-logging
+    restart: unless-stopped
     build:
       context: ../..
       dockerfile: event-generator/Dockerfile
@@ -181,6 +260,9 @@ services:
       kafka-init:
         condition: service_completed_successfully
     environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SAMPLE_RATIO: ${OTEL_EVENTS_SAMPLE_RATIO:-0.01}
       KAFKA_BROKERS: kafka:9092
       KAFKA_TOPIC: events
       KAFKA_PARTITIONS: "3"
@@ -196,5 +278,330 @@ services:
       timeout: 5s
       retries: 10
 
+  # ---------------- Phase 7: extraction ----------------
+
+  # S3-compatible object storage for raw documents and extraction artifacts.
+  # versitygw (Apache-2.0) with a POSIX backend; code uses only the generic S3
+  # API, so AWS S3 (or any S3-compatible store) can replace it. Not published
+  # on the host; analytics-api and the worker reach it on Docker networks.
+  objectstore:
+    logging: *default-logging
+    restart: unless-stopped
+    image: versity/versitygw:v1.0.13
+    command: ["posix", "/data"]
+    environment:
+      ROOT_ACCESS_KEY: streamscale-dev # dev only
+      ROOT_SECRET_KEY: streamscale-dev-secret # dev only
+    volumes:
+      - streamscale_objects:/data
+    networks: [default, ss-backend]
+
+  objectstore-init:
+    logging: *default-logging
+    build:
+      context: ../..
+      dockerfile: extraction-worker/Dockerfile
+      target: runtime
+    restart: "no"
+    depends_on:
+      objectstore:
+        condition: service_started
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import time, boto3
+        from botocore.config import Config
+        s3 = boto3.client("s3", endpoint_url="http://objectstore:7070", region_name="us-east-1",
+                          aws_access_key_id="streamscale-dev", aws_secret_access_key="streamscale-dev-secret",
+                          config=Config(s3={"addressing_style": "path"}))
+        for i in range(60):
+            try:
+                if "streamscale-extraction" not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
+                    s3.create_bucket(Bucket="streamscale-extraction")
+                print("bucket streamscale-extraction ready"); break
+            except Exception as exc:
+                print("waiting for object store:", type(exc).__name__); time.sleep(1)
+        else:
+            raise SystemExit("object store not reachable")
+
+  # The ONLY outbound path for extraction traffic: validates every dialed IP
+  # (SSRF), per-domain rate limits, byte/time caps. Not published on the host.
+  egress-proxy:
+    logging: *default-logging
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: egress-proxy/Dockerfile
+    depends_on:
+      redis:
+        condition: service_started
+    environment:
+      EGRESS_LISTEN_ADDR: ":3128"
+      EGRESS_HEALTH_ADDR: ":8083"
+      REDIS_ENABLED: "true"
+      REDIS_ADDR: redis:6379
+      EGRESS_DOMAIN_RPS: "5"
+      EGRESS_DOMAIN_BURST: "20"
+      # Phase 10.3: per-domain concurrent connections, wait for a slot, per-domain overrides.
+      EGRESS_DOMAIN_CONCURRENCY: ${EGRESS_DOMAIN_CONCURRENCY:-2}
+      EGRESS_DOMAIN_WAIT_MS: ${EGRESS_DOMAIN_WAIT_MS:-5000}
+      EGRESS_DOMAIN_LIMITS: ${EGRESS_DOMAIN_LIMITS:-}
+      LOG_LEVEL: info
+      # EGRESS_ALLOW_CIDRS must never be set here (tests only).
+    networks: [default, ss-egress]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Isolated JavaScript renderer (Playwright + Chromium). Only on ss-egress: it can
+  # reach egress-proxy (all browser traffic, including loopback, goes through it)
+  # and is reachable by the worker. No credentials, no host ports.
+  # Chromium keeps its own sandbox: Playwright's seccomp profile allows the user
+  # namespaces it needs, and CAP_SYS_CHROOT is the only capability in the bounding
+  # set (the browser runs as the non-root pwuser with no effective capabilities).
+  extraction-renderer:
+    logging: *default-logging
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: extraction-renderer/Dockerfile
+      target: runtime
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      EGRESS_PROXY_URL: http://egress-proxy:3128
+      RENDER_MAX_CONCURRENCY: "2"
+      RENDER_TIMEOUT_MS: "30000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=../../extraction-renderer/seccomp_profile.json
+    mem_limit: 1g
+    pids_limit: 256
+    networks: [ss-egress]
+
+  # Python extraction workers. Only on internal networks: no direct internet
+  # route, so every fetch must go through egress-proxy. Scale with
+  # `docker compose up --scale extraction-worker=3` (extraction.jobs has 6 partitions).
+  extraction-worker:
+    logging: *default-logging
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: extraction-worker/Dockerfile
+      target: runtime
+    depends_on:
+      stream-processor:
+        condition: service_healthy # owns migrations (0005 adds the extraction tables)
+      kafka-init:
+        condition: service_completed_successfully
+      objectstore-init:
+        condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
+      extraction-renderer:
+        condition: service_healthy
+    environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      S3_ENDPOINT: http://objectstore:7070
+      S3_BUCKET: streamscale-extraction
+      S3_ACCESS_KEY_ID: streamscale-dev # dev only
+      S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
+      REDIS_ENABLED: "true"
+      REDIS_ADDR: redis:6379
+      EGRESS_PROXY_URL: http://egress-proxy:3128
+      RENDERER_URL: http://extraction-renderer:8085
+      EXTRACTION_MAX_ATTEMPTS: "3"
+      EXTRACTION_RESPECT_ROBOTS: "true"
+      LOG_LEVEL: info
+    networks: [ss-backend, ss-egress]
+
+  # Phase 9: AI enrichment. Consumes extraction.processed / intelligence.requests and
+  # runs opt-in features with a local model (Ollama on the host, decision D2). It never
+  # fetches URLs; it is on the default network only to reach the model server.
+  intelligence-worker:
+    logging: *default-logging
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: intelligence-worker/Dockerfile
+      target: runtime
+    depends_on:
+      stream-processor:
+        condition: service_healthy # owns migrations (0007 adds the AI tables)
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      AI_OLLAMA_URL: ${AI_OLLAMA_URL:-http://host.docker.internal:11434}
+      AI_TEXT_MODEL: ${AI_TEXT_MODEL:-llama3.2:3b}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-nomic-embed-text}
+      AI_DAILY_TOKEN_LIMIT: ${AI_DAILY_TOKEN_LIMIT:-2000000}
+      LOG_LEVEL: info
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [ss-backend, default]
+
+  # ---- Phase 11.2: optional monitoring stack (`make up-monitoring`, profile "monitoring") ----
+  # UIs are bound to 127.0.0.1 only. Prometheus keeps 7 days or 2 GB, whichever is smaller.
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v2.55.1
+    logging: *default-logging
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - streamscale_prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    # Scrapes services on all three networks (the renderer and worker live on the internal
+    # ones). Prometheus exposes no write or admin API here.
+    networks: [default, ss-backend, ss-egress]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  alertmanager:
+    profiles: [monitoring]
+    image: prom/alertmanager:v0.27.0
+    logging: *default-logging
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ../monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana-oss:11.3.1
+    logging: *default-logging
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Set in .env (`make grafana-password` generates one; never committed). `make
+      # up-monitoring` refuses to start Grafana without it.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      # Local viewing without signing in; editing needs the admin account.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/01-system-overview.json
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - streamscale_grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Phase 11.3: traces. Services send OTLP to the collector only when OTEL_ENABLED=true
+  # (`make up-monitoring` sets it); Tempo keeps 48 hours.
+  otel-collector:
+    profiles: [monitoring]
+    image: otel/opentelemetry-collector:0.114.0
+    logging: *default-logging
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ../monitoring/otel-collector/config.yml:/etc/otelcol/config.yml:ro
+    # Reachable from services on all three networks (the renderer only has ss-egress).
+    networks: [default, ss-backend, ss-egress]
+
+  tempo:
+    profiles: [monitoring]
+    image: grafana/tempo:2.6.1
+    logging: *default-logging
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo.yml"]
+    # Tempo runs as uid 10001; the named volume is created root-owned, so run as root locally.
+    user: "0:0"
+    volumes:
+      - ../monitoring/tempo/tempo.yml:/etc/tempo.yml:ro
+      - streamscale_tempo:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+
+  postgres-exporter:
+    profiles: [monitoring]
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    logging: *default-logging
+    restart: unless-stopped
+    environment:
+      # The local development credentials already used by the stack (dev only).
+      DATA_SOURCE_NAME: postgresql://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
+    networks: [default]
+
+  redis-exporter:
+    profiles: [monitoring]
+    image: oliver006/redis_exporter:v1.66.0
+    logging: *default-logging
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    networks: [default]
+
+  kafka-exporter:
+    profiles: [monitoring]
+    image: danielqsj/kafka-exporter:v1.8.0
+    logging: *default-logging
+    restart: unless-stopped
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.8.0"]
+    networks: [default]
+
 volumes:
   streamscale_pg:
+  streamscale_objects:
+  streamscale_kafka:
+  streamscale_prometheus:
+  streamscale_grafana:
+  streamscale_tempo:
+
+networks:
+  # Internal-only networks: containers on them have no route to the internet.
+  ss-backend:
+    internal: true
+  ss-egress:
+    internal: true

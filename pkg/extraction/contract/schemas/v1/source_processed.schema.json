@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/extraction/v1/source_processed.schema.json",
+  "title": "extraction.source_processed (topic extraction.processed)",
+  "type": "object",
+  "allOf": [{ "$ref": "common.schema.json#/$defs/envelope" }],
+  "required": ["final_status", "result_ref", "error", "attempts", "job_status"],
+  "properties": {
+    "message_type": { "const": "extraction.source_processed" },
+    "final_status": { "enum": ["succeeded", "failed"] },
+    "result_ref": { "type": ["string", "null"], "pattern": "^s3://[^/]+/.+" },
+    "error": { "oneOf": [{ "$ref": "common.schema.json#/$defs/error" }, { "type": "null" }] },
+    "attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "job_status": { "enum": ["queued", "running", "succeeded", "partially_succeeded", "failed"] }
+  },
+  "unevaluatedProperties": false
+}

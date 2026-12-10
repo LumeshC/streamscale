@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/intelligence/v1/run_event.schema.json",
+  "title": "intelligence.run_succeeded / intelligence.run_failed (topic intelligence.events): one terminal AI run",
+  "type": "object",
+  "required": ["schema_version", "message_type", "message_id", "produced_at", "job_id", "source_id", "run_id",
+               "feature", "status", "attempts", "provider", "model", "input_tokens", "output_tokens", "error"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "message_type": { "enum": ["intelligence.run_succeeded", "intelligence.run_failed"] },
+    "message_id": { "$ref": "#/$defs/uuid" },
+    "produced_at": { "type": "string", "format": "date-time", "minLength": 20 },
+    "job_id": { "$ref": "#/$defs/uuid" },
+    "source_id": { "$ref": "#/$defs/uuid" },
+    "run_id": { "$ref": "#/$defs/uuid" },
+    "feature": { "$ref": "#/$defs/feature" },
+    "status": { "enum": ["succeeded", "failed"] },
+    "attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "provider": { "type": "string", "maxLength": 64 },
+    "model": { "type": "string", "maxLength": 128 },
+    "input_tokens": { "type": "integer", "minimum": 0 },
+    "output_tokens": { "type": "integer", "minimum": 0 },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["code", "class", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z0-9_]{2,64}$" },
+            "class": { "enum": ["permanent", "transient"] },
+            "message": { "type": "string", "maxLength": 1024 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "feature": { "enum": ["summary", "entities", "classification", "topics", "keywords", "structured", "embeddings"] }
+  }
+}

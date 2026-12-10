@@ -1,0 +1,269 @@
+# promtool test rules alerts_test.yml — unit tests for alerts.yml (make monitoring-check).
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: service down after 2 minutes, not before
+    interval: 1m
+    input_series:
+      - series: 'up{job="stream-processor", instance="stream-processor:8081"}'
+        values: "1 0 0 0 0"
+      - series: 'up{job="analytics-api", instance="analytics-api:8092"}'
+        values: "1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: stream-processor, instance: "stream-processor:8081" }
+            exp_annotations:
+              summary: "stream-processor is down"
+              description: "Prometheus cannot scrape stream-processor (stream-processor:8081) for 2 minutes."
+              runbook: "docs/phase-11.md#servicedown"
+
+  - name: a crash-looping service is reported
+    interval: 5m
+    input_series:
+      - series: 'process_start_time_seconds{job="extraction-worker"}'
+        values: "100 400 700 1000 1000"
+      - series: 'process_start_time_seconds{job="analytics-api"}'
+        values: "100 100 100 100 100"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ServiceRestarting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: extraction-worker }
+            exp_annotations:
+              summary: "extraction-worker restarted 3 times in 30 minutes"
+              description: "The process keeps crashing; Compose restarts it (restart: unless-stopped)."
+              runbook: "docs/phase-11.md#servicerestarting"
+
+  - name: growing lag warns, very large lag is critical, shrinking lag does not warn
+    interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="streamscale-processor", topic="events", partition="0"}'
+        values: "20000+1000x40"
+      - series: 'kafka_consumergroup_lag{consumergroup="streamscale-extraction-worker", topic="extraction.jobs", partition="0"}'
+        values: "50000-500x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, consumergroup: streamscale-processor }
+            exp_annotations:
+              summary: "Consumer group streamscale-processor lags 50k messages and growing"
+              description: "The group consumes slower than producers write, for 10 minutes."
+              runbook: "docs/phase-11.md#kafkaconsumerlaghigh"
+      - eval_time: 40m
+        alertname: KafkaConsumerLagCritical
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, consumergroup: streamscale-processor }
+            exp_annotations:
+              summary: "Consumer group streamscale-processor lags 60k messages and growing"
+              description: "The group consumes slower than producers write, for 10 minutes."
+              runbook: "docs/phase-11.md#kafkaconsumerlaghigh"
+
+  - name: critical lag
+    interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="streamscale-processor", topic="events", partition="0"}'
+        values: "200000x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: KafkaConsumerLagCritical
+        exp_alerts:
+          - exp_labels: { severity: critical, consumergroup: streamscale-processor }
+            exp_annotations:
+              summary: "Consumer group streamscale-processor lags 200k messages"
+              runbook: "docs/phase-11.md#kafkaconsumerlaghigh"
+
+  - name: processor stalled while events keep arriving (processor not even scraped)
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="events", partition="0"}'
+        values: "0+300x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: EventProcessorStalled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Events are produced but the stream processor reads none"
+              description: "New messages arrive on topic events while the processor's received rate is 0."
+              runbook: "docs/phase-11.md#eventprocessorstalled"
+
+  - name: processor keeping up does not alert
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="events", partition="0"}'
+        values: "0+300x20"
+      - series: 'streamscale_events_received_total{topic="events", partition="0"}'
+        values: "0+300x20"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: EventProcessorStalled
+        exp_alerts: []
+
+  - name: extraction failure rate needs enough attempts
+    interval: 1m
+    input_series:
+      - series: 'streamscale_extraction_attempts_total{outcome="failed", error_class="transient", error_code="http_503"}'
+        values: "0+2x40"
+      - series: 'streamscale_extraction_attempts_total{outcome="succeeded", error_class="none", error_code="none"}'
+        values: "0+2x40"
+      - series: 'streamscale_extraction_retries_total{error_code="http_503"}'
+        values: "0+2x40"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ExtractionFailureRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "50% of extraction attempts fail"
+              runbook: "docs/phase-11.md#extractionfailureratehigh"
+      - eval_time: 35m
+        alertname: ExtractionRetryRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "50% of extraction attempts are retried"
+              runbook: "docs/phase-11.md#extractionretryratehigh"
+
+  - name: a few failures on a quiet system do not alert
+    interval: 1m
+    input_series:
+      - series: 'streamscale_extraction_attempts_total{outcome="failed", error_class="permanent", error_code="not_found"}'
+        values: "0 0 1 1 1 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ExtractionFailureRateHigh
+        exp_alerts: []
+
+  - name: dead letters growing
+    interval: 5m
+    input_series:
+      - series: 'streamscale_dead_letters_recorded_total{topic="extraction.dlq", reason="retries_exhausted"}'
+        values: "0 0 1 2 2"
+      - series: 'streamscale_dead_letters{topic="extraction.dlq", status="open"}'
+        values: "0 0 1 2 2"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DeadLettersGrowing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "New dead letters in the last hour (2)"
+              description: "Open dead letters wait for replay or discard on the Operations page."
+              runbook: "docs/phase-11.md#deadlettersgrowing"
+
+  - name: replayed dead letters stop the alert
+    interval: 5m
+    input_series:
+      - series: 'streamscale_dead_letters_recorded_total{topic="extraction.dlq", reason="retries_exhausted"}'
+        values: "0 0 1 2 2"
+      - series: 'streamscale_dead_letters{topic="extraction.dlq", status="open"}'
+        values: "0 0 1 2 0"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DeadLettersGrowing
+        exp_alerts: []
+
+  - name: database connections and pools
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_count{datname="streamscale", state="active"}'
+        values: "90x10"
+      - series: 'pg_settings_max_connections'
+        values: "100x10"
+      - series: 'streamscale_db_pool_connections{job="analytics-api", pool="extraction", state="acquired"}'
+        values: "10x10"
+      - series: 'streamscale_db_pool_connections{job="analytics-api", pool="extraction", state="max"}'
+        values: "10x10"
+      - series: 'streamscale_db_pool_empty_acquires_total{job="analytics-api", pool="extraction"}'
+        values: "0+5x10"
+      - series: 'streamscale_db_pool_connections{job="analytics-api", pool="read", state="acquired"}'
+        values: "2x10"
+      - series: 'streamscale_db_pool_connections{job="analytics-api", pool="read", state="max"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DatabaseConnectionsExhausted
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "PostgreSQL uses 90% of max_connections"
+              runbook: "docs/phase-11.md#databaseconnectionsexhausted"
+      - eval_time: 8m
+        alertname: DatabasePoolSaturated
+        exp_alerts:
+          - exp_labels: { severity: warning, job: analytics-api, pool: extraction }
+            exp_annotations:
+              summary: "analytics-api pool extraction is full and requests wait for connections"
+              runbook: "docs/phase-11.md#databaseconnectionsexhausted"
+
+  - name: redis down
+    interval: 1m
+    input_series:
+      - series: 'redis_up{job="redis"}'
+        values: "1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: redis }
+            exp_annotations:
+              summary: "Redis is unreachable"
+              description: "Services fall back (real-time state, rate limits, robots cache) but run degraded."
+              runbook: "docs/phase-11.md#redisdown"
+
+  - name: worker consuming nothing while jobs arrive (it is up, but holds no partitions)
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="extraction.jobs", partition="0"}'
+        values: "0+1x40"
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="processed"}'
+        values: "5x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ExtractionWorkerStalled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Extraction jobs arrive but the worker handles none"
+              description: "Messages were published to extraction.jobs/retry in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
+              runbook: "docs/phase-11.md#extractionworkerstalled"
+
+  - name: a working worker does not alert
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="extraction.jobs", partition="0"}'
+        values: "0+1x40"
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="processed"}'
+        values: "0+1x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ExtractionWorkerStalled
+        exp_alerts: []
+
+  - name: event retention failing repeatedly
+    interval: 1m
+    input_series:
+      - series: 'streamscale_event_retention_runs_total{job="stream-processor", outcome="error"}'
+        values: "0x59 1x59 2x60"
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: EventRetentionFailing
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: EventRetentionFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Expired events are not being deleted"
+              description: "At least two event retention runs failed in 3 hours; the database keeps growing."
+              runbook: "docs/phase-11.md#eventretentionfailing"

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/extraction/v1/result.schema.json",
+  "title": "extraction-result/1",
+  "type": "object",
+  "required": [
+    "schema_version", "job_id", "source_id", "attempt", "source_url", "final_url", "redirect_chain",
+    "source_type", "content_type", "declared_content_type", "status", "profile", "title",
+    "extracted_text", "text_length", "text_truncated", "structured_data", "metadata",
+    "discovered_links", "content_hash", "bytes_fetched", "extraction_timestamp",
+    "connector_name", "connector_version", "warnings", "error", "timings"
+  ],
+  "properties": {
+    "schema_version": { "const": "extraction-result/1" },
+    "job_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "source_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "attempt": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "source_url": { "type": "string", "maxLength": 2048 },
+    "final_url": { "$ref": "common.schema.json#/$defs/url" },
+    "redirect_chain": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object", "required": ["url", "status"],
+        "properties": { "url": { "type": "string" }, "status": { "type": "integer" } },
+        "additionalProperties": false
+      }
+    },
+    "source_type": { "$ref": "common.schema.json#/$defs/sourceType" },
+    "content_type": { "type": "string", "maxLength": 255 },
+    "declared_content_type": { "type": ["string", "null"], "maxLength": 255 },
+    "status": { "enum": ["succeeded", "partial", "failed"] },
+    "profile": { "enum": ["generic", "news", "ecommerce"] },
+    "title": { "type": ["string", "null"] },
+    "extracted_text": { "type": ["string", "null"] },
+    "text_length": { "type": "integer", "minimum": 0 },
+    "text_truncated": { "type": "boolean" },
+    "structured_data": { "type": ["object", "null"] },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "http_status": { "type": "integer" },
+        "headers": {
+          "type": "object",
+          "propertyNames": { "enum": ["content-type", "content-length", "last-modified", "etag", "content-language"] },
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "discovered_links": {
+      "type": "array", "maxItems": 1000,
+      "items": {
+        "type": "object", "required": ["url", "text", "rel", "kind"],
+        "properties": {
+          "url": { "$ref": "common.schema.json#/$defs/url" },
+          "text": { "type": ["string", "null"], "maxLength": 500 },
+          "rel": { "type": ["string", "null"] },
+          "kind": { "enum": ["anchor", "canonical", "alternate", "next", "prev", "image", "document", "api_next"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "bytes_fetched": { "type": "integer", "minimum": 0 },
+    "extraction_timestamp": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "connector_name": { "type": "string" },
+    "connector_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["code", "message"],
+        "properties": { "code": { "type": "string" }, "message": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    "error": { "oneOf": [{ "$ref": "common.schema.json#/$defs/error" }, { "type": "null" }] },
+    "timings": {
+      "type": "object", "required": ["fetch_ms", "extract_ms"],
+      "properties": { "fetch_ms": { "type": "integer", "minimum": 0 }, "extract_ms": { "type": "integer", "minimum": 0 } },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

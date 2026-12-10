@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.streamscale.dev/extraction/v1/job.schema.json",
+  "title": "extraction.job (topics extraction.jobs and extraction.retry)",
+  "type": "object",
+  "allOf": [{ "$ref": "common.schema.json#/$defs/envelope" }],
+  "required": ["url", "normalized_url", "profile", "render_mode", "options", "max_attempts", "submitted_at", "api_key_id"],
+  "properties": {
+    "message_type": { "const": "extraction.job" },
+    "url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "normalized_url": { "$ref": "common.schema.json#/$defs/url" },
+    "profile": { "enum": ["auto", "generic", "news", "ecommerce"] },
+    "render_mode": { "enum": ["auto", "never", "always"] },
+    "options": {
+      "type": "object",
+      "required": ["ocr"],
+      "properties": { "ocr": { "type": "boolean" } },
+      "additionalProperties": false
+    },
+    "max_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "submitted_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "api_key_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "not_before": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "previous_error": {
+      "type": "object",
+      "required": ["code", "class"],
+      "properties": {
+        "code": { "type": "string" },
+        "class": { "$ref": "common.schema.json#/$defs/errorClass" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "unevaluatedProperties": false
+}

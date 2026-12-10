@@ -14,11 +14,13 @@ import (
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	procanalytics "github.com/LumeshC/streamscale/stream-processor/internal/analytics"
 	"github.com/LumeshC/streamscale/stream-processor/internal/config"
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
 	"github.com/LumeshC/streamscale/stream-processor/internal/dlq"
 	"github.com/LumeshC/streamscale/stream-processor/internal/realtime"
+	"github.com/LumeshC/streamscale/stream-processor/internal/retention"
 	"github.com/LumeshC/streamscale/stream-processor/internal/retry"
 	"github.com/LumeshC/streamscale/stream-processor/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,12 +37,25 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := connectDB(ctx, cfg.DatabaseURL, log)
+	// Phase 11.3: tracing (exported only with OTEL_ENABLED=true).
+	stopTracing, err := obs.SetupTracing(ctx, "stream-processor", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() { _ = stopTracing(context.Background()) }()
+
+	// Phase 11: Prometheus metrics on the health listener (/metrics).
+	reg := obs.NewRegistry("stream-processor")
+	tracer := obs.NewQueryTracer(reg)
+
+	pool, err := connectDB(ctx, cfg.DatabaseURL, tracer, log)
 	if err != nil {
 		log.Error("postgres", "err", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
+	reg.MustRegister(obs.NewPoolCollector(pool, "main"))
 
 	if err := store.Migrate(ctx, pool); err != nil {
 		log.Error("migrate", "err", err)
@@ -77,7 +92,7 @@ func main() {
 	// circuit breaker degrades to "durable path only" when Redis is down.
 	var tracker *realtime.Tracker
 	var rtSink consume.RealtimeSink
-	healthOpts := []health.Option{}
+	healthOpts := []health.Option{health.WithRoutes(obs.Route(reg))}
 	if cfg.RedisEnabled {
 		tracker = realtime.NewTracker(realtime.NewClient(cfg.Redis), cfg.Redis, log)
 		defer func() { _ = tracker.Close() }()
@@ -109,6 +124,7 @@ func main() {
 		Analytics: engine,
 		Realtime:  rtSink,
 		Log:       log,
+		Metrics:   consume.NewMetrics(reg),
 	})
 	defer func() { _ = proc.Close() }()
 
@@ -120,6 +136,23 @@ func main() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("health server", "err", err)
 		}
+	}()
+
+	// Deletes expired events (off unless EVENTS_RETENTION_DAYS is set).
+	cleaner := retention.New(retention.Config{
+		Days: cfg.EventsRetentionDays, Interval: cfg.EventsCleanupInterval,
+		StartDelay: 30 * time.Second, Pause: 50 * time.Millisecond,
+	}, func(c context.Context) (retention.Session, bool, error) {
+		s, ok, err := pg.BeginRetention(c)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		return s, true, nil
+	}, reg, log)
+	cleanerDone := make(chan struct{})
+	go func() {
+		defer close(cleanerDone)
+		cleaner.Run(ctx)
 	}()
 
 	errCh := make(chan error, 1)
@@ -139,13 +172,20 @@ func main() {
 	}
 
 	shutdownHTTP(srv)
+	stop()
+	<-cleanerDone // releases its connection before the pool closes
 	log.Info("shutdown complete")
 }
 
-func connectDB(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, error) {
+func connectDB(ctx context.Context, url string, tracer *obs.QueryTracer, log *slog.Logger) (*pgxpool.Pool, error) {
+	pcfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	obs.InstrumentPool(pcfg, tracer)
 	var last error
 	for i := 0; i < 30; i++ {
-		pool, err := pgxpool.New(ctx, url)
+		pool, err := pgxpool.NewWithConfig(ctx, pcfg)
 		if err != nil {
 			last = err
 		} else if pingErr := pool.Ping(ctx); pingErr != nil {

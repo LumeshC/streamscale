@@ -1,0 +1,174 @@
+# Phase 11.2: StreamScale alert rules. Thresholds are defaults (spec §6); runbooks are in
+# docs/phase-11.md#alerts. Unit tests: alerts_test.yml (`make monitoring-check`).
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }}) for 2 minutes."
+          runbook: "docs/phase-11.md#servicedown"
+
+      - alert: ServiceRestarting
+        expr: changes(process_start_time_seconds[30m]) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} restarted {{ $value }} times in 30 minutes"
+          description: "The process keeps crashing; Compose restarts it (restart: unless-stopped)."
+          runbook: "docs/phase-11.md#servicerestarting"
+
+  - name: event-pipeline
+    rules:
+      - alert: KafkaConsumerLagHigh
+        expr: sum by (consumergroup) (clamp_min(kafka_consumergroup_lag, 0)) > 10000 and deriv(sum by (consumergroup) (clamp_min(kafka_consumergroup_lag, 0))[15m:1m]) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Consumer group {{ $labels.consumergroup }} lags {{ $value | humanize }} messages and growing"
+          description: "The group consumes slower than producers write, for 10 minutes."
+          runbook: "docs/phase-11.md#kafkaconsumerlaghigh"
+
+      - alert: KafkaConsumerLagCritical
+        expr: sum by (consumergroup) (clamp_min(kafka_consumergroup_lag, 0)) > 100000
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Consumer group {{ $labels.consumergroup }} lags {{ $value | humanize }} messages"
+          runbook: "docs/phase-11.md#kafkaconsumerlaghigh"
+
+      - alert: EventProcessorStalled
+        expr: sum(rate(kafka_topic_partition_current_offset{topic="events"}[5m])) > 0 and (sum(rate(streamscale_events_received_total[5m])) or vector(0)) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Events are produced but the stream processor reads none"
+          description: "New messages arrive on topic events while the processor's received rate is 0."
+          runbook: "docs/phase-11.md#eventprocessorstalled"
+
+      - alert: EventsDeadLettered
+        expr: sum(increase(streamscale_events_dlq_total[15m])) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} events went to events.dlq in 15 minutes"
+          runbook: "docs/phase-11.md#eventsdeadlettered"
+
+      - alert: EventRetentionFailing
+        expr: sum(increase(streamscale_event_retention_runs_total{outcome="error"}[3h])) > 1.5
+        labels: { severity: warning }
+        annotations:
+          summary: "Expired events are not being deleted"
+          description: "At least two event retention runs failed in 3 hours; the database keeps growing."
+          runbook: "docs/phase-11.md#eventretentionfailing"
+
+  - name: extraction
+    rules:
+      - alert: ExtractionWorkerStalled
+        expr: |
+          sum(increase(kafka_topic_partition_current_offset{topic=~"extraction.jobs|extraction.retry"}[15m])) > 0
+          and (sum(increase(streamscale_worker_messages_total[15m])) or vector(0)) == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Extraction jobs arrive but the worker handles none"
+          description: "Messages were published to extraction.jobs/retry in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
+          runbook: "docs/phase-11.md#extractionworkerstalled"
+
+      - alert: ExtractionFailureRateHigh
+        expr: |
+          sum(rate(streamscale_extraction_attempts_total{outcome="failed"}[15m]))
+            / sum(rate(streamscale_extraction_attempts_total[15m])) > 0.25
+          and sum(increase(streamscale_extraction_attempts_total[15m])) >= 20
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of extraction attempts fail"
+          runbook: "docs/phase-11.md#extractionfailureratehigh"
+
+      - alert: ExtractionRetryRateHigh
+        expr: |
+          sum(rate(streamscale_extraction_retries_total[15m]))
+            / sum(rate(streamscale_extraction_attempts_total[15m])) > 0.3
+          and sum(increase(streamscale_extraction_attempts_total[15m])) >= 20
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of extraction attempts are retried"
+          runbook: "docs/phase-11.md#extractionretryratehigh"
+
+      - alert: DeadLettersGrowing
+        expr: sum(increase(streamscale_dead_letters_recorded_total[1h])) > 0 and sum(streamscale_dead_letters{status="open"}) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "New dead letters in the last hour ({{ $value | humanize }})"
+          description: "Open dead letters wait for replay or discard on the Operations page."
+          runbook: "docs/phase-11.md#deadlettersgrowing"
+
+      - alert: BrowserFailuresHigh
+        expr: |
+          sum(rate(streamscale_render_total{outcome!="ok"}[15m])) / sum(rate(streamscale_render_total[15m])) > 0.2
+          and sum(increase(streamscale_render_total[15m])) >= 10
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of renders fail"
+          runbook: "docs/phase-11.md#browserfailureshigh"
+
+      - alert: ApiErrorRateHigh
+        expr: |
+          sum(rate(streamscale_http_requests_total{code=~"5.."}[10m])) / sum(rate(streamscale_http_requests_total[10m])) > 0.05
+          and sum(increase(streamscale_http_requests_total[10m])) >= 50
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests return 5xx"
+          runbook: "docs/phase-11.md#apierrorratehigh"
+
+  - name: dependencies
+    rules:
+      - alert: DatabaseConnectionsExhausted
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.85
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL uses {{ $value | humanizePercentage }} of max_connections"
+          runbook: "docs/phase-11.md#databaseconnectionsexhausted"
+
+      - alert: DatabasePoolSaturated
+        expr: |
+          max by (job, pool) (streamscale_db_pool_connections{state="acquired"})
+            >= max by (job, pool) (streamscale_db_pool_connections{state="max"})
+          and on (job, pool) sum by (job, pool) (rate(streamscale_db_pool_empty_acquires_total[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} pool {{ $labels.pool }} is full and requests wait for connections"
+          runbook: "docs/phase-11.md#databaseconnectionsexhausted"
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis is unreachable"
+          description: "Services fall back (real-time state, rate limits, robots cache) but run degraded."
+          runbook: "docs/phase-11.md#redisdown"
+
+      - alert: RedisSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(streamscale_redis_command_seconds_bucket[5m]))) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p99 Redis command latency is {{ $value | humanizeDuration }}"
+          runbook: "docs/phase-11.md#redisdown"
+
+      - alert: MonitoringStorageNearLimit
+        expr: prometheus_tsdb_storage_blocks_bytes > 1.8e9
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prometheus storage is above 90 % of its 2 GB limit"
+          description: "Old data is deleted at 2 GB; check the Docker disk (colima ssh -- df -h /var/lib/docker)."
+          runbook: "docs/phase-11.md#monitoringstoragenearlimit"

@@ -1,5 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { Dashboard } from "./App";
+import { Dashboard } from "./pages/AnalyticsPage";
 import { DashboardProvider } from "./hooks/useDashboard";
 import { lagTone } from "./sections/ConsumerLag";
 import { mockFetch } from "./test-utils";

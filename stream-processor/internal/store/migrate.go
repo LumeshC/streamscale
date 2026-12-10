@@ -15,8 +15,31 @@ import (
 //go:embed migrations/*.sql
 var files embed.FS
 
+// MigrationLockKey is the pg_advisory_lock key that serializes Migrate across
+// processes. Several services may start at once (scaled processors, tests);
+// without the lock two of them could apply the same migration concurrently.
+const MigrationLockKey int64 = 7_420_017
+
+// Migrate applies embedded migrations in version order. It holds a
+// session-level advisory lock on one dedicated connection for the whole run,
+// so concurrent callers apply each version exactly once.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, `
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrationLockKey); err != nil {
+		return fmt.Errorf("migration lock: %w", err)
+	}
+	defer func() {
+		// Use a fresh context: ctx may already be canceled, and the lock must
+		// not outlive this call on a pooled connection.
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, MigrationLockKey)
+	}()
+
+	if _, err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version INT PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -24,17 +47,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("schema_migrations: %w", err)
 	}
 
-	entries, err := fs.ReadDir(files, "migrations")
+	names, err := migrationNames()
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
 
 	for _, name := range names {
 		version, err := versionOf(name)
@@ -42,14 +58,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 		var exists int
-		if err := pool.QueryRow(ctx, `SELECT 1 FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err == nil {
+		if err := conn.QueryRow(ctx, `SELECT 1 FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err == nil {
 			continue
 		}
 		body, err := files.ReadFile("migrations/" + name)
 		if err != nil {
 			return err
 		}
-		tx, err := pool.Begin(ctx)
+		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
 		}
@@ -66,6 +82,21 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return nil
+}
+
+func migrationNames() ([]string, error) {
+	entries, err := fs.ReadDir(files, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func versionOf(name string) (int, error) {

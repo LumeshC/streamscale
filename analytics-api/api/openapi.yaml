@@ -1,9 +1,21 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.0.0
+  version: 1.6.0
   description: |
-    Read-only REST API over StreamScale's stream analytics.
+    REST API over StreamScale's stream analytics (read-only `GET` routes) and,
+    since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
+
+    **Extraction, search and key routes** require a principal: either a signed-in
+    session (`ss_session` cookie from `POST /v1/auth/login`) or `Authorization:
+    Bearer <API key>` (a per-user `ssk_…` key, or a Phase 7 service key). Data is
+    owned by the principal; other principals get `404`. Session-authenticated
+    `POST`/`DELETE` requests must send `X-CSRF-Token` (from the login response or
+    the `ss_csrf` cookie), otherwise `403 csrf_failed`. URLs are validated at
+    submission (http/https, ports 80/443, no credentials, no private, loopback,
+    link-local or internal destinations) and fetched asynchronously by workers
+    through an SSRF-enforcing egress proxy. The metrics routes below are
+    unchanged and unauthenticated.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -40,6 +52,10 @@ tags:
   - name: operations
   - name: anomalies
   - name: docs
+  - name: extraction
+  - name: auth
+  - name: ai
+  - name: documents
 
 paths:
   /health:
@@ -368,13 +384,1094 @@ paths:
             application/yaml:
               schema: { type: string }
 
+  /v1/extractions:
+    post:
+      tags: [extraction]
+      summary: Submit 1..N URLs for extraction
+      description: |
+        Validates every URL (all problems are returned at once; nothing is created
+        if any URL is invalid), stores one job with one source per URL, and
+        dispatches each source to the extraction workers. Returns `202` with the
+        job. If Kafka is temporarily unavailable, sources stay `pending_dispatch`
+        and are dispatched automatically later.
+
+        `Idempotency-Key`: repeating a request with the same key and body returns
+        the original job with `200` and `Idempotent-Replayed: true`; the same key
+        with a different body returns `409 idempotency_conflict`.
+      operationId: submitExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExtractionRequest" }
+            example: { urls: ["https://example.com/"], profile: auto, render: auto }
+      responses:
+        "202":
+          description: Job accepted
+          headers:
+            Location: { schema: { type: string } }
+            X-Request-ID: { $ref: "#/components/headers/RequestID" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "200":
+          description: Idempotent replay of an earlier identical submission
+          headers:
+            Idempotent-Replayed: { schema: { type: string, enum: ["true"] } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+    get:
+      tags: [extraction]
+      summary: List this key's extraction jobs (newest first)
+      operationId: listExtractions
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [queued, running, succeeded, partially_succeeded, failed] }
+        - name: created_from
+          in: query
+          description: Jobs created at or after this time (RFC 3339).
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          description: Jobs created before this time (RFC 3339).
+          schema: { type: string, format: date-time }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Page of jobs (without sources)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ExtractionJob" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}:
+    get:
+      tags: [extraction]
+      summary: Job status with every source
+      operationId: getExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+    delete:
+      tags: [extraction]
+      summary: Cancel and permanently delete a job
+      description: |
+        Cancels pending work and hides the job immediately (`202`, status `deleting`);
+        its database rows and stored files are then permanently deleted once no worker
+        can still write to them. Irreversible. Repeating the call is idempotent.
+      operationId: deleteExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "202":
+          description: Deletion accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string, format: uuid }
+                  status: { type: string, enum: [deleting] }
+                  message: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/result:
+    get:
+      tags: [extraction]
+      summary: Result summaries for every source of a job
+      operationId: getExtractionJobResult
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+      responses:
+        "200":
+          description: Per-source summaries (title, excerpt, counts, error, links to the full result and artifacts)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobResultSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}/retry:
+    post:
+      tags: [extraction]
+      summary: Retry failed sources
+      description: |
+        Re-queues `failed` sources (all, or `source_ids`) with a fresh attempt budget
+        (total attempts capped at 10). `409 nothing_to_retry` when no source failed,
+        `409 retry_limit` when every failed source is at the cap.
+      operationId: retryExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                source_ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+      responses:
+        "202":
+          description: Sources re-queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/ai:
+    post:
+      tags: [ai]
+      summary: Run AI features on a job
+      description: |
+        Adds AI features to the job (merged with any already requested) and queues them for
+        every source that already has a result; sources that finish later are covered
+        automatically. Runs are idempotent: repeating the request never runs a feature twice
+        for the same content and configuration, but does re-queue runs that failed.
+        AI work is asynchronous and separate from extraction status (see `GET …/ai`).
+      operationId: requestExtractionAI
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AIRequest" }
+      responses:
+        "202":
+          description: AI features stored and queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, ai, requested_sources, message]
+                properties:
+                  job_id: { type: string, format: uuid }
+                  ai: { $ref: "#/components/schemas/AIOptions" }
+                  requested_sources: { type: integer, description: Sources queued now (those with a result) }
+                  message: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [ai]
+      summary: AI status and outputs for a job
+      description: |
+        The latest run of each requested feature for every source, with status, output,
+        error, attempts and token usage. `totals` counts runs by status.
+      operationId: getExtractionAI
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+      responses:
+        "200":
+          description: AI status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, ai, totals, sources]
+                properties:
+                  job_id: { type: string, format: uuid }
+                  ai: { allOf: [{ $ref: "#/components/schemas/AIOptions" }], nullable: true }
+                  totals:
+                    type: object
+                    additionalProperties: { type: integer }
+                    description: Runs by status (queued, running, succeeded, failed, skipped)
+                  sources:
+                    type: array
+                    items: { $ref: "#/components/schemas/AISource" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/sources/{source_id}/ai:
+    get:
+      tags: [ai]
+      summary: AI outputs for one source
+      operationId: getSourceAI
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/SourceID" }
+      responses:
+        "200":
+          description: AI status for one source
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, source_id, url, status, ai, features]
+                properties:
+                  job_id: { type: string, format: uuid }
+                  source_id: { type: string, format: uuid }
+                  url: { type: string }
+                  status: { type: string, description: Extraction status of the source }
+                  ai: { allOf: [{ $ref: "#/components/schemas/AIOptions" }], nullable: true }
+                  features:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/AIRun" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/ai/usage:
+    get:
+      tags: [ai]
+      summary: AI usage by day and model
+      description: |
+        Runs, model calls and tokens per UTC day and model for the caller (`scope=mine`,
+        default) or, for administrators, everyone (`scope=all`). Local models have no
+        per-token cost; tokens are reported for capacity planning and limits.
+      operationId: getAIUsage
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 7 } }
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all], default: mine } }
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scope, since, data, totals]
+                properties:
+                  scope: { type: string, enum: [mine, all] }
+                  since: { type: string, format: date }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        day: { type: string, format: date }
+                        provider: { type: string }
+                        model: { type: string }
+                        runs: { type: integer }
+                        succeeded: { type: integer }
+                        failed: { type: integer }
+                        model_calls: { type: integer }
+                        input_tokens: { type: integer }
+                        output_tokens: { type: integer }
+                  totals: { type: object, additionalProperties: { type: integer } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/extractions/{job_id}/download:
+    get:
+      tags: [extraction]
+      summary: Export a job's results
+      description: |
+        `format=json` (default): every source with its full `extraction-result/1`
+        document. `format=csv`: one row per source; cells starting with `= + - @` are
+        prefixed with `'` (CSV injection). Always an attachment with `nosniff`.
+      operationId: downloadExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        "200":
+          description: Export file
+          content:
+            application/json: { schema: { type: object } }
+            text/csv: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/search:
+    get:
+      tags: [extraction]
+      summary: Full-text or semantic search over your extraction results
+      description: |
+        `mode=text` (default): PostgreSQL full-text search (web-search syntax: words,
+        "quoted phrases", `or`, `-excluded`) over titles and extracted text of the caller's
+        results. Snippets mark matches with `[[` and `]]`.
+
+        `mode=semantic` (Phase 9): the query is embedded with the configured embedding model
+        and compared (cosine) with the chunks of sources that ran the `embeddings` AI
+        feature; each source appears once, with its best-matching chunk as the snippet,
+        `match` offsets into its extracted text, and `rank` = cosine similarity. Only vectors
+        from the current embedding model and version are compared. `503` when the AI
+        service cannot embed the query.
+
+        Results of deleted jobs never appear. At most 500 results (offset cursor).
+      operationId: searchExtractions
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 200 }
+        - name: source_type
+          in: query
+          schema: { type: string, enum: [html, html_rendered, rest_api, json, xml, pdf, csv, xlsx, docx, image, zip] }
+        - name: job_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [text, semantic], default: text }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Ranked matches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, mode, data, page]
+                properties:
+                  query: { type: string }
+                  mode: { type: string, enum: [text, semantic] }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        job_id: { type: string, format: uuid }
+                        source_id: { type: string, format: uuid }
+                        url: { type: string }
+                        title: { type: string, nullable: true }
+                        source_type: { type: string }
+                        snippet: { type: string }
+                        rank: { type: number }
+                        extracted_at: { type: string, format: date-time }
+                        result_href: { type: string }
+                        match:
+                          type: object
+                          description: semantic only — the best-matching chunk's span in the extracted text
+                          properties:
+                            char_start: { type: integer }
+                            char_end: { type: integer }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/documents:
+    get:
+      tags: [documents]
+      summary: Your documents (Phase 10)
+      description: |
+        A document is one canonical URL extracted with one profile, render mode, OCR option and
+        configuration version. Each has a history of content versions. `url` finds the
+        document(s) of one URL (canonicalized: tracking parameters and fragment removed).
+      operationId: listDocuments
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: url, in: query, schema: { type: string, maxLength: 2048 } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Documents, most recently updated first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Document" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/documents/{document_id}:
+    get:
+      tags: [documents]
+      summary: A document and its version history
+      operationId: getDocument
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Document with versions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, versions]
+                properties:
+                  document: { $ref: "#/components/schemas/Document" }
+                  versions: { type: array, items: { $ref: "#/components/schemas/DocumentVersion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/documents/{document_id}/compare:
+    get:
+      tags: [documents]
+      summary: Compare two versions of a document
+      description: |
+        Paragraph-level diff of the normalized text (volatile values such as clock times and
+        "5 minutes ago" are masked, so they never show as changes), plus title, metadata,
+        structured-data and link changes. Long unchanged runs are collapsed to their count; at
+        most 200 hunks. `409 content_deleted` when a version's content went with its job.
+      operationId: compareDocumentVersions
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: to, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Differences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document_id, from, to, diff]
+                properties:
+                  document_id: { type: string, format: uuid }
+                  from: { type: integer }
+                  to: { type: integer }
+                  diff:
+                    type: object
+                    properties:
+                      title: { type: array, nullable: true, items: { type: string, nullable: true } }
+                      unchanged: { type: boolean }
+                      text:
+                        type: object
+                        properties:
+                          paragraphs_added: { type: integer }
+                          paragraphs_removed: { type: integer }
+                          truncated: { type: boolean }
+                          hunks:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                op: { type: string, enum: [equal, delete, insert] }
+                                from_start: { type: integer }
+                                to_start: { type: integer }
+                                count: { type: integer }
+                                paragraphs: { type: array, items: { type: string } }
+                      metadata: { $ref: "#/components/schemas/KeyedDiff" }
+                      structured: { $ref: "#/components/schemas/KeyedDiff" }
+                      metadata_changes: { type: array, items: { type: object } }
+                      structured_changes: { type: array, items: { type: object } }
+                      links:
+                        type: object
+                        properties:
+                          added: { type: array, items: { type: string } }
+                          removed: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in (creates a session)
+      description: |
+        Sets the `ss_session` cookie (HttpOnly, SameSite=Lax) and the readable
+        `ss_csrf` cookie, and returns the CSRF token. Wrong email and wrong password
+        give the same `401`. After 5 failures for an email within 15 minutes: `429`.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+                  csrf_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Sign out (deletes the session)
+      operationId: logout
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "204": { description: Signed out; cookies cleared }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/auth/me:
+    get:
+      tags: [auth]
+      summary: The current principal
+      operationId: me
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Principal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  principal: { type: string, description: "user:<uuid> or key:<id>" }
+                  user_id: { type: string, format: uuid, nullable: true }
+                  email: { type: string, nullable: true }
+                  role: { type: string, enum: [admin, user, service] }
+                  via: { type: string, enum: [session, api_key, env_key] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me:
+    delete:
+      tags: [auth]
+      summary: Delete your account and all of its data
+      description: |
+        Phase 10.2. Session only (API keys get 403). Needs the password and the typed
+        confirmation `DELETE`. In one transaction the account's jobs are scheduled for purge,
+        its document history is deleted and the account (sessions, API keys) is removed.
+        Stored files go with the purge and the cleanup job. Wrong passwords count towards
+        the sign-in throttle and return 403 (the session stays valid). Clears the session
+        cookies.
+      operationId: deleteMe
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, confirm]
+              properties:
+                password: { type: string }
+                confirm: { type: string, enum: [DELETE] }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  jobs_deleting: { type: integer }
+                  documents_deleted: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/extractions/{job_id}/refresh:
+    post:
+      tags: [extraction]
+      summary: Extract a job's URLs again (new job, refresh semantics)
+      description: |
+        Phase 10.3. Creates a new job with the same URLs, profile, render mode, options and AI
+        features and `refresh: true`: every URL is fetched, and a new version is recorded only
+        where the normalized content changed. The original job and all earlier versions stay.
+        Honours `Idempotency-Key`. The response is the new job plus `refresh_of`.
+      operationId: refreshExtraction
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/CSRFToken" }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
+      responses:
+        "202":
+          description: Refresh job accepted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/ExtractionJob" }
+                  - type: object
+                    properties:
+                      refresh_of: { type: string, format: uuid }
+        "200": { description: Idempotent replay of an earlier refresh }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/admin/dead-letters:
+    get:
+      tags: [extraction]
+      summary: Dead letters (admin)
+      description: |
+        Phase 10.3. Messages from `extraction.dlq` and `intelligence.dlq`, recorded by the API's
+        DLQ consumer. Newest first; `counts` groups all dead letters by status and reason.
+        Payloads are only in the single-item view.
+      operationId: listDeadLetters
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, replayed, discarded, all], default: open } }
+        - { name: reason, in: query, schema: { type: string } }
+        - { name: topic, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: cursor, in: query, schema: { type: string }, description: "id from page.next_cursor" }
+      responses:
+        "200":
+          description: Dead letters
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DeadLetter" } }
+                  counts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        status: { type: string }
+                        reason: { type: string }
+                        count: { type: integer }
+                  page:
+                    type: object
+                    properties:
+                      limit: { type: integer }
+                      next_cursor: { type: string, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/dead-letters/{id}:
+    get:
+      tags: [extraction]
+      summary: One dead letter with its payload (admin)
+      operationId: getDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Dead letter
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/DeadLetter" }
+                  - type: object
+                    properties:
+                      payload: { description: "JSON payload as JSON, other UTF-8 text as a string; omitted otherwise" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/admin/dead-letters/{id}/replay:
+    post:
+      tags: [extraction]
+      summary: Replay a dead letter (admin)
+      description: |
+        With a source that is still failed: the source is re-queued with a fresh attempt budget
+        (`mode: requeued`). With a source that recovered meanwhile: only resolved
+        (`already_recovered`). Without a source: the complete payload is republished to its
+        original topic (`republished`). Idempotent: a resolved dead letter returns 409.
+      operationId: replayDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "200":
+          description: Replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string, enum: [replayed] }
+                  mode: { type: string, enum: [requeued, already_recovered, republished] }
+                  resolution: { type: string }
+                  job_id: { type: string, format: uuid }
+                  source_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/admin/dead-letters/{id}/discard:
+    post:
+      tags: [extraction]
+      summary: Discard a dead letter (admin; kept for the record)
+      operationId: discardDeadLetter
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Discarded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  status: { type: string, enum: [discarded] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/admin/stale:
+    get:
+      tags: [extraction]
+      summary: Stale jobs and recent recoveries (admin)
+      description: |
+        Phase 10.3. Jobs still queued or running whose status has not changed for
+        `EXTRACTION_STALE_JOB_S` (what the sweeper could not fix), and the newest reliability
+        events (`stale_recovered`, `dlq_replayed`, `dlq_discarded`).
+      operationId: getStaleReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Stale report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stale_after_s: { type: integer }
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        job_id: { type: string, format: uuid }
+                        owner: { type: string }
+                        status: { type: string }
+                        updated_at: { type: string, format: date-time }
+                        sources: { type: object, additionalProperties: { type: integer } }
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        kind: { type: string, enum: [stale_recovered, dlq_replayed, dlq_discarded] }
+                        job_id: { type: string, format: uuid, nullable: true }
+                        source_id: { type: string, format: uuid, nullable: true }
+                        actor: { type: string }
+                        detail: { type: object }
+                        created_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/storage:
+    get:
+      tags: [extraction]
+      summary: Stored objects, pending deletions and retention (admin)
+      description: |
+        Phase 10.2. Admin users only. Counts content-addressed objects by state, objects no
+        result references any more (deleted by the cleanup after `CLEANUP_GRACE_S`), jobs
+        being deleted, raw files expired by retention, and the last cleanup run of this API
+        process.
+      operationId: getStorageReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Storage report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storage:
+                    type: object
+                    properties:
+                      objects: { type: integer }
+                      bytes: { type: integer }
+                      pending_uploads: { type: integer }
+                      being_deleted: { type: integer }
+                      unreferenced: { type: integer }
+                      unreferenced_bytes: { type: integer }
+                      jobs_deleting: { type: integer }
+                      raw_files_expired: { type: integer }
+                      documents: { type: integer }
+                      versions: { type: integer }
+                  retention:
+                    type: object
+                    properties:
+                      raw_days: { type: integer }
+                      results_days: { type: integer }
+                      versions_keep: { type: integer }
+                      cleanup_interval_s: { type: integer }
+                      grace_s: { type: integer }
+                  last_cleanup:
+                    type: object
+                    nullable: true
+                    properties:
+                      at: { type: string, format: date-time }
+                      jobs_expired: { type: integer }
+                      raw_files_expired: { type: integer }
+                      versions_pruned: { type: integer }
+                      objects_deleted: { type: integer }
+                      bytes_freed: { type: integer }
+                      legacy_objects_deleted: { type: integer }
+                      error: { type: string }
+                      duration_seconds: { type: number }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/auth/keys:
+    get:
+      tags: [auth]
+      summary: List your API keys (prefix only)
+      operationId: listApiKeys
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [auth]
+      summary: Create an API key (the token is shown once)
+      operationId: createApiKey
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "201":
+          description: Key created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { $ref: "#/components/schemas/ApiKey" }
+                  token: { type: string, description: "ssk_… — store it now; it is never shown again" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/auth/keys/{key_id}:
+    delete:
+      tags: [auth]
+      summary: Revoke an API key
+      operationId: revokeApiKey
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - name: key_id
+          in: path
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/extractions/{job_id}/sources/{source_id}/result:
+    get:
+      tags: [extraction]
+      summary: Extraction result (extraction-result/1) for one source
+      description: |
+        `extracted_text` is included when the text is at most 64 KiB; otherwise it
+        is `null`, `text_truncated` is `true`, and the full text is the `text`
+        artifact. `404` until the source has succeeded.
+      operationId: getExtractionResult
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/SourceID" }
+      responses:
+        "200":
+          description: Result document
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504": { $ref: "#/components/responses/Timeout" }
+
+  /v1/extractions/{job_id}/sources/{source_id}/artifacts/{name}:
+    get:
+      tags: [extraction]
+      summary: Download a stored artifact
+      description: |
+        Always served as an attachment with `X-Content-Type-Options: nosniff` and a
+        sandbox CSP. `raw` (the fetched bytes) is always `application/octet-stream`
+        so fetched HTML is never rendered by a browser. Downloads have their own
+        time budget (`API_ARTIFACT_TIMEOUT_MS`, default 60 s). After raw-file retention
+        (`RETENTION_RAW_DAYS`, Phase 10.2) `raw` returns 404 "raw file expired (retention)";
+        the result, text and structured data stay.
+      operationId: getExtractionArtifact
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/JobID" }
+        - { $ref: "#/components/parameters/SourceID" }
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [raw, result, text, structured] }
+      responses:
+        "200":
+          description: Artifact bytes
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+            application/json: { schema: { type: object } }
+            text/plain: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        A per-user key (`ssk_…`, from `POST /v1/auth/keys`) or a Phase 7 service key
+        (`EXTRACTION_API_KEYS`). Only SHA-256 hashes are stored server-side.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ss_session
+      description: Session from `POST /v1/auth/login`. State-changing requests also need `X-CSRF-Token`.
   headers:
     RequestID:
       description: Request correlation ID (echoes a valid client `X-Request-ID`, otherwise generated).
       schema: { type: string }
 
   parameters:
+    CSRFToken:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: Required when authenticating with the session cookie (not with Bearer keys).
+      schema: { type: string }
+    JobID:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SourceID:
+      name: source_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     From:
       name: from
       in: query
@@ -405,6 +1502,47 @@ components:
       schema: { type: string }
 
   responses:
+    Unauthorized:
+      description: Missing or invalid API key (`unauthorized`).
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: Missing/invalid CSRF token for a session request (`csrf_failed`), or not allowed for this principal (`forbidden`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: Not found, or owned by another principal (`not_found`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: |
+        `idempotency_conflict` (Idempotency-Key reused with a different body),
+        `nothing_to_retry` or `retry_limit` (retry).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    PayloadTooLarge:
+      description: Request body exceeds 256 KiB (`payload_too_large`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json (`unsupported_media_type`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    RateLimited:
+      description: Per-key submission rate limit exceeded (`rate_limited`); see `Retry-After`.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     BadRequest:
       description: Invalid parameters (`invalid_parameter`), with one `details` entry per problem.
       content:
@@ -435,6 +1573,353 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    User:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        role: { type: string, enum: [admin, user] }
+    ApiKey:
+      type: object
+      properties:
+        key_id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+    JobResultSummary:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string }
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              source_id: { type: string, format: uuid }
+              position: { type: integer }
+              url: { type: string }
+              status: { type: string }
+              source_type: { type: string, nullable: true }
+              content_type: { type: string, nullable: true }
+              final_url: { type: string, nullable: true }
+              attempts: { type: integer }
+              title: { type: string, nullable: true }
+              text_excerpt: { type: string, nullable: true }
+              text_length: { type: integer }
+              link_count: { type: integer }
+              warnings_count: { type: integer }
+              error: { type: object, nullable: true }
+              result_href: { type: string, nullable: true }
+              artifacts: { type: array, items: { type: object } }
+              document_id: { type: string, format: uuid, nullable: true }
+              version: { type: integer, nullable: true }
+              change_kind: { type: string, nullable: true, enum: [first, changed, unchanged, reused, null] }
+              reused_from_source_id: { type: string, format: uuid, nullable: true }
+              joined_source_id: { type: string, format: uuid, nullable: true }
+    ExtractionRequest:
+      type: object
+      additionalProperties: false
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, maxLength: 2048 }
+        profile: { type: string, enum: [auto, generic, news, ecommerce], default: auto }
+        render: { type: string, enum: [auto, never, always], default: auto }
+        options:
+          type: object
+          additionalProperties: false
+          properties:
+            ocr: { type: boolean, default: false }
+        ai:
+          allOf: [{ $ref: "#/components/schemas/AIRequest" }]
+          description: Optional AI features to run on each source once it is extracted (Phase 9).
+        refresh:
+          type: boolean
+          default: false
+          description: |
+            Phase 10. By default a URL whose document was fetched within EXTRACTION_FRESHNESS_S
+            (1 hour) reuses that result, and one being extracted right now joins that extraction.
+            true always fetches; a new version is still created only if the content changed.
+    AIRequest:
+      type: object
+      additionalProperties: false
+      required: [features]
+      properties:
+        features:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, enum: [summary, entities, classification, topics, keywords, structured, embeddings] }
+          description: |
+            `structured` needs `schema`. `embeddings` makes the job's sources findable with
+            `GET /v1/search?mode=semantic`.
+        schema:
+          type: object
+          description: |
+            JSON Schema (draft 2020-12 subset) of the data to extract; required with `structured`.
+            Root `type: object` with `properties`; keywords type, properties, required, items, enum,
+            description, title, format, minItems, maxItems, additionalProperties (false only). Types
+            object, array, string, number, integer, boolean. At most 16 KiB, 5 levels, 50 properties;
+            no `$ref`. Each top-level property is a field: the result reports it as found (with
+            evidence from the source), uncertain (proposed but not supported by the text; not in
+            `data`) or missing.
+          example:
+            type: object
+            properties:
+              author: { type: string }
+              servings: { type: integer }
+              vegan: { type: boolean }
+            required: [author]
+    AIOptions:
+      type: object
+      required: [version, features]
+      properties:
+        version: { type: integer, enum: [1] }
+        features: { type: array, items: { type: string } }
+        schema: { type: object, description: The canonical user schema (structured) }
+        schema_hash: { type: string, example: "sha256:…" }
+    AISource:
+      type: object
+      required: [source_id, position, url, status, features]
+      properties:
+        source_id: { type: string, format: uuid }
+        position: { type: integer }
+        url: { type: string }
+        status: { type: string, description: Extraction status of the source }
+        features:
+          type: object
+          description: Latest run per feature
+          additionalProperties: { $ref: "#/components/schemas/AIRun" }
+    AIRun:
+      type: object
+      required: [run_id, status, attempts, max_attempts, provider, model, prompt_version, output, error, usage,
+                 duration_ms, next_attempt_at, created_at, completed_at]
+      properties:
+        run_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, succeeded, failed, skipped] }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        provider: { type: string, example: ollama }
+        model: { type: string, example: "llama3.2:3b" }
+        prompt_version: { type: string, example: summary/v1 }
+        output:
+          type: object
+          nullable: true
+          description: |
+            Feature output. summary: {summary, parts, truncated_input}. entities: {entities:
+            [{text, type, mentions, evidence: [{quote, start, end, source}]}], dropped_unverified,
+            dropped_implausible, truncated_input}; every entity occurs in the source text, and its
+            evidence is exact source text with character offsets into the extracted text (source:
+            "quote" when the model's quote was verified, "located" when the worker found it). classification: {label, confidence,
+            taxonomy, truncated_input}. topics: {topics, truncated_input}. keywords: {keywords:
+            [{term, score}], method, truncated_input}. structured: {data, fields: {name: {status:
+            found|uncertain|missing, value, evidence}}, missing, uncertain, schema_valid,
+            truncated_input}; `data` holds only found values. embeddings: {chunks, model, version,
+            dim, truncated_input}. skipped runs: {skipped: reason}.
+        error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string, example: provider_unavailable }
+            class: { type: string, enum: [permanent, transient], nullable: true }
+            message: { type: string, nullable: true }
+        usage:
+          type: object
+          properties:
+            model_calls: { type: integer }
+            input_tokens: { type: integer }
+            output_tokens: { type: integer }
+        duration_ms: { type: integer, nullable: true }
+        next_attempt_at: { type: string, format: date-time, nullable: true, description: Set while queued }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+    Document:
+      type: object
+      properties:
+        document_id: { type: string, format: uuid }
+        canonical_url: { type: string }
+        profile: { type: string }
+        render: { type: string }
+        ocr: { type: boolean }
+        config_version: { type: string }
+        latest_version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_checked_at: { type: string, format: date-time, nullable: true, description: Last time the page was actually fetched }
+    DocumentVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        normalized_hash: { type: string, description: SHA-256 of the normalized content (what "the same content" means) }
+        raw_hash: { type: string, description: SHA-256 of the bytes as fetched }
+        extracted_at: { type: string, format: date-time }
+        connector_name: { type: string }
+        connector_version: { type: string }
+        config_version: { type: string }
+        normalizer_version: { type: string }
+        change_kind: { type: string, enum: [first, changed] }
+        change_summary:
+          type: object
+          description: |
+            Against the previous version: title_changed; text {paragraphs_added, paragraphs_removed,
+            paragraphs_changed, similarity}; metadata and structured {added, removed, changed,
+            examples}; links {added, removed, examples}. {previous_available: false} when the
+            previous version's content was deleted.
+        checks: { type: integer, description: Extractions that found exactly this content }
+        last_checked_at: { type: string, format: date-time }
+        source_id: { type: string, format: uuid, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        content_available: { type: boolean }
+    KeyedDiff:
+      type: object
+      properties:
+        added: { type: integer }
+        removed: { type: integer }
+        changed: { type: integer }
+    ExtractionJob:
+      type: object
+      required: [job_id, status, profile, render, options, source_count, succeeded_count, failed_count, created_at, updated_at, completed_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, succeeded, partially_succeeded, failed] }
+        profile: { type: string }
+        render: { type: string }
+        options: { type: object, properties: { ocr: { type: boolean } } }
+        ai:
+          allOf: [{ $ref: "#/components/schemas/AIOptions" }]
+          nullable: true
+          description: AI features requested for this job (null when none)
+        source_count: { type: integer }
+        succeeded_count: { type: integer }
+        failed_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+        sources:
+          type: array
+          items: { $ref: "#/components/schemas/ExtractionSource" }
+    ExtractionSource:
+      type: object
+      required: [source_id, position, url, normalized_url, status, attempts, max_attempts, result_available]
+      properties:
+        source_id: { type: string, format: uuid }
+        position: { type: integer }
+        url: { type: string }
+        normalized_url: { type: string }
+        status:
+          type: string
+          enum: [pending_dispatch, queued, running, retry_scheduled, succeeded, failed, cancelled, waiting]
+          description: "`waiting` (Phase 10): joined to an in-flight extraction of the same document; finishes with it."
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        source_type: { type: string, nullable: true }
+        content_type: { type: string, nullable: true }
+        final_url: { type: string, nullable: true }
+        last_error:
+          type: object
+          nullable: true
+          properties:
+            code: { type: string }
+            class: { type: string, enum: [malformed, permanent, transient] }
+            message: { type: string }
+        next_attempt_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        result_available: { type: boolean }
+        document_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Phase 10 document (owner + canonical URL + profile + configuration); null for sources created before Phase 10.
+        version: { type: integer, nullable: true, description: Content version of the document this source produced or reused }
+        change_kind:
+          type: string
+          nullable: true
+          enum: [first, changed, unchanged, reused, null]
+          description: |
+            first: the document's first version. changed: new content (a new version). unchanged:
+            fetched again, same normalized content (no new version). reused: not fetched; the result
+            of a fresh or concurrent extraction of the same document was shared.
+        reused_from_source_id: { type: string, format: uuid, nullable: true }
+        joined_source_id: { type: string, format: uuid, nullable: true }
+    ExtractionResult:
+      type: object
+      description: |
+        `extraction-result/1`. Full JSON Schema: `pkg/extraction/contract/schemas/v1/result.schema.json`.
+        The API adds `artifacts`.
+      required: [schema_version, job_id, source_id, attempt, source_type, content_type, status, content_hash, connector_name, connector_version, artifacts]
+      properties:
+        schema_version: { type: string, enum: [extraction-result/1] }
+        job_id: { type: string, format: uuid }
+        source_id: { type: string, format: uuid }
+        attempt: { type: integer }
+        source_url: { type: string }
+        final_url: { type: string }
+        redirect_chain: { type: array, items: { type: object } }
+        source_type: { type: string, enum: [html, html_rendered, rest_api, json, xml, pdf, csv, xlsx, docx, image, zip] }
+        content_type: { type: string }
+        declared_content_type: { type: string, nullable: true }
+        status: { type: string, enum: [succeeded, partial] }
+        profile: { type: string }
+        title: { type: string, nullable: true }
+        extracted_text: { type: string, nullable: true }
+        text_length: { type: integer }
+        text_truncated: { type: boolean }
+        structured_data: { type: object, nullable: true }
+        metadata: { type: object }
+        discovered_links:
+          type: array
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              text: { type: string, nullable: true }
+              rel: { type: string, nullable: true }
+              kind: { type: string }
+        content_hash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        bytes_fetched: { type: integer }
+        extraction_timestamp: { type: string, format: date-time }
+        connector_name: { type: string }
+        connector_version: { type: string }
+        warnings: { type: array, items: { type: object } }
+        error: { type: object, nullable: true }
+        timings: { type: object, nullable: true }
+        artifacts:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string, enum: [raw, result, text, structured] }
+              size_bytes: { type: integer, nullable: true }
+              href: { type: string }
+    DeadLetter:
+      type: object
+      properties:
+        id: { type: integer }
+        topic: { type: string, enum: [extraction.dlq, intelligence.dlq] }
+        partition: { type: integer }
+        offset: { type: integer }
+        original_topic: { type: string, nullable: true }
+        reason: { type: string, description: "e.g. retries_exhausted, malformed_message" }
+        failure_class: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        attempts: { type: integer, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        source_id: { type: string, format: uuid, nullable: true }
+        message_key: { type: string, nullable: true }
+        payload_truncated: { type: boolean, description: "payloads over 64 KiB are cut and cannot be republished" }
+        headers: { type: object, additionalProperties: { type: string } }
+        message_time: { type: string, format: date-time, nullable: true }
+        recorded_at: { type: string, format: date-time }
+        status: { type: string, enum: [open, replayed, discarded] }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        resolved_by: { type: string, nullable: true }
+        resolution: { type: string, nullable: true }
     ErrorResponse:
       type: object
       required: [error]
@@ -445,7 +1930,9 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal]
+              enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
+                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited,
+                     csrf_failed, forbidden, nothing_to_retry, retry_limit]
             message: { type: string }
             details:
               type: array

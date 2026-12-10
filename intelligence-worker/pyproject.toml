@@ -1,0 +1,41 @@
+[project]
+name = "streamscale-intelligence"
+version = "1.0.0"
+description = "StreamScale Phase 9 AI content intelligence worker"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests", "eval"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "RUF"]
+ignore = ["S101", "S311", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"eval/**" = ["S101"]
+"tests/**" = ["S105", "S106", "S108", "S104", "BLE001", "S113", "S310"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src:."
+packages = ["streamscale_intelligence", "eval"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["confluent_kafka.*", "testcontainers.*", "respx.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs Docker (testcontainers)"]
+addopts = "-m 'not integration'"

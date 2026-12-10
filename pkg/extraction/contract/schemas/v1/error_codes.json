@@ -1,0 +1,37 @@
+{
+  "description": "Extraction error catalog (single source of truth for Go and Python). HTTP status codes map via http_status rules.",
+  "codes": {
+    "malformed_message": "malformed",
+    "unsupported_schema_version": "malformed",
+    "invalid_url": "permanent",
+    "blocked_destination": "permanent",
+    "redirect_loop": "permanent",
+    "dns_not_found": "permanent",
+    "too_many_redirects": "permanent",
+    "robots_disallowed": "permanent",
+    "access_denied": "permanent",
+    "not_found": "permanent",
+    "response_too_large": "permanent",
+    "unsupported_content_type": "permanent",
+    "parse_error": "permanent",
+    "parse_timeout": "permanent",
+    "parse_resource_limit": "permanent",
+    "archive_unsafe": "permanent",
+    "encrypted_document": "permanent",
+    "connector_crash": "permanent",
+    "upstream_connect_failed": "transient",
+    "upstream_timeout": "transient",
+    "egress_rate_limited": "transient",
+    "fetch_timeout": "transient",
+    "robots_unavailable": "transient",
+    "render_timeout": "transient",
+    "render_failed": "transient",
+    "worker_lost": "transient"
+  },
+  "http_status": {
+    "transient": [408, 425, 429, 500, 502, 503, 504],
+    "permanent_named": { "401": "access_denied", "403": "access_denied", "404": "not_found", "410": "not_found" },
+    "default_4xx": "permanent",
+    "default_5xx": "transient"
+  }
+}

@@ -16,7 +16,9 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/kafkalag"
 	"github.com/LumeshC/streamscale/analytics-api/internal/live"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/logging"
+	"github.com/LumeshC/streamscale/pkg/obs"
 )
 
 func main() {
@@ -30,18 +32,37 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Phase 11.3: tracing (exported only with OTEL_ENABLED=true; context is always propagated).
+	stopTracing, err := obs.SetupTracing(ctx, "analytics-api", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = stopTracing(c)
+	}()
+
+	// Phase 11: Prometheus metrics, served on the internal ops listener only.
+	reg := obs.NewRegistry("analytics-api")
+	tracer := obs.NewQueryTracer(reg)
+	redisMetrics := obs.NewRedisMetrics(reg)
+
 	pool, err := repo.NewPool(ctx, repo.PoolConfig{
-		URL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout,
+		URL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, Tracer: tracer,
 	})
 	if err != nil {
 		log.Error("postgres pool", "err", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
+	reg.MustRegister(obs.NewPoolCollector(pool, "read"))
 
 	var src live.Source = live.Disabled{}
 	if cfg.RedisEnabled {
-		r := live.NewRedis(live.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB, Timeout: cfg.RedisTimeout})
+		r := live.NewRedis(live.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB, Timeout: cfg.RedisTimeout,
+			Hook: redisMetrics.Hook()})
 		defer func() { _ = r.Close() }()
 		src = r
 	}
@@ -50,6 +71,13 @@ func main() {
 	if cfg.KafkaEnabled {
 		lag = kafkalag.New(kafkalag.Options{Brokers: cfg.KafkaBrokers, GroupID: cfg.KafkaGroupID, Topic: cfg.KafkaTopic, Timeout: cfg.KafkaTimeout})
 	}
+
+	routes, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
+	if err != nil {
+		log.Error("extraction setup", "err", err)
+		os.Exit(2)
+	}
+	defer stopExt()
 
 	a := handler.New(handler.Options{
 		Repo:            repo.NewPostgres(pool),
@@ -60,7 +88,24 @@ func main() {
 		DefaultRange:    cfg.DefaultRange,
 		MaxRange:        cfg.MaxRange,
 		OpenAPI:         api.OpenAPI,
+		MethodRoutes:    routes,
+		SkipTimeout:     skipTimeout,
+		HTTPMetrics:     obs.NewHTTPMetrics(reg),
 	})
+
+	ops := health.Server(cfg.OpsAddr, func(c context.Context) error { return pool.Ping(c) },
+		health.WithRoutes(obs.Route(reg)))
+	go func() {
+		log.Info("ops listener (metrics, health)", "addr", cfg.OpsAddr)
+		if err := ops.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("ops listener", "err", err)
+		}
+	}()
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = ops.Shutdown(c)
+	}()
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

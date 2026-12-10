@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,6 +17,8 @@ import (
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
+	"github.com/LumeshC/streamscale/pkg/obs"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func main() {
@@ -44,8 +48,25 @@ func main() {
 	}()
 
 	gen := generate.New(cfg.Seed, cfg.UserPool)
+	// Phase 11.3: tracing; set OTEL_SAMPLE_RATIO (about 0.01) to trace a sample of events.
+	stopTracing, err := obs.SetupTracing(ctx, "event-generator", obs.TraceConfigFromEnv())
+	if err != nil {
+		log.Error("tracing", "err", err)
+		os.Exit(2)
+	}
+	defer func() { _ = stopTracing(context.Background()) }()
+
+	// Phase 11: Prometheus metrics on the health listener (/metrics).
+	reg := obs.NewRegistry("event-generator")
+	generated := prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: obs.Namespace,
+		Name: "events_generated_total", Help: "Events produced to Kafka, by type."}, []string{"event_type"})
+	produceErrors := prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: obs.Namespace,
+		Name: "kafka_produce_errors_total", Help: "Failed Kafka produce calls, by topic."}, []string{"topic"})
+	produceSeconds := prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: obs.Namespace,
+		Name: "kafka_produce_seconds", Help: "Kafka produce call duration.", Buckets: obs.FastBuckets})
+	reg.MustRegister(generated, produceErrors, produceSeconds)
 	ready := func(context.Context) error { return nil }
-	srv := health.Server(cfg.HTTPAddr, ready)
+	srv := health.Server(cfg.HTTPAddr, ready, health.WithRoutes(obs.Route(reg)))
 	go func() {
 		log.Info("health server", "addr", cfg.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -77,7 +98,14 @@ func main() {
 			return
 		case <-ticker.C:
 			e := gen.Next()
-			if err := producer.Write(ctx, e); err != nil {
+			t0 := time.Now()
+			pctx, span := obs.Tracer().Start(ctx, "events produce", trace.WithSpanKind(trace.SpanKindProducer),
+				trace.WithAttributes(attribute.String("event.type", string(e.EventType))))
+			err := producer.Write(pctx, e)
+			span.End()
+			produceSeconds.Observe(time.Since(t0).Seconds())
+			if err != nil {
+				produceErrors.WithLabelValues(cfg.Topic).Inc()
 				if ctx.Err() != nil {
 					shutdown(srv)
 					log.Info("shutdown", "produced", produced)
@@ -87,7 +115,8 @@ func main() {
 				continue
 			}
 			produced++
-			if produced%100 == 0 {
+			generated.WithLabelValues(string(e.EventType)).Inc()
+			if produced%1000 == 0 {
 				log.Info("produce progress", "produced", produced, "event_type", e.EventType)
 			}
 			if cfg.Count > 0 && produced >= cfg.Count {

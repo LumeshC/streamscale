@@ -1,0 +1,1225 @@
+{
+  "generated_at": "2026-11-24T21:18:35.601165Z",
+  "config": {
+    "provider": "ollama",
+    "text_model": "llama3.2:3b",
+    "embed_model": "nomic-embed-text",
+    "embed_version": "chunks-2000-250/v1",
+    "prompt_versions": {
+      "summary": "summary/v1",
+      "entities": "entities/v4",
+      "classification": "classification/v2",
+      "topics": "topics/v1",
+      "keywords": "keywords/v1",
+      "structured": "structured/v3"
+    },
+    "max_input_tokens": 6000,
+    "max_output_tokens": 1024
+  },
+  "dataset": {
+    "documents": 12,
+    "note": "synthetic documents written for this project; see eval/dataset.py"
+  },
+  "summary": {
+    "classification": {
+      "accuracy_pct": 83.3,
+      "mistakes": [
+        {
+          "doc": "docs-cli",
+          "gold": "documentation",
+          "pred": "product"
+        },
+        {
+          "doc": "gov-permit",
+          "gold": "government",
+          "pred": "product"
+        }
+      ]
+    },
+    "entities": {
+      "precision_pct": 61.2,
+      "recall_pct": 98.0,
+      "type_accuracy_pct": 73.1,
+      "dropped_unverified": 2
+    },
+    "structured": {
+      "fields_present": 50,
+      "fields_absent": 16,
+      "outcomes": {
+        "correct": 49,
+        "abstained": 16,
+        "wrong": 1
+      },
+      "accuracy_on_present_pct": 98.0,
+      "wrong_values_in_data_pct": 2.0,
+      "invented_in_data_pct": 0.0,
+      "model_proposed_for_absent_pct": 0.0
+    },
+    "summary": {
+      "success_pct": 100.0,
+      "mean_words": 50.2
+    },
+    "semantic": {
+      "queries": 24,
+      "recall_at_1_pct": 100.0,
+      "recall_at_3_pct": 100.0,
+      "mrr": 1.0,
+      "relevant_top_score_min": 0.5481,
+      "relevant_top_score_median": 0.6858,
+      "unrelated_top_score_max": 0.5569,
+      "suggested_min_score": null
+    },
+    "latency_s_median": {
+      "summary": 2.05,
+      "classification": 0.55,
+      "entities": 19.06,
+      "structured": 4.2,
+      "embeddings": 0.05
+    },
+    "tokens": {
+      "input": 15402,
+      "output": 9875
+    },
+    "failures": []
+  },
+  "details": {
+    "classification": [
+      {
+        "doc": "news-bridge",
+        "gold": "news",
+        "pred": "news"
+      },
+      {
+        "doc": "news-storm",
+        "gold": "news",
+        "pred": "news"
+      },
+      {
+        "doc": "product-kettle",
+        "gold": "product",
+        "pred": "product"
+      },
+      {
+        "doc": "product-bike",
+        "gold": "product",
+        "pred": "product"
+      },
+      {
+        "doc": "docs-cli",
+        "gold": "documentation",
+        "pred": "product"
+      },
+      {
+        "doc": "ref-volcano",
+        "gold": "reference",
+        "pred": "reference"
+      },
+      {
+        "doc": "ref-composer",
+        "gold": "reference",
+        "pred": "reference"
+      },
+      {
+        "doc": "legal-terms",
+        "gold": "legal",
+        "pred": "legal"
+      },
+      {
+        "doc": "fin-results",
+        "gold": "financial",
+        "pred": "financial"
+      },
+      {
+        "doc": "sci-sleep",
+        "gold": "scientific",
+        "pred": "scientific"
+      },
+      {
+        "doc": "gov-permit",
+        "gold": "government",
+        "pred": "product"
+      },
+      {
+        "doc": "blog-garden",
+        "gold": "blog",
+        "pred": "blog"
+      }
+    ],
+    "entities": [
+      {
+        "doc": "news-bridge",
+        "pred": 9,
+        "gold": 6,
+        "matched_pred": 6,
+        "matched_gold": 6,
+        "type_ok": 6,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "40,000",
+          "48 million dollars",
+          "Monday"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "news-storm",
+        "pred": 6,
+        "gold": 5,
+        "matched_pred": 5,
+        "matched_gold": 5,
+        "type_ok": 4,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "Wednesday"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "product-kettle",
+        "pred": 11,
+        "gold": 3,
+        "matched_pred": 3,
+        "matched_gold": 3,
+        "type_ok": 2,
+        "dropped_unverified": 1,
+        "false_positives": [
+          "1.7 litres",
+          "2 years",
+          "60 minutes",
+          "baby formula",
+          "coffee",
+          "green tea",
+          "stainless steel",
+          "white tea"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "product-bike",
+        "pred": 8,
+        "gold": 3,
+        "matched_pred": 3,
+        "matched_gold": 3,
+        "type_ok": 2,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "12-speed",
+          "120 mm",
+          "29-inch",
+          "500 USD",
+          "Hydraulic disc"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "docs-cli",
+        "pred": 4,
+        "gold": 3,
+        "matched_pred": 3,
+        "matched_gold": 3,
+        "type_ok": 1,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "4.2"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "ref-volcano",
+        "pred": 9,
+        "gold": 6,
+        "matched_pred": 6,
+        "matched_gold": 6,
+        "type_ok": 6,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "1887",
+          "1952",
+          "1961"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "ref-composer",
+        "pred": 13,
+        "gold": 7,
+        "matched_pred": 8,
+        "matched_gold": 7,
+        "type_ok": 5,
+        "dropped_unverified": 1,
+        "false_positives": [
+          "1950",
+          "1958",
+          "1975",
+          "1999",
+          "January"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "legal-terms",
+        "pred": 3,
+        "gold": 4,
+        "matched_pred": 3,
+        "matched_gold": 3,
+        "type_ok": 3,
+        "dropped_unverified": 0,
+        "false_positives": [],
+        "missed": [
+          "1 February 2025"
+        ]
+      },
+      {
+        "doc": "fin-results",
+        "pred": 11,
+        "gold": 6,
+        "matched_pred": 6,
+        "matched_gold": 6,
+        "type_ok": 3,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "0.45 dollars",
+          "15 November",
+          "3 percent",
+          "8 percent",
+          "November"
+        ],
+        "missed": []
+      },
+      {
+        "doc": "sci-sleep",
+        "pred": 2,
+        "gold": 2,
+        "matched_pred": 2,
+        "matched_gold": 2,
+        "type_ok": 1,
+        "dropped_unverified": 0,
+        "false_positives": [],
+        "missed": []
+      },
+      {
+        "doc": "gov-permit",
+        "pred": 5,
+        "gold": 4,
+        "matched_pred": 5,
+        "matched_gold": 4,
+        "type_ok": 4,
+        "dropped_unverified": 0,
+        "false_positives": [],
+        "missed": []
+      },
+      {
+        "doc": "blog-garden",
+        "pred": 4,
+        "gold": 2,
+        "matched_pred": 2,
+        "matched_gold": 2,
+        "type_ok": 1,
+        "dropped_unverified": 0,
+        "false_positives": [
+          "courgettes",
+          "Tomatoes"
+        ],
+        "missed": []
+      }
+    ],
+    "structured": [
+      {
+        "doc": "news-bridge",
+        "field": "mayor",
+        "gold": "Delia Okonkwo",
+        "status": "found",
+        "value": "Delia Okonkwo",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-bridge",
+        "field": "contractor",
+        "gold": "Calloway Structures",
+        "status": "found",
+        "value": "Calloway Structures",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-bridge",
+        "field": "cost_million_dollars",
+        "gold": 48,
+        "status": "found",
+        "value": 48,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-bridge",
+        "field": "cables_replaced",
+        "gold": 120,
+        "status": "found",
+        "value": 120,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-bridge",
+        "field": "chief_architect",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "news-bridge",
+        "field": "toll_price",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "news-storm",
+        "field": "storm_name",
+        "gold": "Storm Hilde",
+        "status": "found",
+        "value": "Hilde",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-storm",
+        "field": "homes_without_power",
+        "gold": 60000,
+        "status": "found",
+        "value": 60000,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-storm",
+        "field": "wind_speed_kmh",
+        "gold": 130,
+        "status": "found",
+        "value": 130,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-storm",
+        "field": "utility_company",
+        "gold": "Brightgrid",
+        "status": "found",
+        "value": "Brightgrid",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "news-storm",
+        "field": "fatalities",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "news-storm",
+        "field": "insurance_cost",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "product-kettle",
+        "field": "product_name",
+        "gold": "Aurelia ZX",
+        "status": "found",
+        "value": "Aurelia ZX electric kettle",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-kettle",
+        "field": "brand",
+        "gold": "Kelvin Home",
+        "status": "found",
+        "value": "Kelvin Home",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-kettle",
+        "field": "price",
+        "gold": 59.9,
+        "status": "found",
+        "value": 59.9,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-kettle",
+        "field": "capacity_litres",
+        "gold": 1.7,
+        "status": "found",
+        "value": 1.7,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-kettle",
+        "field": "in_stock",
+        "gold": true,
+        "status": "found",
+        "value": true,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-kettle",
+        "field": "weight_kg",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "product-kettle",
+        "field": "color",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "product-bike",
+        "field": "model",
+        "gold": "Vela Trail 29",
+        "status": "found",
+        "value": "Vela Trail 29",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-bike",
+        "field": "manufacturer",
+        "gold": "Ridgeback Cycles",
+        "status": "found",
+        "value": "Ridgeback Cycles",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-bike",
+        "field": "price",
+        "gold": 1249,
+        "status": "found",
+        "value": 1249,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-bike",
+        "field": "gears",
+        "gold": 12,
+        "status": "found",
+        "value": 12,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-bike",
+        "field": "in_stock",
+        "gold": false,
+        "status": "found",
+        "value": false,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "product-bike",
+        "field": "frame_warranty_years",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "docs-cli",
+        "field": "tool_name",
+        "gold": "Tidewater CLI",
+        "status": "found",
+        "value": "tidewater-cli",
+        "outcome": "wrong",
+        "model_proposed": true
+      },
+      {
+        "doc": "docs-cli",
+        "field": "minimum_python",
+        "gold": "3.11",
+        "status": "found",
+        "value": "3.11 or newer",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "docs-cli",
+        "field": "config_file",
+        "gold": "tidewater.toml",
+        "status": "found",
+        "value": "tidewater.toml",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "docs-cli",
+        "field": "current_release",
+        "gold": "4.2",
+        "status": "found",
+        "value": "4.2",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "docs-cli",
+        "field": "license",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "ref-volcano",
+        "field": "name",
+        "gold": "Mount Kerrigan",
+        "status": "found",
+        "value": "Mount Kerrigan",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-volcano",
+        "field": "height_m",
+        "gold": 3412,
+        "status": "found",
+        "value": 3412,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-volcano",
+        "field": "last_eruption_year",
+        "gold": 1887,
+        "status": "found",
+        "value": 1887,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-volcano",
+        "field": "island",
+        "gold": "Vessa",
+        "status": "found",
+        "value": "Vessa",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-volcano",
+        "field": "first_ascent_year",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "ref-composer",
+        "field": "full_name",
+        "gold": "Elena Marchetti",
+        "status": "found",
+        "value": "Elena Marchetti",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-composer",
+        "field": "birth_year",
+        "gold": 1921,
+        "status": "found",
+        "value": 1921,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-composer",
+        "field": "death_year",
+        "gold": 1999,
+        "status": "found",
+        "value": 1999,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-composer",
+        "field": "spouse",
+        "gold": "Jonas Weller",
+        "status": "found",
+        "value": "Jonas Weller",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-composer",
+        "field": "teacher",
+        "gold": "Paul Ostrowski",
+        "status": "found",
+        "value": "Paul Ostrowski",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "ref-composer",
+        "field": "children",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "ref-composer",
+        "field": "nobel_prize",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "legal-terms",
+        "field": "company",
+        "gold": "Lumen Software Ltd",
+        "status": "found",
+        "value": "Lumen Software Ltd.",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "legal-terms",
+        "field": "minimum_age",
+        "gold": 16,
+        "status": "found",
+        "value": 16,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "legal-terms",
+        "field": "governing_law",
+        "gold": "Republic of Estmark",
+        "status": "found",
+        "value": "Republic of Estmark",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "legal-terms",
+        "field": "refunds_for_partial_months",
+        "gold": false,
+        "status": "found",
+        "value": false,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "legal-terms",
+        "field": "arbitration_city",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "fin-results",
+        "field": "company",
+        "gold": "Orrin Group",
+        "status": "found",
+        "value": "Orrin Group",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "fin-results",
+        "field": "ceo",
+        "gold": "Sara Lindgren",
+        "status": "found",
+        "value": "Sara Lindgren",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "fin-results",
+        "field": "revenue_growth_percent",
+        "gold": 8,
+        "status": "found",
+        "value": 8,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "fin-results",
+        "field": "dividend_per_share",
+        "gold": 0.45,
+        "status": "found",
+        "value": 0.45,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "fin-results",
+        "field": "employees",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "sci-sleep",
+        "field": "participants",
+        "gold": 142,
+        "status": "found",
+        "value": 142,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "sci-sleep",
+        "field": "nap_minutes",
+        "gold": 20,
+        "status": "found",
+        "value": 20,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "sci-sleep",
+        "field": "improvement_percent",
+        "gold": 12,
+        "status": "found",
+        "value": 12,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "sci-sleep",
+        "field": "institution",
+        "gold": "University of Calder",
+        "status": "found",
+        "value": "University of Calder",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "sci-sleep",
+        "field": "funding_source",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "gov-permit",
+        "field": "permit_cost_per_year",
+        "gold": 85,
+        "status": "found",
+        "value": 85,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "gov-permit",
+        "field": "processing_working_days",
+        "gold": 10,
+        "status": "found",
+        "value": 10,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "gov-permit",
+        "field": "vehicles_per_permit",
+        "gold": 1,
+        "status": "found",
+        "value": 1,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "gov-permit",
+        "field": "office_address",
+        "gold": "1 Market Square",
+        "status": "found",
+        "value": "Civic Centre, 1 Market Square",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "gov-permit",
+        "field": "late_fee",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      },
+      {
+        "doc": "blog-garden",
+        "field": "best_crop",
+        "gold": "Tomatoes",
+        "status": "found",
+        "value": "Tomatoes and courgettes",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "blog-garden",
+        "field": "problem_crop",
+        "gold": "carrots",
+        "status": "found",
+        "value": "Carrots",
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "blog-garden",
+        "field": "total_spent",
+        "gold": 120,
+        "status": "found",
+        "value": 120,
+        "outcome": "correct",
+        "model_proposed": true
+      },
+      {
+        "doc": "blog-garden",
+        "field": "garden_size_m2",
+        "gold": null,
+        "status": "missing",
+        "value": null,
+        "outcome": "abstained",
+        "model_proposed": false
+      }
+    ],
+    "summaries": [
+      {
+        "doc": "news-bridge",
+        "ok": true,
+        "words": 47
+      },
+      {
+        "doc": "news-storm",
+        "ok": true,
+        "words": 34
+      },
+      {
+        "doc": "product-kettle",
+        "ok": true,
+        "words": 50
+      },
+      {
+        "doc": "product-bike",
+        "ok": true,
+        "words": 46
+      },
+      {
+        "doc": "docs-cli",
+        "ok": true,
+        "words": 45
+      },
+      {
+        "doc": "ref-volcano",
+        "ok": true,
+        "words": 49
+      },
+      {
+        "doc": "ref-composer",
+        "ok": true,
+        "words": 65
+      },
+      {
+        "doc": "legal-terms",
+        "ok": true,
+        "words": 63
+      },
+      {
+        "doc": "fin-results",
+        "ok": true,
+        "words": 54
+      },
+      {
+        "doc": "sci-sleep",
+        "ok": true,
+        "words": 42
+      },
+      {
+        "doc": "gov-permit",
+        "ok": true,
+        "words": 45
+      },
+      {
+        "doc": "blog-garden",
+        "ok": true,
+        "words": 63
+      }
+    ],
+    "semantic": [
+      {
+        "query": "city bridge back open to cars after renovation",
+        "gold": "news-bridge",
+        "rank": 1,
+        "gold_score": 0.729,
+        "top": "news-bridge",
+        "top_score": 0.729,
+        "best_other": 0.5445
+      },
+      {
+        "query": "who repaired the harbor crossing",
+        "gold": "news-bridge",
+        "rank": 1,
+        "gold_score": 0.7568,
+        "top": "news-bridge",
+        "top_score": 0.7568,
+        "best_other": 0.6166
+      },
+      {
+        "query": "hurricane leaves households without electricity",
+        "gold": "news-storm",
+        "rank": 1,
+        "gold_score": 0.7362,
+        "top": "news-storm",
+        "top_score": 0.7362,
+        "best_other": 0.5025
+      },
+      {
+        "query": "fishermen rescued after severe weather",
+        "gold": "news-storm",
+        "rank": 1,
+        "gold_score": 0.69,
+        "top": "news-storm",
+        "top_score": 0.69,
+        "best_other": 0.5884
+      },
+      {
+        "query": "appliance for heating water for tea",
+        "gold": "product-kettle",
+        "rank": 1,
+        "gold_score": 0.717,
+        "top": "product-kettle",
+        "top_score": 0.717,
+        "best_other": 0.4873
+      },
+      {
+        "query": "stainless steel kitchen gadget with temperature settings",
+        "gold": "product-kettle",
+        "rank": 1,
+        "gold_score": 0.6506,
+        "top": "product-kettle",
+        "top_score": 0.6506,
+        "best_other": 0.4913
+      },
+      {
+        "query": "off-road bicycle with disc brakes",
+        "gold": "product-bike",
+        "rank": 1,
+        "gold_score": 0.6619,
+        "top": "product-bike",
+        "top_score": 0.6619,
+        "best_other": 0.5268
+      },
+      {
+        "query": "buy a bike for riding on rough trails",
+        "gold": "product-bike",
+        "rank": 1,
+        "gold_score": 0.7203,
+        "top": "product-bike",
+        "top_score": 0.7203,
+        "best_other": 0.5372
+      },
+      {
+        "query": "how do I set up the command line tool",
+        "gold": "docs-cli",
+        "rank": 1,
+        "gold_score": 0.6544,
+        "top": "docs-cli",
+        "top_score": 0.6544,
+        "best_other": 0.4682
+      },
+      {
+        "query": "configuration file for syncing project files",
+        "gold": "docs-cli",
+        "rank": 1,
+        "gold_score": 0.5481,
+        "top": "docs-cli",
+        "top_score": 0.5481,
+        "best_other": 0.4349
+      },
+      {
+        "query": "volcanic mountain that erupted in the nineteenth century",
+        "gold": "ref-volcano",
+        "rank": 1,
+        "gold_score": 0.6723,
+        "top": "ref-volcano",
+        "top_score": 0.6723,
+        "best_other": 0.5644
+      },
+      {
+        "query": "tallest summit on the island",
+        "gold": "ref-volcano",
+        "rank": 1,
+        "gold_score": 0.6816,
+        "top": "ref-volcano",
+        "top_score": 0.6816,
+        "best_other": 0.5671
+      },
+      {
+        "query": "musician who wrote scores for movies",
+        "gold": "ref-composer",
+        "rank": 1,
+        "gold_score": 0.6161,
+        "top": "ref-composer",
+        "top_score": 0.6161,
+        "best_other": 0.4662
+      },
+      {
+        "query": "woman who composed an opera in the 1950s",
+        "gold": "ref-composer",
+        "rank": 1,
+        "gold_score": 0.6776,
+        "top": "ref-composer",
+        "top_score": 0.6776,
+        "best_other": 0.456
+      },
+      {
+        "query": "rules for using the note-taking app",
+        "gold": "legal-terms",
+        "rank": 1,
+        "gold_score": 0.6475,
+        "top": "legal-terms",
+        "top_score": 0.6475,
+        "best_other": 0.5361
+      },
+      {
+        "query": "how old must users be to sign up",
+        "gold": "legal-terms",
+        "rank": 1,
+        "gold_score": 0.7286,
+        "top": "legal-terms",
+        "top_score": 0.7286,
+        "best_other": 0.5804
+      },
+      {
+        "query": "company quarterly earnings and dividend",
+        "gold": "fin-results",
+        "rank": 1,
+        "gold_score": 0.6943,
+        "top": "fin-results",
+        "top_score": 0.6943,
+        "best_other": 0.4469
+      },
+      {
+        "query": "logistics software firm profit increase",
+        "gold": "fin-results",
+        "rank": 1,
+        "gold_score": 0.6503,
+        "top": "fin-results",
+        "top_score": 0.6503,
+        "best_other": 0.4715
+      },
+      {
+        "query": "does sleeping during the day help memory in elderly people",
+        "gold": "sci-sleep",
+        "rank": 1,
+        "gold_score": 0.7857,
+        "top": "sci-sleep",
+        "top_score": 0.7857,
+        "best_other": 0.5116
+      },
+      {
+        "query": "randomized trial on napping",
+        "gold": "sci-sleep",
+        "rank": 1,
+        "gold_score": 0.6675,
+        "top": "sci-sleep",
+        "top_score": 0.6675,
+        "best_other": 0.425
+      },
+      {
+        "query": "how to get permission to park outside my house",
+        "gold": "gov-permit",
+        "rank": 1,
+        "gold_score": 0.7389,
+        "top": "gov-permit",
+        "top_score": 0.7389,
+        "best_other": 0.5545
+      },
+      {
+        "query": "council parking permit price",
+        "gold": "gov-permit",
+        "rank": 1,
+        "gold_score": 0.7603,
+        "top": "gov-permit",
+        "top_score": 0.7603,
+        "best_other": 0.5008
+      },
+      {
+        "query": "beginner experience growing vegetables at home",
+        "gold": "blog-garden",
+        "rank": 1,
+        "gold_score": 0.7341,
+        "top": "blog-garden",
+        "top_score": 0.7341,
+        "best_other": 0.4817
+      },
+      {
+        "query": "tips for keeping slugs off plants",
+        "gold": "blog-garden",
+        "rank": 1,
+        "gold_score": 0.6265,
+        "top": "blog-garden",
+        "top_score": 0.6265,
+        "best_other": 0.503
+      }
+    ],
+    "unrelated": [
+      {
+        "query": "migration patterns of humpback whales",
+        "top": "news-storm",
+        "top_score": 0.5569
+      },
+      {
+        "query": "how to tune a guitar",
+        "top": "gov-permit",
+        "top_score": 0.506
+      },
+      {
+        "query": "rules of cricket",
+        "top": "legal-terms",
+        "top_score": 0.5253
+      },
+      {
+        "query": "history of the printing press",
+        "top": "product-kettle",
+        "top_score": 0.5086
+      }
+    ]
+  }
+}

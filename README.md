@@ -1,6 +1,7 @@
-# StreamScale — Phases 1–6
+# StreamScale — Phases 1–9
 
-Distributed real-time event processing platform with a live analytics dashboard.
+Distributed real-time event processing platform with a live analytics dashboard, plus a
+URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
 
 ```
 Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
@@ -10,6 +11,11 @@ Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (du
               Kafka (lag only) → analytics-api (REST, :8082) ← PostgreSQL + Redis (read-only)
                                                           ↓  /api
                                         dashboard (React + TypeScript, :3000)
+
+Phase 7 extraction (same Kafka, PostgreSQL, Redis and API):
+client ─session or key→ analytics-api /v1/extractions → Kafka extraction.jobs → extraction-worker (Python)
+                                                                              │ all HTTP via egress-proxy (SSRF policy)
+                                                    PostgreSQL extraction_* ←─┴→ object store (S3 API: raw + artifacts)
 ```
 
 | Phase | Scope |
@@ -20,8 +26,14 @@ Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (du
 | 4 | Redis real-time state with TTLs, pooling, timeouts, circuit breaker |
 | 5 | analytics-api: read-only REST API with OpenAPI spec |
 | 6 | React + TypeScript dashboard (+ consumer-lag, latency and errors endpoints) |
+| 7.1 | Extraction foundation: `/v1/extractions` (API keys), egress-proxy, Python worker, html/rest_api/json/xml/csv connectors, retries/DLQ, object storage |
+| 7.2 | Document connectors: PDF, DOCX, XLSX, images (+ optional OCR), ZIP; sandboxed parsers; archive safety rules |
+| 7.3 | Isolated JavaScript renderer (Playwright, Chromium sandbox on); `render=auto\|never\|always`; news and ecommerce profiles |
+| 7.4 | Performance measurements, docs consistency, acceptance review |
+| 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
+| 9 | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, schema-based extraction with evidence, semantic search (pgvector); AI panels in the dashboard |
 
-Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS, Flink, authentication.
+Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS.
 
 ## Prerequisites
 
@@ -48,6 +60,11 @@ everything healthy (about a minute on first build):
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
 | event-generator health | http://localhost:8080/healthz |
+| extraction API | http://localhost:8082/v1/extractions (needs a session or an API key; see below) |
+
+Compose also starts `egress-proxy`, `extraction-worker`, `extraction-renderer` and `objectstore`. None of them
+publish host ports: the worker sits on internal-only networks and reaches the internet
+only through the proxy.
 
 The dashboard only talks to analytics-api: its nginx proxies `/api/*` →
 `analytics-api:8082` (same origin, no CORS). 1-minute charts fill in as windows close
@@ -55,6 +72,69 @@ The dashboard only talks to analytics-api: its nginx proxies `/api/*` →
 
 Stop: `docker compose -f infrastructure/docker/docker-compose.yml down` (keeps the
 PostgreSQL volume) or `make down` (also deletes data).
+
+### Extraction (Phase 7)
+
+```bash
+make extraction-key        # prints a key and an EXTRACTION_API_KEYS=local:<sha256> line
+# put that line in ./.env (git-ignored), then:
+make up
+KEY=<the printed key>
+curl -s -X POST localhost:8082/v1/extractions -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{"urls":["https://example.com/"]}'
+curl -s localhost:8082/v1/extractions/<job_id> -H "Authorization: Bearer $KEY"
+curl -s localhost:8082/v1/extractions/<job_id>/sources/<source_id>/result -H "Authorization: Bearer $KEY"
+make extraction-logs
+```
+
+Service keys in `EXTRACTION_API_KEYS` are optional since Phase 8; requests without a
+session or a key get `401`. Everything else works as before. Details:
+[docs/phase-7.md](docs/phase-7.md).
+
+### Accounts and the extraction workflow (Phase 8)
+
+```bash
+make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password (12+ characters)
+make list-users
+make delete-user EMAIL=you@example.com              # deletes the account and all of its data (asks to confirm)
+make dead-letters                                   # failed messages; make replay-dead-letter ID=… / discard-dead-letter ID=…
+make grafana-password && make up-monitoring         # optional: Grafana :3001, Prometheus :9090, Alertmanager :9093, Tempo :3200 (docs/phase-11.md)
+```
+
+Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
+or up to 100, follow progress (the page refreshes itself until the job finishes), open
+each URL's result, retry failed URLs, export JSON or CSV, delete a job (pending work is
+cancelled and the data permanently removed), search extracted text, and create personal
+API keys for scripts.
+
+The same steps with `curl` and a session (cookies plus the CSRF token for changes):
+
+```bash
+API=http://localhost:8082; JAR=$(mktemp)
+read -rs PW   # your password, kept out of shell history
+curl -s -c $JAR -X POST $API/v1/auth/login -H 'Content-Type: application/json' \
+  -d "{\"email\":\"you@example.com\",\"password\":\"$PW\"}"         # returns csrf_token
+CSRF=<csrf_token>
+curl -s -b $JAR -X POST $API/v1/auth/keys -H "X-CSRF-Token: $CSRF" \
+  -H 'Content-Type: application/json' -d '{"name":"scripts"}'          # token shown once
+```
+
+With a personal key (`ssk_…`) no CSRF token is needed:
+
+```bash
+KEY=<ssk_ token>; H="Authorization: Bearer $KEY"
+curl -s -X POST $API/v1/extractions -H "$H" -H 'Content-Type: application/json' \
+  -d '{"urls":["https://example.com/"],"profile":"auto"}'              # 202 + job_id
+curl -s "$API/v1/extractions?status=failed&limit=20" -H "$H"           # history, filters, cursor
+curl -s $API/v1/extractions/<job_id>/result -H "$H"                     # per-URL summary
+curl -s -X POST $API/v1/extractions/<job_id>/retry -H "$H"              # re-queue failed URLs
+curl -s -OJ "$API/v1/extractions/<job_id>/download?format=csv" -H "$H"  # or format=json
+curl -s "$API/v1/search?q=rainfall&source_type=html" -H "$H"            # full-text search
+curl -s -X DELETE $API/v1/extractions/<job_id> -H "$H"                  # cancel + delete
+```
+
+Every route and field is in [analytics-api/api/openapi.yaml](analytics-api/api/openapi.yaml).
+Details: [docs/phase-8.md](docs/phase-8.md).
 
 ### Option B — dashboard dev server (hot reload) against the Docker backend
 
@@ -115,6 +195,42 @@ Every section has loading, error (with retry and request ID), empty, and "showin
 good data" states; charts have a table view; light and dark themes; responsive down to
 phone width. Details: [docs/phase-6.md](docs/phase-6.md).
 
+Phase 8 adds signed-in pages for extraction: submit one URL or a batch, follow job progress,
+retry failed URLs, preview results, export JSON or CSV, delete jobs, search extracted text,
+and manage personal API keys. Create the first account with `make create-user`. Details:
+[docs/phase-8.md](docs/phase-8.md#dashboard-82).
+
+### AI features (Phase 9)
+
+Optional, per job, with free local models. Install [Ollama](https://ollama.com) on the host
+and keep it running while you use AI features (extraction works without it):
+
+```bash
+brew install ollama
+```
+
+```bash
+ollama serve
+```
+
+```bash
+ollama pull llama3.2:3b && ollama pull nomic-embed-text
+```
+
+Then tick AI features on the submit form, or add them on a job page: summary, named
+entities, classification, topics, keywords, fields from a JSON Schema (each value backed by
+evidence from the text, never invented), and "searchable by meaning" for semantic search
+(Search → Meaning). With `curl`:
+
+```bash
+curl -s -X POST $API/v1/extractions -H "$H" -H 'Content-Type: application/json' \
+  -d '{"urls":["https://example.com/"],"ai":{"features":["summary","entities","embeddings"]}}'
+curl -s $API/v1/extractions/<job_id>/ai -H "$H"
+curl -s "$API/v1/search?mode=semantic&q=documentation+examples" -H "$H"
+```
+
+Details, limitations and measured evaluation: [docs/phase-9.md](docs/phase-9.md).
+
 ## Inspecting the backend directly
 
 ```bash
@@ -149,6 +265,23 @@ validation, one error envelope, keyset pagination, per-request timeouts, OpenAPI
 **Phase 6 — dashboard.** React + TypeScript (Vite, Recharts), plus API endpoints for
 consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase-6.md)
 
+**Phase 7 — extraction (milestones 7.1–7.3).** Authenticated URL submission (1–100 per job,
+idempotent), a Go egress proxy that checks every dialed IP (SSRF, including DNS
+rebinding), a Python worker with classification by magic bytes, headers and content,
+eleven connectors (HTML, rendered HTML, REST API, JSON, XML, CSV, PDF, DOCX, XLSX,
+images, ZIP) with sandboxed parsing, an isolated JavaScript renderer, news and
+e-commerce profiles, a versioned result schema, bounded retries via `extraction.retry`,
+DLQ, deterministic message IDs, and S3-compatible artifact storage.
+[docs/phase-7.md](docs/phase-7.md), [connectors](docs/extraction/connectors.md),
+[Kafka](docs/extraction/kafka.md), [schema](docs/extraction/schema.md),
+[security](docs/extraction/security.md)
+
+**Phase 8 — accounts and extraction in the dashboard.** Local accounts created by an
+admin CLI (Argon2id passwords, HttpOnly session cookie, CSRF token, login throttling),
+per-user API keys, per-owner access to every extraction route, retry, cancel + permanent
+delete, JSON/CSV export with CSV-injection guarding, PostgreSQL full-text search, and the
+dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
+
 ## Configuration
 
 | Variable | Default |
@@ -162,8 +295,24 @@ consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase
 | `API_REQUEST_TIMEOUT_MS` | `5000` |
 | `API_KAFKA_ENABLED` | `true` |
 | `API_LATENCY_MAX_RANGE_MINUTES` | `180` |
+| `EXTRACTION_API_KEYS` | empty (optional service keys; users sign in or use personal keys) |
+| `EXTRACTION_MAX_ATTEMPTS` / `EXTRACTION_FETCH_TIMEOUT_S` | `3` / `30` |
+| `EGRESS_DOMAIN_RPS` / `EGRESS_DOMAIN_BURST` | `5` / `20` |
+| `EGRESS_DOMAIN_CONCURRENCY` / `EGRESS_DOMAIN_WAIT_MS` / `EGRESS_DOMAIN_LIMITS` | `2` / `5000` / none (`example.com=1/1,…` = rps/concurrency) |
+| `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
+| `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
+| `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
+| `AI_PROVIDER` / `AI_OLLAMA_URL` | `ollama` / `http://host.docker.internal:11434` (`fake` = no model, for tests) |
+| `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
+| `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |
+| `EXTRACTION_FRESHNESS_S` | `3600`: a URL fetched within this window is reused, not fetched again (`refresh: true` forces a fetch) |
+| `RETENTION_RAW_DAYS` / `RETENTION_RESULTS_DAYS` / `RETENTION_VERSIONS_KEEP` | `0` / `0` / `0`: keep everything ([docs/phase-10.md](docs/phase-10.md#data-lifecycle-102)) |
+| `CLEANUP_INTERVAL_S` / `CLEANUP_GRACE_S` | `3600` / `3600` |
+| `EVENTS_RETENTION_DAYS` / `EVENTS_CLEANUP_INTERVAL_S` | `0` (keep; otherwise >= 2) / `3600`: delete raw events after N days ([docs/event-retention.md](docs/event-retention.md)) |
+| `API_OPS_ADDR` | `:8092`: Prometheus `/metrics` and health for the API (internal; [docs/phase-11.md](docs/phase-11.md)) |
+| `EXTRACTION_STALE_JOB_S` | `3600`: stuck queued/retrying URLs are re-dispatched ([docs/phase-10.md](docs/phase-10.md#reliability-103)) |
 
-Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md).
+Full lists: `.env.example`, [docs/phase-4.md](docs/phase-4.md), [docs/phase-5.md](docs/phase-5.md), [docs/phase-8.md](docs/phase-8.md#configuration).
 
 ## Tests
 
@@ -172,6 +321,11 @@ make test-unit        # Go unit tests (no Docker)
 make test-e2e         # Go integration tests with testcontainers (needs Docker)
 make dashboard-test   # dashboard typecheck + Vitest (Node in Docker)
 make bench            # analytics engine microbenchmark
+make test-extraction-e2e     # Phase 7 + 8 full pipeline against local fixture servers (Docker)
+make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Docker)
+make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
+make intelligence-lint intelligence-test intelligence-test-integration  # AI worker (Docker; pgvector)
+make ai-eval                 # Phase 9 evaluation against the local models (needs Ollama)
 ```
 
 With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test`.
@@ -184,10 +338,20 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-4.md` — Redis keys, TTLs, consistency and failure behavior
 - `docs/phase-5.md` — analytics API: endpoints, validation, pagination, errors, timeouts, anomalies
 - `docs/phase-6.md` — dashboard and the operational endpoints
+- `docs/phase-7.md` — extraction engine; `docs/extraction/` — connectors, Kafka, schema, security, ADR
+- `docs/specs/phase-7-cursor-spec.md` — Phase 7 specification and acceptance criteria
+- `docs/phase-8.md` — accounts, sessions, extraction operations, search, dashboard pages
+- `docs/specs/phase-8-spec.md` — Phase 8 specification and acceptance criteria
+- `docs/phase-9.md` — AI content intelligence: architecture, providers, validation, semantic search, evaluation
+- `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
+- `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
+- `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
 
 ## Known limitations
 
-- No authentication or rate limiting on analytics-api or the dashboard (local/internal use).
+- No authentication or rate limiting on the metrics routes or the analytics dashboard
+  (local/internal use); extraction requires a signed-in session or an API key.
+- Extraction 7.1 limitations: see [docs/phase-7.md](docs/phase-7.md#known-limitations-71).
 - Totals and charts use closed windows, so they lag ~1–2 minutes; the live tiles come from Redis.
 - Consumer-lag history in the dashboard is session-local (the API reports point-in-time lag).
 - Latency percentiles read raw rows and are capped at 3 hours per request.

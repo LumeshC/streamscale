@@ -58,7 +58,7 @@ type env struct {
 
 func setup(t *testing.T, ctx context.Context) *env {
 	t.Helper()
-	pgC, err := tcpostgres.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpostgres.Run(ctx, "streamscale-postgres:16-pgvector",
 		tcpostgres.WithDatabase("streamscale"),
 		tcpostgres.WithUsername("streamscale"),
 		tcpostgres.WithPassword("streamscale"),

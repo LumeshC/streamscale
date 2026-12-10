@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>StreamScale Fixture Article</title>
+  <meta name="description" content="A local fixture page used by StreamScale tests.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Fixture Article (OG)">
+  <link rel="canonical" href="/article.html">
+  <link rel="next" href="/article-2.html">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"Fixture Article","author":[{"@type":"Person","name":"Ada Example"}],"datePublished":"2026-11-01T09:00:00Z"}</script>
+  <style>body { color: red }</style>
+  <script>console.log("must not appear in text");</script>
+</head>
+<body>
+  <nav><a href="/nav-only">Navigation link</a></nav>
+  <main>
+    <h1>Fixture Article</h1>
+    <p>StreamScale extracts readable text from <a href="/docs/intro?ref=fixture">static pages</a>.</p>
+    <p>Second paragraph with a <a href="https://example.org/external">external link</a> and a
+       <a href="javascript:alert(1)">script link</a> and <a href="mailto:x@example.com">mail</a>.</p>
+    <ul><li>First item</li><li>Second item</li></ul>
+  </main>
+  <noscript>Enable JavaScript</noscript>
+</body>
+</html>

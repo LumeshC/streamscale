@@ -3,6 +3,9 @@ package consume
 import (
 	"context"
 	"errors"
+	"github.com/LumeshC/streamscale/pkg/obs"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/LumeshC/streamscale/stream-processor/internal/retry"
 	"github.com/LumeshC/streamscale/stream-processor/internal/store"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -40,6 +44,8 @@ type Options struct {
 	Realtime     RealtimeSink     // optional; Phase 4 Redis real-time state
 	Log          *slog.Logger
 	WriteTimeout time.Duration
+	Metrics      *Metrics      // Phase 11; nil = a private registry (tests)
+	SummaryEvery time.Duration // INFO summary interval (default 30 s); per-event lines are DEBUG
 }
 
 type Processor struct {
@@ -52,6 +58,9 @@ type Processor struct {
 	retry        retry.Config
 	topic        string
 	writeTimeout time.Duration
+	metrics      *Metrics
+	summaryEvery time.Duration
+	now          func() time.Time
 }
 
 func New(opts Options) *Processor {
@@ -64,6 +73,12 @@ func New(opts Options) *Processor {
 	if opts.WriteTimeout <= 0 {
 		opts.WriteTimeout = 5 * time.Second
 	}
+	if opts.Metrics == nil {
+		opts.Metrics = NewMetrics(prometheus.NewRegistry())
+	}
+	if opts.SummaryEvery <= 0 {
+		opts.SummaryEvery = 30 * time.Second
+	}
 	return &Processor{
 		store:        opts.Store,
 		dlq:          opts.DLQ,
@@ -73,6 +88,9 @@ func New(opts Options) *Processor {
 		retry:        opts.Retry,
 		topic:        opts.Topic,
 		writeTimeout: opts.WriteTimeout,
+		metrics:      opts.Metrics,
+		summaryEvery: opts.SummaryEvery,
+		now:          time.Now,
 		reader: kafka.NewReader(kafka.ReaderConfig{
 			Brokers:        opts.Brokers,
 			GroupID:        opts.GroupID,
@@ -101,6 +119,9 @@ func (p *Processor) Close() error {
 
 func (p *Processor) Run(ctx context.Context) error {
 	p.log.Info("consumer started", "topic", p.topic, "group", p.reader.Config().GroupID)
+	sumCtx, stopSummary := context.WithCancel(ctx)
+	defer stopSummary()
+	go p.summarize(sumCtx)
 	for {
 		msg, err := p.reader.FetchMessage(ctx)
 		if err != nil {
@@ -123,11 +144,48 @@ func (p *Processor) Run(ctx context.Context) error {
 	}
 }
 
+// summarize logs what was processed every SummaryEvery at INFO (per-event lines are DEBUG).
+func (p *Processor) summarize(ctx context.Context) {
+	t := time.NewTicker(p.summaryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			ins, dup, dlqd, lag := p.metrics.summary()
+			if ins+dup+dlqd == 0 && len(lag) == 0 {
+				continue
+			}
+			var total int64
+			for _, l := range lag {
+				total += l
+			}
+			p.log.Info("events summary", "interval_s", int(p.summaryEvery.Seconds()), "inserted", ins,
+				"duplicates", dup, "dlq", dlqd, "lag", total, "lag_by_partition", lag)
+		}
+	}
+}
+
 // HandleMessage processes a single Kafka message. Exported for unit tests.
-func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) error {
+func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) (err error) {
+	// Phase 11.3: continue the producer's trace (the generator samples about 1 % of events).
+	ctx, span := obs.Tracer().Start(obs.ExtractKafka(ctx, &msg), "events process",
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", p.topic),
+			attribute.Int("messaging.kafka.partition", msg.Partition)))
+	defer func() {
+		if err != nil {
+			obs.SpanError(span, "not_committed")
+		}
+		span.End()
+	}()
+	start := p.now()
+	p.metrics.read(p.topic, msg.Partition, msg.Offset, msg.HighWaterMark)
 	e, parseErr := decodeAndValidate(msg.Value)
 	if parseErr != nil {
-		return p.toDLQ(ctx, msg, "", 0, parseErr)
+		return p.toDLQ(ctx, msg, "", 0, parseErr, start)
 	}
 
 	var outcome store.ProcessOutcome
@@ -144,7 +202,7 @@ func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) error 
 			(c != nil && (c.Reason == "context_done" || c.Reason == "context_deadline")) {
 			return err
 		}
-		return p.toDLQ(ctx, msg, e.EventID, attempts, err)
+		return p.toDLQ(ctx, msg, e.EventID, attempts, err, start)
 	}
 
 	status := store.StatusProcessed
@@ -180,10 +238,13 @@ func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) error 
 		}
 	}
 
-	p.log.Info("event processed",
+	now := p.now()
+	p.metrics.stored(e, string(outcome), now.Sub(start), now)
+	// One line per event only at DEBUG (Phase 11): at INFO this was ~1 GB of logs a week.
+	span.SetAttributes(attribute.String("event.type", string(e.EventType)), attribute.String("event.outcome", string(outcome)))
+	p.log.DebugContext(ctx, "event processed",
 		"event_id", e.EventID,
 		"event_type", e.EventType,
-		"user_id", e.UserID,
 		"outcome", outcome,
 		"attempts", attempts,
 		"partition", msg.Partition,
@@ -203,10 +264,14 @@ func decodeAndValidate(payload []byte) (event.Event, error) {
 	return e, nil
 }
 
-func (p *Processor) toDLQ(ctx context.Context, msg kafka.Message, eventID string, attempts int, err error) error {
+func (p *Processor) toDLQ(ctx context.Context, msg kafka.Message, eventID string, attempts int, err error,
+	start time.Time) error {
 	c := classify.Of(err)
-	p.log.Error("sending event to dlq",
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("event.outcome", "dlq"))
+	p.log.ErrorContext(ctx, "sending event to dlq",
 		"event_id", eventID,
+		"error_class", c.Class,
+		"error_code", c.Reason,
 		"failure_class", c.Class,
 		"failure_reason", c.Reason,
 		"attempts", attempts,
@@ -238,6 +303,7 @@ func (p *Processor) toDLQ(ctx context.Context, msg kafka.Message, eventID string
 	if publishErr != nil {
 		return classify.Transient("dlq_publish_failed", publishErr)
 	}
+	p.metrics.deadLettered(string(c.Class), c.Reason, p.now().Sub(start))
 
 	if recErr := p.recordStatus(ctx, msg, eventID, store.StatusDLQ, string(c.Class), c.Reason, attempts); recErr != nil {
 		p.log.Error("failed to record dlq status", "err", recErr, "event_id", eventID)

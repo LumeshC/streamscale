@@ -3,6 +3,7 @@ package produce
 import (
 	"context"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/obs"
 	"log/slog"
 	"time"
 
@@ -42,6 +43,7 @@ func (p *Writer) Write(ctx context.Context, e event.Event) error {
 			{Key: "event_type", Value: []byte(e.EventType)},
 		},
 	}
+	obs.InjectKafka(ctx, &msg) // Phase 11.3
 	if err := p.w.WriteMessages(ctx, msg); err != nil {
 		return fmt.Errorf("kafka produce: %w", err)
 	}

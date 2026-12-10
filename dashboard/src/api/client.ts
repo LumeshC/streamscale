@@ -31,6 +31,20 @@ export class ApiError extends Error {
         return "Cannot reach the analytics API.";
       case "invalid_parameter":
         return "The request was rejected as invalid.";
+      case "unauthorized":
+        return "Please sign in again.";
+      case "csrf_failed":
+        return "Your session token is out of date. Reload the page and try again.";
+      case "rate_limited":
+        return "Too many requests. Wait a moment and try again.";
+      case "not_found":
+        return "Not found. It may have been deleted.";
+      case "nothing_to_retry":
+        return "There are no failed sources to retry.";
+      case "retry_limit":
+        return "The failed sources already used the maximum number of attempts.";
+      case "idempotency_conflict":
+        return "This request conflicts with an earlier one.";
       default:
         return "Something went wrong loading this data.";
     }
@@ -48,20 +62,57 @@ export function buildUrl(path: string, query: Query = {}): string {
   return `${API_BASE}${path}${qs ? `?${qs}` : ""}`;
 }
 
+/** Name of the readable CSRF cookie set at sign-in (Phase 8). */
+export const CSRF_COOKIE = "ss_csrf";
+
+export function readCookie(name: string): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  for (const part of document.cookie.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return undefined;
+}
+
+/** Fired when the API answers 401: the session is missing or expired. */
+export const UNAUTHORIZED_EVENT = "streamscale:unauthorized";
+
+interface RequestOptions {
+  method?: string;
+  query?: Query;
+  body?: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 /**
- * GET a JSON resource from analytics-api. Combines the caller's abort signal
+ * Call analytics-api and parse JSON. Combines the caller's abort signal
  * (unmount / superseded refresh) with a timeout, and turns every failure into
  * an ApiError carrying the API's error envelope when there is one.
+ * State-changing requests send the CSRF token from the ss_csrf cookie.
  */
-export async function getJSON<T>(path: string, query: Query = {}, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const { method = "GET", query = {}, body, signal, timeoutMs = REQUEST_TIMEOUT_MS } = opts;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new DOMException("timeout", "TimeoutError")), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(new DOMException("timeout", "TimeoutError")), timeoutMs);
   const onAbort = () => ctrl.abort(signal?.reason);
   signal?.addEventListener("abort", onAbort);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && method !== "HEAD") {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
   try {
     let res: Response;
     try {
-      res = await fetch(buildUrl(path, query), { signal: ctrl.signal, headers: { Accept: "application/json" } });
+      res = await fetch(buildUrl(path, query), {
+        method,
+        signal: ctrl.signal,
+        headers,
+        credentials: "same-origin",
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
     } catch (e) {
       if (signal?.aborted) throw e; // caller cancelled: propagate AbortError untouched
       const timedOut = ctrl.signal.reason instanceof DOMException && ctrl.signal.reason.name === "TimeoutError";
@@ -70,14 +121,18 @@ export async function getJSON<T>(path: string, query: Query = {}, signal?: Abort
         : new ApiError("Network error", 0, "network");
     }
     const requestId = res.headers.get("X-Request-ID") ?? undefined;
-    let body: unknown = null;
+    if (res.status === 204) return undefined as T;
+    let parsed: unknown = null;
     try {
-      body = await res.json();
+      parsed = await res.json();
     } catch {
       /* non-JSON body (e.g. proxy error page) */
     }
     if (!res.ok) {
-      const env = body as ApiErrorBody | null;
+      if (res.status === 401 && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+      }
+      const env = parsed as ApiErrorBody | null;
       if (env?.error) {
         throw new ApiError(env.error.message, res.status, env.error.code, env.request_id ?? requestId, env.error.details);
       }
@@ -85,11 +140,16 @@ export async function getJSON<T>(path: string, query: Query = {}, signal?: Abort
       const code = res.status === 502 || res.status === 503 || res.status === 504 ? "network" : "internal";
       throw new ApiError(`HTTP ${res.status}`, res.status, code, requestId);
     }
-    return body as T;
+    return parsed as T;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/** GET a JSON resource from analytics-api (analytics sections). */
+export function getJSON<T>(path: string, query: Query = {}, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, { query, signal });
 }
 
 /**

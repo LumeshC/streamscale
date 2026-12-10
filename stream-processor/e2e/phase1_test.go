@@ -227,7 +227,7 @@ func kafkaEndOffsets(t *testing.T, brokers []string, topic string, partitions in
 func startInfra(t *testing.T, ctx context.Context) (pgURL string, brokers []string, cleanup func()) {
 	t.Helper()
 	pgC, err := tcpostgres.Run(ctx,
-		"postgres:16-alpine",
+		"streamscale-postgres:16-pgvector",
 		tcpostgres.WithDatabase("streamscale"),
 		tcpostgres.WithUsername("streamscale"),
 		tcpostgres.WithPassword("streamscale"),
