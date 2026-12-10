@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -49,23 +50,23 @@ func EnsureMany(ctx context.Context, brokers []string, topics map[string]int, lo
 }
 
 func create(ctx context.Context, broker, topic string, partitions int) error {
-	conn, err := kafka.DialContext(ctx, "tcp", broker)
+	kc, err := conn.KafkaDialer().DialContext(ctx, "tcp", broker)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	defer kc.Close()
+	_ = kc.SetDeadline(time.Now().Add(10 * time.Second))
 
 	cfg := kafka.TopicConfig{
 		Topic:             topic,
 		NumPartitions:     partitions,
 		ReplicationFactor: 1,
 	}
-	if err := conn.CreateTopics(cfg); err == nil || alreadyExists(err) {
+	if err := kc.CreateTopics(cfg); err == nil || alreadyExists(err) {
 		return nil
 	}
 
-	controller, err := conn.Controller()
+	controller, err := kc.Controller()
 	if err != nil {
 		return fmt.Errorf("controller: %w", err)
 	}
@@ -77,7 +78,7 @@ func create(ctx context.Context, broker, topic string, partitions int) error {
 		}
 	}
 	ctrlAddr := net.JoinHostPort(host, fmt.Sprintf("%d", controller.Port))
-	admin, err := kafka.DialContext(ctx, "tcp", ctrlAddr)
+	admin, err := conn.KafkaDialer().DialContext(ctx, "tcp", ctrlAddr)
 	if err != nil {
 		return fmt.Errorf("dial controller %s: %w", ctrlAddr, err)
 	}

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -65,7 +66,7 @@ func New(o Options) *Kafka {
 		o.Timeout = 2 * time.Second
 	}
 	return &Kafka{
-		client:  &kafka.Client{Addr: kafka.TCP(o.Brokers...), Timeout: o.Timeout},
+		client:  &kafka.Client{Addr: kafka.TCP(o.Brokers...), Timeout: o.Timeout, Transport: conn.KafkaTransport()},
 		group:   o.GroupID,
 		topic:   o.Topic,
 		timeout: o.Timeout,

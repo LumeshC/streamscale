@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/segmentio/kafka-go"
@@ -26,6 +27,7 @@ type KafkaPublisher struct{ w *kafka.Writer }
 func NewKafkaPublisher(brokers []string, timeout time.Duration) *KafkaPublisher {
 	return &KafkaPublisher{w: &kafka.Writer{
 		Addr:                   kafka.TCP(brokers...),
+		Transport:              conn.KafkaTransport(),
 		Balancer:               &kafka.Hash{},
 		RequiredAcks:           kafka.RequireAll,
 		AllowAutoTopicCreation: false,

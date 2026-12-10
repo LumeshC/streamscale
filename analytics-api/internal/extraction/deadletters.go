@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/segmentio/kafka-go"
@@ -137,7 +138,7 @@ type DLQRecorder struct {
 // failures are retried with a back-off (never skipped).
 func (r *DLQRecorder) Run(ctx context.Context) {
 	rd := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: r.Brokers, GroupID: r.GroupID, GroupTopics: r.Topics,
+		Dialer: conn.KafkaDialer(), Brokers: r.Brokers, GroupID: r.GroupID, GroupTopics: r.Topics,
 		MinBytes: 1, MaxBytes: 4 << 20, MaxWait: time.Second, StartOffset: kafka.FirstOffset,
 	})
 	defer func() { _ = rd.Close() }()

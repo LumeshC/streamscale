@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/analytics"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
@@ -28,6 +29,10 @@ import (
 
 func main() {
 	log := logging.New("stream-processor")
+	if err := conn.Init(); err != nil { // Phase 12.1: TLS and login for Kafka and Redis
+		log.Error("connection settings", "err", err)
+		os.Exit(2)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("config", "err", err)
@@ -75,19 +80,6 @@ func main() {
 	pg := store.New(pool)
 	dlqPub := dlq.New(cfg.Brokers, cfg.DLQTopic, log)
 
-	var engine analytics.Engine
-	if cfg.AnalyticsEnabled {
-		engine = procanalytics.NewMemoryEngine(procanalytics.Config{
-			Specs:           analytics.DefaultSpecs(),
-			AllowedLateness: cfg.AllowedLateness,
-			Sink:            store.NewWindowSink(pg),
-		})
-		log.Info("analytics engine enabled",
-			"allowed_lateness", cfg.AllowedLateness.String(),
-			"specs", len(analytics.DefaultSpecs()),
-		)
-	}
-
 	// Redis is optional at runtime: the client dials lazily and the tracker's
 	// circuit breaker degrades to "durable path only" when Redis is down.
 	var tracker *realtime.Tracker
@@ -119,12 +111,11 @@ func main() {
 			BaseDelay:   cfg.RetryBase,
 			MaxDelay:    cfg.RetryMax,
 		},
-		Store:     pg,
-		DLQ:       dlqPub,
-		Analytics: engine,
-		Realtime:  rtSink,
-		Log:       log,
-		Metrics:   consume.NewMetrics(reg),
+		Store:    pg,
+		DLQ:      dlqPub,
+		Realtime: rtSink,
+		Log:      log,
+		Metrics:  consume.NewMetrics(reg),
 	})
 	defer func() { _ = proc.Close() }()
 
@@ -149,6 +140,18 @@ func main() {
 		}
 		return s, true, nil
 	}, reg, log)
+	// Finished windows are computed from the stored events (one processor at a time).
+	closerDone := make(chan struct{})
+	go func() {
+		defer close(closerDone)
+		if !cfg.AnalyticsEnabled {
+			return
+		}
+		log.Info("analytics windows enabled", "allowed_lateness", cfg.AllowedLateness.String(),
+			"specs", len(analytics.DefaultSpecs()))
+		procanalytics.NewCloser(store.NewWindows(pg, analytics.DefaultSpecs(), cfg.AllowedLateness,
+			time.Duration(cfg.EventsRetentionDays)*24*time.Hour), 0, reg, log).Run(ctx)
+	}()
 	cleanerDone := make(chan struct{})
 	go func() {
 		defer close(cleanerDone)
@@ -173,7 +176,8 @@ func main() {
 
 	shutdownHTTP(srv)
 	stop()
-	<-cleanerDone // releases its connection before the pool closes
+	<-cleanerDone // both release their connections before the pool closes
+	<-closerDone
 	log.Info("shutdown complete")
 }
 

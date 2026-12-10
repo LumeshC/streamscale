@@ -1,4 +1,4 @@
-# StreamScale — Phases 1–9
+# StreamScale — Phases 1–12 (12 in progress)
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
 URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
@@ -6,7 +6,7 @@ URL/document extraction engine (Phase 7) with accounts and dashboard pages for i
 ```
 Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
                                       ↘ events.dlq    └→ Redis (real-time: rolling metrics, active users, sessions)
-                                      ↘ analytics.Engine (tumbling + sliding windows)
+                                      ↘ tumbling + sliding windows, computed from the stored events
                                                           ↓
               Kafka (lag only) → analytics-api (REST, :8082) ← PostgreSQL + Redis (read-only)
                                                           ↓  /api
@@ -32,14 +32,17 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 7.4 | Performance measurements, docs consistency, acceptance review |
 | 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
 | 9 | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, schema-based extraction with evidence, semantic search (pgvector); AI panels in the dashboard |
+| 10 | Duplicate and version handling, data lifecycle, reliability and admin tools ([docs/phase-10.md](docs/phase-10.md)) |
+| 11 | Optional monitoring: Prometheus, Grafana, alerts, traces ([docs/phase-11.md](docs/phase-11.md)) |
+| 12.1 | Services that are safe to run as several copies, secure connections, hardened images ([docs/phase-12.md](docs/phase-12.md)) |
 
-Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS.
+Not yet: CI/CD for images, Kubernetes, autoscaling, backups (Phase 12.2–12.5, [spec](docs/specs/phase-12-spec.md)).
 
 ## Prerequisites
 
 - Docker and Docker Compose — **this is all you need to run everything**
-- Go 1.23+ — only to run Go tests or services outside Docker (`export PATH="$HOME/sdk/go/bin:$PATH"` if needed)
-- Node.js 20+ — optional; only for running the dashboard dev server without Docker
+- Go 1.23+ (it downloads the Go version named in `go.mod`) — only to run Go tests or services outside Docker (`export PATH="$HOME/sdk/go/bin:$PATH"` if needed)
+- Node.js 24 — optional; only for running the dashboard dev server without Docker
 - `curl` (optional)
 
 ## Run frontend + backend
@@ -251,7 +254,7 @@ curl -s "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
 ## Phase summaries
 
 **Phase 3 — analytics.** Tumbling 1s (`eps_1s`) and 1m (`metrics_1m`), sliding 5m/1m
-(`metrics_5m_slide_1m`); event-time watermarks; engine behind `pkg/analytics.Engine`.
+(`metrics_5m_slide_1m`); event time; computed from the stored events since Phase 12.1.
 [docs/phase-3.md](docs/phase-3.md)
 
 **Phase 4 — Redis.** Rolling per-second buckets, active users, sessions, per-user rate
@@ -346,6 +349,9 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
 - `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
 - `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
+- `docs/phase-11.md` — monitoring, alerts and tracing
+- `docs/phase-12.md` — running several copies, outages, secure connections, images
+- `docs/specs/phase-12-spec.md` — Phase 12 specification and acceptance criteria
 
 ## Known limitations
 
@@ -355,6 +361,5 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - Totals and charts use closed windows, so they lag ~1–2 minutes; the live tiles come from Redis.
 - Consumer-lag history in the dashboard is session-local (the API reports point-in-time lag).
 - Latency percentiles read raw rows and are capped at 3 hours per request.
-- Open-window state is in-memory (lost on restart); late events past the watermark are dropped.
 - Redis real-time state is best-effort (can under-count during outages); single-node/Sentinel only.
 - Analytics microbenchmarks are not end-to-end throughput claims.

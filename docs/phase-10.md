@@ -234,12 +234,12 @@ versions stay; the new job records `refresh_of`. `Idempotency-Key` is honoured.
 | Limit | Where | Behaviour |
 |---|---|---|
 | requests per second per domain (Phase 7) | egress proxy, shared through Redis | 429 `egress_rate_limited` (transient, `Retry-After`) |
-| **concurrent connections per domain** (`EGRESS_DOMAIN_CONCURRENCY`, default 2) | egress proxy, per process | a request waits up to `EGRESS_DOMAIN_WAIT_MS` (5 s) for a slot, then 429 `egress_rate_limited`. A forward request holds its slot until the body is copied; an HTTPS tunnel holds it for its life (closed after `EGRESS_TUNNEL_IDLE_MS` idle) |
+| **concurrent connections per domain** (`EGRESS_DOMAIN_CONCURRENCY`, default 2) | egress proxy; shared by all proxies since Phase 12.1 | a request waits up to `EGRESS_DOMAIN_WAIT_MS` (5 s) for a slot, then 429 `egress_rate_limited`. A forward request holds its slot until the body is copied; an HTTPS tunnel holds it for its life (closed after `EGRESS_TUNNEL_IDLE_MS` idle) |
 | **per-domain overrides** (`EGRESS_DOMAIN_LIMITS=example.com=1/1,…`) | egress proxy | rps / concurrency for that registrable domain (burst = ⌈rps⌉) |
 | **robots.txt `Crawl-delay`** (StreamScaleBot or `*`, whole seconds, ≤ 60) | worker, shared through Redis | before a source is claimed the worker takes the host's next slot (`SET NX PX`); a host that is not due yet delays the message (the partition is paused until then, as for retries), no attempt is charged |
 
-Limits: concurrency is per proxy process (one replica locally); with several replicas the
-effective limit is replicas × the setting. Crawl-delay uses cached robots.txt only, so the very
+Limits: without Redis each proxy allows one connection per domain
+([phase-12.md](phase-12.md#website-limits)). Crawl-delay uses cached robots.txt only, so the very
 first fetch of a host is not delayed (its window starts when robots.txt is read); without Redis
 each worker keeps its own windows. Fractional `Crawl-delay` values are ignored by Python's
 robots parser.

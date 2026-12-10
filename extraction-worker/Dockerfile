@@ -1,5 +1,5 @@
 # Build context: repository root (shares the JSON Schemas in pkg/extraction/contract).
-FROM python:3.12.10-slim-bookworm AS base
+FROM python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN useradd --system --uid 10001 --no-create-home worker
 # tesseract is only used when OCR is enabled (EXTRACTION_OCR_ENABLED=true and options.ocr).
@@ -20,7 +20,7 @@ ENV PYTHONPATH=/repo/extraction-worker/src EXTRACTION_CONTRACT_DIR=/repo/pkg/ext
 
 FROM base AS runtime
 COPY extraction-worker/src /app/src
-USER worker
+USER 10001
 EXPOSE 8084
 HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8084/healthz', timeout=2).status == 200 else 1)"
 ENTRYPOINT ["python", "-m", "streamscale_extraction"]

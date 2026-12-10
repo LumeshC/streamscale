@@ -157,7 +157,7 @@ best-effort projection that may under-count but does not over-count.**
 
 ## Deployment notes
 
-- Compose runs `redis:7-alpine` as a pure cache: no RDB/AOF, `maxmemory 256mb`,
+- Compose runs Redis 7.4 (Alpine) as a pure cache: no RDB/AOF, `maxmemory 256mb`,
   `maxmemory-policy volatile-lru`. Requires Redis ≥ 6.2 (`ZADD GT`).
 - The processor depends on Redis with `service_started`, not `service_healthy`.
 - **Redis Cluster is not supported as-is**: the apply script touches global keys

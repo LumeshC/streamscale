@@ -6,8 +6,19 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Phase 12.1: our own services need no capabilities, no new privileges and no writable root
+# filesystem. Memory limits sit well above normal use; they stop a leak from taking the machine.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  tmpfs: ["/tmp:size=64m"]
+
 services:
   postgres:
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
     logging: *default-logging
     restart: unless-stopped
     # postgres:16-alpine plus pgvector (Phase 9); same libc and collation as before.
@@ -19,7 +30,7 @@ services:
       POSTGRES_PASSWORD: streamscale
       POSTGRES_DB: streamscale
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U streamscale -d streamscale"]
       interval: 3s
@@ -34,9 +45,14 @@ services:
   # Losing this container loses only "last few minutes" views; PostgreSQL is the
   # system of record.
   redis:
+    user: redis
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
     logging: *default-logging
     restart: unless-stopped
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command:
       - redis-server
       - --save
@@ -48,7 +64,7 @@ services:
       - --maxmemory-policy
       - volatile-lru
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     networks: [default, ss-backend]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -57,12 +73,15 @@ services:
       retries: 20
 
   kafka:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1800m
     logging: *default-logging
     restart: unless-stopped
-    image: apache/kafka:3.8.0
+    image: apache/kafka:3.8.0@sha256:c89f315cff967322c5d2021434b32271393cb193aa7ec1d43e97341924e57069
     hostname: kafka
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -93,8 +112,11 @@ services:
       start_period: 15s
 
   kafka-init:
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
     logging: *default-logging
-    image: apache/kafka:3.8.0
+    image: apache/kafka:3.8.0@sha256:c89f315cff967322c5d2021434b32271393cb193aa7ec1d43e97341924e57069
     depends_on:
       kafka:
         condition: service_healthy
@@ -106,7 +128,7 @@ services:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events --partitions 3 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic events.dlq --partitions 3 --replication-factor 1
-        for t in extraction.jobs extraction.retry; do
+        for t in extraction.jobs extraction.retry extraction.documents extraction.documents.retry; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
         done
         for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
@@ -123,6 +145,8 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
   stream-processor:
+    <<: *hardened
+    mem_limit: 256m
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -166,7 +190,7 @@ services:
       REALTIME_USER_RATE_LIMIT: "50"
       LOG_LEVEL: info
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/readyz"]
       interval: 5s
@@ -175,6 +199,8 @@ services:
       start_period: 10s
 
   analytics-api:
+    <<: *hardened
+    mem_limit: 512m
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -233,6 +259,8 @@ services:
       start_period: 5s
 
   dashboard:
+    <<: *hardened
+    mem_limit: 128m
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -249,6 +277,8 @@ services:
       retries: 10
 
   event-generator:
+    <<: *hardened
+    mem_limit: 128m
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -271,7 +301,7 @@ services:
       HTTP_ADDR: ":8080"
       LOG_LEVEL: info
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -285,9 +315,13 @@ services:
   # API, so AWS S3 (or any S3-compatible store) can replace it. Not published
   # on the host; analytics-api and the worker reach it on Docker networks.
   objectstore:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
     logging: *default-logging
     restart: unless-stopped
-    image: versity/versitygw:v1.0.13
+    image: versity/versitygw:v1.0.13@sha256:dd880fd85c3faba0411da8798d3f6f0827a779d962f257f3624b1fef76d56b7b
     command: ["posix", "/data"]
     environment:
       ROOT_ACCESS_KEY: streamscale-dev # dev only
@@ -297,6 +331,8 @@ services:
     networks: [default, ss-backend]
 
   objectstore-init:
+    <<: *hardened
+    mem_limit: 256m
     logging: *default-logging
     build:
       context: ../..
@@ -327,6 +363,8 @@ services:
   # The ONLY outbound path for extraction traffic: validates every dialed IP
   # (SSRF), per-domain rate limits, byte/time caps. Not published on the host.
   egress-proxy:
+    <<: *hardened
+    mem_limit: 256m
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -393,6 +431,9 @@ services:
   # route, so every fetch must go through egress-proxy. Scale with
   # `docker compose up --scale extraction-worker=3` (extraction.jobs has 6 partitions).
   extraction-worker:
+    <<: *hardened
+    mem_limit: 1536m # a parser child may use 1 GiB (EXTRACTION_PARSE_MEMORY_MB)
+    tmpfs: ["/tmp:size=512m"]
     logging: *default-logging
     restart: unless-stopped
     build:
@@ -432,6 +473,8 @@ services:
   # runs opt-in features with a local model (Ollama on the host, decision D2). It never
   # fetches URLs; it is on the default network only to reach the model server.
   intelligence-worker:
+    <<: *hardened
+    mem_limit: 512m
     logging: *default-logging
     restart: unless-stopped
     build:

@@ -245,10 +245,7 @@ func TestAlertRules(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"ApiErrorRateHigh", "BrowserFailuresHigh", "DatabaseConnectionsExhausted", "DatabasePoolSaturated",
-		"DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "ExtractionFailureRateHigh",
-		"ExtractionRetryRateHigh", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit",
-		"RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting"}
+	want := []string{"AnalyticsWindowsFailing", "ApiErrorRateHigh", "BrowserFailuresHigh", "DatabaseConnectionsExhausted", "DatabasePoolSaturated", "DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "EventsWaitingForDatabase", "ExtractionFailureRateHigh", "ExtractionRetryRateHigh", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit", "RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("alerts %v", names)
 	}

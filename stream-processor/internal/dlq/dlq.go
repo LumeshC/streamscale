@@ -3,6 +3,7 @@ package dlq
 import (
 	"context"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/obs"
 	"log/slog"
 	"strconv"
@@ -46,6 +47,7 @@ func New(brokers []string, topic string, log *slog.Logger) *KafkaPublisher {
 		log:   log,
 		w: &kafka.Writer{
 			Addr:         kafka.TCP(brokers...),
+			Transport:    conn.KafkaTransport(),
 			Topic:        topic,
 			Balancer:     &kafka.Hash{},
 			RequiredAcks: kafka.RequireOne,

@@ -187,7 +187,9 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | EventProcessorStalled | messages arrive on `events` but the processor reads none | 5 m | critical |
 | EventsDeadLettered | more than 10 events went to `events.dlq` in 15 min | — | warning |
 | EventRetentionFailing | at least 2 event retention runs failed in 3 h | — | warning |
-| ExtractionWorkerStalled | messages arrive on `extraction.jobs`/`retry` but the worker handled none in 15 min | 10 m | critical |
+| EventsWaitingForDatabase | event processing is paused because PostgreSQL is unavailable | 2 m | critical |
+| AnalyticsWindowsFailing | computing finished windows failed more than 3 times in 10 min | 5 m | warning |
+| ExtractionWorkerStalled | messages arrive on the extraction job topics but the worker handled none in 15 min | 10 m | critical |
 | ExtractionFailureRateHigh | > 25 % of attempts fail (at least 20 attempts in 15 min) | 15 m | warning |
 | ExtractionRetryRateHigh | retries > 30 % of attempts (at least 20 attempts) | 15 m | warning |
 | DeadLettersGrowing | new dead letters in the last hour and some are open | — | warning |
@@ -222,11 +224,20 @@ and Kafka connectivity. It resumes from its committed offsets after a restart.
 
 ### eventsdeadlettered
 `events.dlq` reasons on dashboard 2/8. `invalid_json`/`validation_failed` = bad producer input;
-`retries_exhausted` = database trouble (dashboard 6).
+other reasons = the event failed with a working database (an outage pauses processing instead).
 
 ### eventretentionfailing
 The processor's log line `event retention failed` has the cause (usually the database or a lock).
 Each run retries; until one succeeds the event tables grow. See [event-retention.md](event-retention.md).
+
+### eventswaitingfordatabase
+Bring PostgreSQL back (`docker logs docker-postgres-1 --tail 50`; a full disk also counts as unavailable).
+Processing resumes on its own within 10 seconds and no event is lost, as long as the outage is shorter
+than Kafka keeps events.
+
+### analyticswindowsfailing
+The processor's log line `computing analytics windows failed` has the cause. Nothing is lost: the
+next successful run continues where the last one stopped.
 
 ### extractionworkerstalled
 Is the worker up (ServiceDown)? If it is, check its partitions:

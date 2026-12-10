@@ -285,7 +285,8 @@ func newTenv(t *testing.T, keys string) *tenv {
 		Service: &Service{Store: e.store, Publisher: e.pub, Log: log, Settings: Settings{
 			MaxAttempts: 3, RetryBase: 30 * time.Second, RetryMax: 600 * time.Second,
 			SweepInterval: time.Second, DispatchGrace: time.Second,
-			Topics: Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
+			Topics: Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry,
+				Documents: contract.TopicDocuments, DocumentsRetry: contract.TopicDocumentsRetry, Completed: contract.TopicCompleted,
 				Failed: contract.TopicFailed, Processed: contract.TopicProcessed, DLQ: contract.TopicDLQ},
 		}},
 		Auth: &auth.Service{Env: k}, Limiter: NoLimit{}, Objects: e.objs, Policy: netguard.DefaultPolicy(),
@@ -444,7 +445,7 @@ func TestSubmitDispatchesValidMessages(t *testing.T) {
 		t.Fatalf("published %d", len(e.pub.msgs))
 	}
 	for i, msg := range e.pub.msgs {
-		if msg.Topic != contract.TopicJobs || msg.Key != srcs[i].(map[string]any)["source_id"] {
+		if msg.Topic != contract.TopicDocuments || msg.Key != srcs[i].(map[string]any)["source_id"] {
 			t.Errorf("topic/key %s/%s", msg.Topic, msg.Key)
 		}
 		if err := contract.Validate(contract.SchemaJob, msg.Value); err != nil {
@@ -462,6 +463,24 @@ func TestSubmitDispatchesValidMessages(t *testing.T) {
 	}
 	if strings.Contains(e.logs.String(), "token=abc") {
 		t.Fatal("submitted URL query leaked into logs")
+	}
+}
+
+// Documents and their retries have their own topics; everything else is unchanged.
+func TestSubmitRoutesByWorkload(t *testing.T) {
+	e := newTenv(t, keySpec("k1", testKey))
+	if rec := e.do("POST", "/v1/extractions", `{"urls":["https://example.com/a","https://example.org/b.pdf"]}`, nil); rec.Code != 202 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if len(e.pub.msgs) != 2 || e.pub.msgs[0].Topic != contract.TopicJobs || e.pub.msgs[1].Topic != contract.TopicDocuments {
+		t.Fatalf("messages %+v", e.pub.msgs)
+	}
+	full := Topics{Jobs: "j", Retry: "r", Documents: "d", DocumentsRetry: "dr"}
+	if full.job(true, true) != "dr" || full.job(false, true) != "r" {
+		t.Fatal("retry topics")
+	}
+	if one := (Topics{Jobs: "j", Retry: "r"}); one.job(true, false) != "j" || one.job(true, true) != "r" {
+		t.Fatal("without document topics everything uses jobs and retry")
 	}
 }
 

@@ -26,6 +26,8 @@ SOURCE_TYPES = CONNECTORS
 TOPICS = {
     "extraction.jobs",
     "extraction.retry",
+    "extraction.documents",
+    "extraction.documents.retry",
     "extraction.completed",
     "extraction.failed",
     "extraction.processed",
@@ -121,7 +123,7 @@ class Metrics:
         # Known series start at 0 (a counter first seen at N shows no increase in Prometheus).
         for status in JOB_TERMINAL:
             self.jobs_completed.labels(status)
-        for topic in ("extraction.jobs", "extraction.retry"):
+        for topic in ("extraction.jobs", "extraction.retry", "extraction.documents", "extraction.documents.retry"):
             for outcome in ("processed", "delayed", "infra_error"):
                 self.messages.labels(topic, outcome)
         for reason in ("retries_exhausted", "malformed_message", "unsupported_schema_version"):

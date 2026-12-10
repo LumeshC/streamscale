@@ -235,7 +235,7 @@ tests:
           - exp_labels: { severity: critical }
             exp_annotations:
               summary: "Extraction jobs arrive but the worker handles none"
-              description: "Messages were published to extraction.jobs/retry in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
+              description: "Messages were published to the extraction job topics in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
               runbook: "docs/phase-11.md#extractionworkerstalled"
 
   - name: a working worker does not alert
@@ -267,3 +267,36 @@ tests:
               summary: "Expired events are not being deleted"
               description: "At least two event retention runs failed in 3 hours; the database keeps growing."
               runbook: "docs/phase-11.md#eventretentionfailing"
+
+  - name: processing paused by a database outage
+    interval: 1m
+    input_series:
+      - series: 'streamscale_events_waiting_for_store{job="stream-processor", instance="a"}'
+        values: "0x10 1x20"
+      - series: 'streamscale_events_waiting_for_store{job="stream-processor", instance="b"}'
+        values: "0x30"
+      - series: 'streamscale_window_runs_total{job="stream-processor", outcome="error"}'
+        values: "0x10 1+1x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EventsWaitingForDatabase
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AnalyticsWindowsFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: EventsWaitingForDatabase
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Event processing is paused: PostgreSQL is unavailable"
+              description: "Events wait in Kafka and are processed when the database is back. Kafka keeps them 7 days (1 day with event retention on)."
+              runbook: "docs/phase-11.md#eventswaitingfordatabase"
+      - eval_time: 25m
+        alertname: AnalyticsWindowsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Analytics windows are not being computed"
+              description: "Historical charts stop advancing; the windows are caught up once a run succeeds."
+              runbook: "docs/phase-11.md#analyticswindowsfailing"

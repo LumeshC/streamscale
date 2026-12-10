@@ -32,7 +32,7 @@ Rejected before persistence (sent to DLQ, consumer does not crash):
 |---|---|
 | `malformed` | DLQ immediately, commit offset |
 | `permanent` | DLQ immediately, commit offset |
-| `transient` | Bounded in-process retries with backoff; on exhaustion → DLQ |
+| `transient` | Bounded in-process retries with backoff. While PostgreSQL is unavailable the processor waits and does not commit (Phase 12.1, [phase-12.md](phase-12.md#database-outages)); with a working database, exhaustion → DLQ |
 
 DLQ messages carry headers: `dlq.reason`, `dlq.kind` / `dlq.failure_class`, `dlq.original_topic`, `dlq.partition`, `dlq.offset`, `dlq.attempts`, `dlq.event_id`, `dlq.error`.
 

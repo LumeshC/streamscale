@@ -9,6 +9,7 @@ from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 
 from . import metrics, tracing
 from .errors import InfraError
+from .kafka_security import kafka_security
 
 log = logging.getLogger("extraction-worker.kafka")
 _rdkafka_log = logging.getLogger("extraction-worker.librdkafka")
@@ -18,6 +19,7 @@ def make_consumer(brokers: str, group: str) -> Consumer:
     return Consumer(
         {
             "bootstrap.servers": brokers,
+            **kafka_security(),
             "group.id": group,
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
@@ -37,6 +39,7 @@ class OutboundProducer:
         self._p = Producer(
             {
                 "bootstrap.servers": brokers,
+                **kafka_security(),
                 "enable.idempotence": True,
                 "acks": "all",
                 "linger.ms": 5,

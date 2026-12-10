@@ -21,12 +21,15 @@ const ResultSchemaVersion = "extraction-result/1"
 
 // Default topic names (H1).
 const (
-	TopicJobs      = "extraction.jobs"
-	TopicRetry     = "extraction.retry"
-	TopicCompleted = "extraction.completed"
-	TopicFailed    = "extraction.failed"
-	TopicProcessed = "extraction.processed"
-	TopicDLQ       = "extraction.dlq"
+	TopicJobs  = "extraction.jobs"
+	TopicRetry = "extraction.retry"
+	// Phase 12.1: sources that look like documents, for workers with more memory.
+	TopicDocuments      = "extraction.documents"
+	TopicDocumentsRetry = "extraction.documents.retry"
+	TopicCompleted      = "extraction.completed"
+	TopicFailed         = "extraction.failed"
+	TopicProcessed      = "extraction.processed"
+	TopicDLQ            = "extraction.dlq"
 )
 
 // Message types.
@@ -129,7 +132,8 @@ type Error struct {
 	Retryable bool   `json:"retryable"`
 }
 
-// JobMessage is published to extraction.jobs (and extraction.retry with NotBefore set).
+// JobMessage is published to extraction.jobs or extraction.documents (and to their retry topics
+// with NotBefore set).
 type JobMessage struct {
 	Envelope
 	URL           string     `json:"url"`

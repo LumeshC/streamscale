@@ -729,7 +729,7 @@ class Worker:
             retry.update(contract.envelope(contract.TYPE_JOB, jid, sid, attempt + 1, rid))
             retry["not_before"] = contract.rfc3339(nxt)
             retry["previous_error"] = {"code": err["code"], "class": err["class"]}
-            add(t.retry, retry)
+            add(t.retry_for(msg.topic), retry)
             return out
         add(
             t.processed,

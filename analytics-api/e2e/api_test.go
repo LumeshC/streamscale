@@ -68,7 +68,7 @@ func setup(t *testing.T, ctx context.Context) *env {
 		t.Fatalf("postgres: %v", err)
 	}
 	t.Cleanup(func() { _ = pgC.Terminate(context.Background()) })
-	rdC, err := tcredis.Run(ctx, "redis:7-alpine")
+	rdC, err := tcredis.Run(ctx, "redis:7.4.12-alpine3.22")
 	if err != nil {
 		t.Fatalf("redis: %v", err)
 	}

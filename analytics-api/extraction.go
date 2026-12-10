@@ -13,6 +13,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
@@ -66,6 +67,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		stops = append(stops, func() { _ = kp.Close() })
 		topics := map[string]int{
 			ec.Topics.Jobs: ec.JobsPartitions, ec.Topics.Retry: ec.JobsPartitions,
+			ec.Topics.Documents: ec.JobsPartitions, ec.Topics.DocumentsRetry: ec.JobsPartitions,
 			ec.Topics.Completed: ec.EventPartitions, ec.Topics.Failed: ec.EventPartitions,
 			ec.Topics.Processed: ec.EventPartitions, ec.Topics.DLQ: ec.EventPartitions,
 			intelcontract.TopicRequests: ec.EventPartitions, intelcontract.TopicEvents: ec.EventPartitions,
@@ -95,8 +97,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	local := &auth.MemoryThrottle{MaxFailures: cfg.Auth.LoginMaxFailures, Window: cfg.Auth.LoginWindow}
 	var throttle auth.Throttle = local
 	if cfg.RedisEnabled {
-		rc := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
-			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond})
+		rc := redis.NewClient(conn.Redis(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
+			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond}))
 		rc.AddHook(ob.redis.Hook())
 		stops = append(stops, func() { _ = rc.Close() })
 		limiter = &extraction.RedisSubmitLimiter{Client: rc, PerMinute: ec.SubmitPerMinute, Log: log}
@@ -117,7 +119,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 			Lifecycle: extraction.Lifecycle{RawDays: ec.RetentionRawDays, ResultsDays: ec.RetentionResultsDays,
 				VersionsKeep: ec.RetentionVersions, CleanupInterval: ec.CleanupInterval, Grace: ec.CleanupGrace},
 			StaleAfter: ec.StaleAfter,
-			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry, Completed: ec.Topics.Completed,
+			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry,
+				Documents: ec.Topics.Documents, DocumentsRetry: ec.Topics.DocumentsRetry, Completed: ec.Topics.Completed,
 				Failed: ec.Topics.Failed, Processed: ec.Topics.Processed, DLQ: ec.Topics.DLQ},
 		},
 	}

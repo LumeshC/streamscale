@@ -113,7 +113,7 @@ type Extraction struct {
 
 // ExtractionTopics are the Kafka topic names (H1).
 type ExtractionTopics struct {
-	Jobs, Retry, Completed, Failed, Processed, DLQ string
+	Jobs, Retry, Documents, DocumentsRetry, Completed, Failed, Processed, DLQ string
 }
 
 func Load() (Config, error) {
@@ -156,12 +156,14 @@ func Load() (Config, error) {
 		JobsPartitions:  envcfg.Int("EXTRACTION_JOBS_PARTITIONS", 6),
 		EventPartitions: envcfg.Int("EXTRACTION_EVENTS_PARTITIONS", 3),
 		Topics: ExtractionTopics{
-			Jobs:      envcfg.String("EXTRACTION_TOPIC_JOBS", "extraction.jobs"),
-			Retry:     envcfg.String("EXTRACTION_TOPIC_RETRY", "extraction.retry"),
-			Completed: envcfg.String("EXTRACTION_TOPIC_COMPLETED", "extraction.completed"),
-			Failed:    envcfg.String("EXTRACTION_TOPIC_FAILED", "extraction.failed"),
-			Processed: envcfg.String("EXTRACTION_TOPIC_PROCESSED", "extraction.processed"),
-			DLQ:       envcfg.String("EXTRACTION_TOPIC_DLQ", "extraction.dlq"),
+			Jobs:           envcfg.String("EXTRACTION_TOPIC_JOBS", "extraction.jobs"),
+			Retry:          envcfg.String("EXTRACTION_TOPIC_RETRY", "extraction.retry"),
+			Documents:      envcfg.String("EXTRACTION_TOPIC_DOCUMENTS", "extraction.documents"),
+			DocumentsRetry: envcfg.String("EXTRACTION_TOPIC_DOCUMENTS_RETRY", "extraction.documents.retry"),
+			Completed:      envcfg.String("EXTRACTION_TOPIC_COMPLETED", "extraction.completed"),
+			Failed:         envcfg.String("EXTRACTION_TOPIC_FAILED", "extraction.failed"),
+			Processed:      envcfg.String("EXTRACTION_TOPIC_PROCESSED", "extraction.processed"),
+			DLQ:            envcfg.String("EXTRACTION_TOPIC_DLQ", "extraction.dlq"),
 		},
 		S3Endpoint:     envcfg.String("S3_ENDPOINT", "http://localhost:7070"),
 		S3Region:       envcfg.String("S3_REGION", "us-east-1"),

@@ -49,7 +49,9 @@ def main() -> None:
     )
     cache: Cache = MemoryCache()
     if cfg.redis_enabled:
-        client = redis.Redis.from_url(cfg.redis_url, socket_timeout=0.3, socket_connect_timeout=0.5)
+        client = redis.Redis.from_url(
+            cfg.redis_url, socket_timeout=0.3, socket_connect_timeout=0.5, **cfg.redis_options()
+        )
         cache = RedisCache(client, MemoryCache())
     worker = Worker(cfg, db, store, producer, fetcher, Robots(fetcher, cache, cfg.respect_robots))
 
@@ -85,13 +87,14 @@ def main() -> None:
         state["assigned"] = True
         log.info("partitions assigned", extra={"partitions": [f"{p.topic}:{p.partition}" for p in parts]})
 
-    consumer.subscribe([cfg.topics.jobs, cfg.topics.retry], on_assign=on_assign, on_revoke=loop.on_revoke)
+    consumer.subscribe(cfg.consume_topics, on_assign=on_assign, on_revoke=loop.on_revoke)
     log.info(
         "extraction worker started",
         extra={
             "version": WORKER_VERSION,
             "worker_id": cfg.worker_id,
             "group": cfg.consumer_group,
+            "workloads": list(cfg.workloads),
             "proxy": cfg.egress_proxy_url,
         },
     )

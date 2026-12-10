@@ -26,7 +26,7 @@ postgres-image:
 # images and runs separately (make test-extraction-e2e).
 test-e2e: postgres-image
 	@$(COLIMA_ENV); \
-	go test ./stream-processor/e2e ./analytics-api/e2e -count=1 -timeout 15m -skip 'TestExtraction'
+	go test ./stream-processor/e2e ./analytics-api/e2e ./egress-proxy/e2e -count=1 -timeout 15m -skip 'TestExtraction'
 
 # Phase 7: API -> Kafka -> egress-proxy -> Python worker -> PostgreSQL + object store,
 # against local fixture servers only (no external websites).

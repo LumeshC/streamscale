@@ -16,6 +16,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/kafkalag"
 	"github.com/LumeshC/streamscale/analytics-api/internal/live"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/logging"
 	"github.com/LumeshC/streamscale/pkg/obs"
@@ -23,6 +24,10 @@ import (
 
 func main() {
 	log := logging.New("analytics-api")
+	if err := conn.Init(); err != nil { // Phase 12.1: TLS and login for Kafka and Redis
+		log.Error("connection settings", "err", err)
+		os.Exit(2)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("config", "err", err)

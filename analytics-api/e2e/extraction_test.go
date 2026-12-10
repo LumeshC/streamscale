@@ -163,7 +163,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	term(kc)
 	brokers, _ := kc.Brokers(ctx)
-	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6, contract.TopicCompleted: 3,
+	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6,
+		contract.TopicDocuments: 6, contract.TopicDocumentsRetry: 6, contract.TopicCompleted: 3,
 		contract.TopicFailed: 3, contract.TopicProcessed: 3, contract.TopicDLQ: 3,
 		intelcontract.TopicRequests: 3, intelcontract.TopicEvents: 3, intelcontract.TopicDLQ: 3}
 	if err := ktopic.EnsureMany(ctx, brokers, topics, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
@@ -370,7 +371,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		Settings: extraction.Settings{MaxAttempts: 3, RetryBase: time.Second, RetryMax: 2 * time.Second,
 			Freshness: time.Hour, ConfigVersion: "extraction-config/1",
 			SweepInterval: time.Second, DispatchGrace: 2 * time.Second,
-			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
+			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry,
+				Documents: contract.TopicDocuments, DocumentsRetry: contract.TopicDocumentsRetry, Completed: contract.TopicCompleted,
 				Failed: contract.TopicFailed, Processed: contract.TopicProcessed, DLQ: contract.TopicDLQ}}}
 	sweepCtx, stopSweep := context.WithCancel(context.Background())
 	t.Cleanup(stopSweep)

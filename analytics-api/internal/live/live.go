@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/rtstate"
 	"github.com/redis/go-redis/v9"
 )
@@ -42,7 +43,7 @@ func NewRedis(o Options) *Redis {
 		o.Timeout = 300 * time.Millisecond
 	}
 	r := &Redis{
-		rdb: redis.NewClient(&redis.Options{
+		rdb: redis.NewClient(conn.Redis(&redis.Options{
 			Addr:                  o.Addr,
 			Password:              o.Password,
 			DB:                    o.DB,
@@ -54,7 +55,7 @@ func NewRedis(o Options) *Redis {
 			PoolTimeout:           o.Timeout,
 			MaxRetries:            1, // reads are idempotent; one quick retry
 			ContextTimeoutEnabled: true,
-		}),
+		})),
 		timeout: o.Timeout,
 		now:     time.Now,
 	}
