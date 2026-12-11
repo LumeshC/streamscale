@@ -231,7 +231,7 @@ func startInfra(t *testing.T, ctx context.Context) (pgURL string, brokers []stri
 	if err != nil {
 		t.Fatalf("postgres container: %v", err)
 	}
-	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1")
+	kafkaC, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3")
 	if err != nil {
 		_ = pgC.Terminate(context.Background())
 		t.Fatalf("kafka container: %v", err)

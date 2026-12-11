@@ -54,15 +54,14 @@ startup.
 
 - Go 1.26, Alpine 3.24, Node 24, nginx 1.30, Python 3.12.16, PostgreSQL 16.16 with pgvector 0.8.7, and
   Playwright 1.65 (a current Chromium for the renderer). Base images of our services, and the PostgreSQL,
-  Redis, Kafka and object store images, are pinned by digest. Kafka stays at 3.8.0.
+  Redis, Kafka, object store and monitoring images, are pinned by digest.
 - Our services run as non-root with numeric user IDs, a read-only file system, no capabilities
   (the renderer keeps `SYS_CHROOT` for the browser sandbox) and memory and process limits. Every
   image of ours except PostgreSQL has a health check; Compose checks PostgreSQL itself.
 - The dashboard finds the API through `DASHBOARD_API_URL` and takes its DNS server from the container.
 - PostgreSQL, Redis, Kafka and the processor's and generator's health ports are published on 127.0.0.1
   only. The dashboard (3000) and API (8082) are unchanged.
-- PostgreSQL and the object store still start as root in Compose, and the monitoring images are not pinned
-  by digest.
+- PostgreSQL and the object store still start as root in Compose.
 
 ## CI/CD
 
@@ -101,9 +100,43 @@ differ. Deployments therefore use digests.
 `go-redis` stays at 9.17.3: compiling 9.24.1 needs 1.5 GB of memory instead of 0.5 GB, which made image builds
 fail in a 4 GB Docker VM.
 
-**Not covered:** the Kafka, Redis, object store and monitoring images are other projects' builds and do not
-block ours. On 2026-12-10 the Kafka 3.8.0, Redis 7.4.12 and versitygw 1.0.13 images had fixable critical or
-high findings. Choosing their versions is part of 12.3.
+**Kafka, Redis and the object store** run as our own small images (`infrastructure/docker/{kafka,redis,objectstore}`):
+the upstream image pinned by digest, plus the Alpine updates. They are scanned and published like the others.
+Versions since 2026-12-11: Kafka 4.3.2 (was 3.8.0), versitygw 1.12.0 (was 1.0.13), Redis unchanged at 7.4.12.
+The tests use `confluent-local:8.3.3` (was 7.6.1, Kafka 3.6), and the secure-connection and topic tests use
+`apache/kafka:4.3.2` directly. On 2026-12-11 `kafka-go` (writer and
+consumer group with commits) and `confluent-kafka` (idempotent producer, consumer group) were also checked by hand
+against the `streamscale-kafka:4.3.2` image.
+
+**Kafka 4 needs the 12.2 builds of the Go services.** Services built before 12.2 use `kafka-go` 0.4.47, which
+creates topics with a request version that Kafka 4 removed: at startup they wait for their topics until they give up,
+and keep restarting. Update the services first (or together, as `make up` does), then Kafka. On 2026-12-11 the live
+stack was switched to Kafka 4.3.2 with 12.1 services, the processor stopped, and Kafka was put back on 3.8.0 within a
+minute; no event was lost. The 12.2 upgrade to `kafka-go` 0.4.51 already fixed this: it agrees on the request
+version with the broker. `pkg/ktopic` now also uses `kafka.Client`, like the rest of the code, and
+`TestEnsureTopicsOnKafka` runs topic creation against Kafka 3.8.0 and 4.3.2. At 08:21 UTC the same day the live stack moved to the 12.2 builds
+and Kafka 4.3.2 together: no restarts or errors, all consumer lags 0, and every one-minute analytics window matched
+its stored events. The extraction renderer followed at 08:26, once old rollback images had freed disk space. Kafka's `metadata.version` stays `3.8-IV0`, so going back to 3.8.0 stays possible until it is raised.
+
+**Upgrading Kafka on an existing volume:** tested on 2026-12-11 on a separate test volume: Kafka 4.3.2 started on
+3.8 data with every message, and 3.8.0 started again afterwards with the messages and consumer offsets written
+by 4.3.2. This works because the cluster's `metadata.version` stays at 3.8 until someone raises it with
+`kafka-features.sh upgrade`; after that, going back is no longer possible.
+
+**Monitoring images** (optional, on 127.0.0.1 only) are pinned by digest at their current releases and do
+not block builds: no Grafana release is free of known vulnerabilities. Scanned on 2026-12-11:
+
+| Image | Fixable critical/high left |
+|---|---|
+| Grafana 13.0.2 (Alpine updates, unused Elasticsearch plugin removed, plugin downloads off) | 1 critical, 39 high, all in Grafana's own program |
+| Prometheus 3.16.0, Alertmanager 0.35.1 | 1 high each (`golang.org/x/net`) |
+| Tempo 2.10.11 | 2 high; Tempo 3 changes the storage design, so not adopted |
+| Redis exporter 1.99.0, Kafka exporter 1.12.0 | 1 high each (`klauspost/compress`) |
+| OpenTelemetry Collector 0.167.0, PostgreSQL exporter 0.21.1 | none |
+
+The collector's core build no longer includes the `attributes` processor; URLs are now removed from traces with
+`transform` (checked: a span sent with `url.full` reached Tempo without it). Prometheus 3, Alertmanager 0.35 and
+Grafana 13 were started with the provisioned rules (20), dashboards (8) and data sources on 2026-12-11.
 
 **Permissions.** Workflow tokens are read-only, except in the two publishing jobs of `release.yml`. Actions are
 pinned by commit, and Dependabot proposes updates weekly, a week after each release.

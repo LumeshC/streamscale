@@ -94,7 +94,7 @@ func TestSecureConnections(t *testing.T) {
 	_ = l.Close()
 	const user, password = "streamscale", "e2e-only-password"
 	kc := start(testcontainers.ContainerRequest{
-		Image: "apache/kafka:3.8.0", ExposedPorts: []string{"9094/tcp"},
+		Image: "apache/kafka:4.3.2", ExposedPorts: []string{"9094/tcp"},
 		HostConfigModifier: func(h *container.HostConfig) {
 			h.PortBindings = network.PortMap{network.MustParsePort("9094/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: port}}}
 		},

@@ -153,7 +153,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	t.Cleanup(admin.Close)
 	applyProcessorMigrations(t, ctx, admin)
 
-	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1",
+	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3",
 		network.WithNetwork([]string{"kafka"}, pub),
 		network.WithNetwork([]string{"kafka"}, backend),
 		testcontainers.WithConfigModifier(func(c *container.Config) { c.Hostname = "kafka" }),
@@ -173,7 +173,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 
 	obj, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:          "versity/versitygw:v1.0.13",
+			Image:          "versity/versitygw:v1.12.0",
 			Cmd:            []string{"posix", "/tmp"},
 			Env:            map[string]string{"ROOT_ACCESS_KEY": s3User, "ROOT_SECRET_KEY": s3Secret},
 			ExposedPorts:   []string{"7070/tcp"},

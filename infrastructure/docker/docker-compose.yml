@@ -52,7 +52,9 @@ services:
     mem_limit: 384m
     logging: *default-logging
     restart: unless-stopped
-    image: redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: streamscale-redis:7.4.12
+    build:
+      context: redis
     command:
       - redis-server
       - --save
@@ -78,7 +80,9 @@ services:
     mem_limit: 1800m
     logging: *default-logging
     restart: unless-stopped
-    image: apache/kafka:3.8.0@sha256:c89f315cff967322c5d2021434b32271393cb193aa7ec1d43e97341924e57069
+    image: streamscale-kafka:4.3.2
+    build:
+      context: kafka
     hostname: kafka
     ports:
       - "127.0.0.1:9092:9092"
@@ -116,7 +120,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
     logging: *default-logging
-    image: apache/kafka:3.8.0@sha256:c89f315cff967322c5d2021434b32271393cb193aa7ec1d43e97341924e57069
+    image: streamscale-kafka:4.3.2
     depends_on:
       kafka:
         condition: service_healthy
@@ -321,7 +325,9 @@ services:
     mem_limit: 512m
     logging: *default-logging
     restart: unless-stopped
-    image: versity/versitygw:v1.0.13@sha256:dd880fd85c3faba0411da8798d3f6f0827a779d962f257f3624b1fef76d56b7b
+    image: streamscale-objectstore:1.12.0
+    build:
+      context: objectstore
     command: ["posix", "/data"]
     environment:
       ROOT_ACCESS_KEY: streamscale-dev # dev only
@@ -505,7 +511,7 @@ services:
   # UIs are bound to 127.0.0.1 only. Prometheus keeps 7 days or 2 GB, whichever is smaller.
   prometheus:
     profiles: [monitoring]
-    image: prom/prometheus:v2.55.1
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     logging: *default-logging
     restart: unless-stopped
     command:
@@ -530,7 +536,7 @@ services:
 
   alertmanager:
     profiles: [monitoring]
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     logging: *default-logging
     restart: unless-stopped
     command:
@@ -548,7 +554,9 @@ services:
 
   grafana:
     profiles: [monitoring]
-    image: grafana/grafana-oss:11.3.1
+    image: streamscale-grafana:13.0.2
+    build:
+      context: grafana
     logging: *default-logging
     restart: unless-stopped
     depends_on:
@@ -567,6 +575,8 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Grafana 12+ would otherwise download plugins from grafana.com at startup.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/01-system-overview.json
     volumes:
       - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -584,7 +594,7 @@ services:
   # (`make up-monitoring` sets it); Tempo keeps 48 hours.
   otel-collector:
     profiles: [monitoring]
-    image: otel/opentelemetry-collector:0.114.0
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
     logging: *default-logging
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yml"]
@@ -595,7 +605,7 @@ services:
 
   tempo:
     profiles: [monitoring]
-    image: grafana/tempo:2.6.1
+    image: grafana/tempo:2.10.11@sha256:e9b87299373f864bcab2ec24e7c65a02569128587f7db375fd2f6d7a0cd2a745
     logging: *default-logging
     restart: unless-stopped
     command: ["-config.file=/etc/tempo.yml"]
@@ -609,7 +619,7 @@ services:
 
   postgres-exporter:
     profiles: [monitoring]
-    image: prometheuscommunity/postgres-exporter:v0.16.0
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
     logging: *default-logging
     restart: unless-stopped
     environment:
@@ -619,7 +629,7 @@ services:
 
   redis-exporter:
     profiles: [monitoring]
-    image: oliver006/redis_exporter:v1.66.0
+    image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
     logging: *default-logging
     restart: unless-stopped
     environment:
@@ -628,10 +638,10 @@ services:
 
   kafka-exporter:
     profiles: [monitoring]
-    image: danielqsj/kafka-exporter:v1.8.0
+    image: danielqsj/kafka-exporter:v1.12.0@sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
     logging: *default-logging
     restart: unless-stopped
-    command: ["--kafka.server=kafka:9092", "--kafka.version=3.8.0"]
+    command: ["--kafka.server=kafka:9092", "--kafka.version=4.0.0"]
     networks: [default]
 
 volumes:

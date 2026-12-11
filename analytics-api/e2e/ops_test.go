@@ -67,7 +67,7 @@ func TestOperationalEndpoints(t *testing.T) {
 	}
 
 	// ---- Kafka: 3 partitions, 30 messages, group commits 10 of them.
-	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1")
+	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3")
 	if err != nil {
 		t.Fatalf("kafka: %v", err)
 	}

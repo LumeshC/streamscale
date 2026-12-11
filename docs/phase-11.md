@@ -128,14 +128,14 @@ Optional: `make up` is unchanged. **`make up-monitoring`** starts the stack plus
 
 | Service | Image | Where | Notes |
 |---|---|---|---|
-| Prometheus | `prom/prometheus:v2.55.1` | http://127.0.0.1:9090 | scrapes every 15 s; keeps **7 days or 2 GB**, whichever is smaller (volume `streamscale_prometheus`); rules in `infrastructure/monitoring/prometheus/alerts.yml` |
-| Alertmanager | `prom/alertmanager:v0.27.0` | http://127.0.0.1:9093 | one receiver without integrations (decision D3): alerts are only shown |
-| Grafana | `grafana/grafana-oss:11.3.1` | http://127.0.0.1:3001 | dashboards provisioned read-only; anonymous **Viewer**; admin password from `.env` |
+| Prometheus | `prom/prometheus:v3.16.0` | http://127.0.0.1:9090 | scrapes every 15 s; keeps **7 days or 2 GB**, whichever is smaller (volume `streamscale_prometheus`); rules in `infrastructure/monitoring/prometheus/alerts.yml` |
+| Alertmanager | `prom/alertmanager:v0.35.1` | http://127.0.0.1:9093 | one receiver without integrations (decision D3): alerts are only shown |
+| Grafana | `grafana/grafana-oss:13.0.2` (+ Alpine updates) | http://127.0.0.1:3001 | dashboards provisioned read-only; anonymous **Viewer**; admin password from `.env` |
 | postgres-exporter | `prometheuscommunity/postgres-exporter:v0.16.0` | internal | dev credentials of the stack |
 | redis-exporter | `oliver006/redis_exporter:v1.66.0` | internal | |
 | kafka-exporter | `danielqsj/kafka-exporter:v1.8.0` | internal | consumer-group lag per topic and partition, topic offsets, brokers |
-| OpenTelemetry Collector | `otel/opentelemetry-collector:0.114.0` | internal (OTLP :4318/:4317) | batches spans to Tempo; drops `url.full`/`url.query` attributes as a safeguard (11.3) |
-| Tempo | `grafana/tempo:2.6.1` | http://127.0.0.1:3200 | traces kept **48 h** (volume `streamscale_tempo`); Grafana data source `Tempo` (11.3) |
+| OpenTelemetry Collector | `otel/opentelemetry-collector:0.167.0` | internal (OTLP :4318/:4317) | batches spans to Tempo; drops `url.full`/`url.query` attributes as a safeguard (11.3) |
+| Tempo | `grafana/tempo:2.10.11` | http://127.0.0.1:3200 | traces kept **48 h** (volume `streamscale_tempo`); Grafana data source `Tempo` (11.3) |
 
 All UIs listen on 127.0.0.1 only. Prometheus joins the three Compose networks so it can reach
 the renderer and worker on the internal ones; it has no write or admin API enabled. Memory: about

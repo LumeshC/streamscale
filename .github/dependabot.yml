@@ -39,6 +39,10 @@ updates:
       - /intelligence-worker
       - /stream-processor
       - /infrastructure/docker/postgres
+      - /infrastructure/docker/kafka
+      - /infrastructure/docker/redis
+      - /infrastructure/docker/objectstore
+      - /infrastructure/docker/grafana
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
@@ -48,6 +52,23 @@ updates:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
       - dependency-name: playwright/python
+      # Major versions of the infrastructure need a tested upgrade, as Kafka 4 did.
+      - dependency-name: apache/kafka
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+      - dependency-name: grafana/grafana-oss
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /infrastructure/docker
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      monitoring: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # Tempo 3 replaces the single-binary storage used here.
+      - dependency-name: grafana/tempo
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

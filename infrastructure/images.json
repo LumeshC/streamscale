@@ -7,5 +7,8 @@
   {"name": "extraction-worker", "context": ".", "dockerfile": "extraction-worker/Dockerfile", "target": "runtime"},
   {"name": "extraction-renderer", "context": ".", "dockerfile": "extraction-renderer/Dockerfile", "target": "runtime"},
   {"name": "intelligence-worker", "context": ".", "dockerfile": "intelligence-worker/Dockerfile", "target": "runtime"},
-  {"name": "postgres", "context": "infrastructure/docker/postgres", "dockerfile": "infrastructure/docker/postgres/Dockerfile", "target": ""}
+  {"name": "postgres", "context": "infrastructure/docker/postgres", "dockerfile": "infrastructure/docker/postgres/Dockerfile", "target": ""},
+  {"name": "kafka", "context": "infrastructure/docker/kafka", "dockerfile": "infrastructure/docker/kafka/Dockerfile", "target": ""},
+  {"name": "redis", "context": "infrastructure/docker/redis", "dockerfile": "infrastructure/docker/redis/Dockerfile", "target": ""},
+  {"name": "objectstore", "context": "infrastructure/docker/objectstore", "dockerfile": "infrastructure/docker/objectstore/Dockerfile", "target": ""}
 ]
