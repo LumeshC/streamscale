@@ -245,7 +245,8 @@ The scaling runs found three extraction-worker bugs, which affect Compose as wel
    worker (librdkafka keeps the pause; the worker had forgotten it). Every assigned partition is now resumed.
 3. Sessions of deleted pods stayed open in PostgreSQL inside a transaction, holding a source's row lock for 40
    minutes; every later claim of that source waited. Worker sessions now set `lock_timeout=30s` and
-   `idle_in_transaction_session_timeout=60s`, and the chart's PostgreSQL uses TCP keepalives.
+   `idle_in_transaction_session_timeout=60s`, and PostgreSQL uses TCP keepalives, in the chart and in
+   Compose.
 
 After the fixes the same run (proxy stopped for 4 minutes, 300 sources) finished every source, with no lock
 waits, no idle transactions and no dependency errors in the worker logs.
