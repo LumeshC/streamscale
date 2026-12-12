@@ -85,6 +85,10 @@ class DB:
                     connect_timeout=5,
                     autocommit=True,
                     application_name="extraction-worker",
+                    # A worker never waits on a row lock for long (it retries the message later),
+                    # and the server ends a session left inside a transaction: a worker that hung
+                    # mid-transaction once held a source's lock for 40 minutes (2026-12-11).
+                    options="-c lock_timeout=30s -c idle_in_transaction_session_timeout=60s",
                 )
             except psycopg.Error as exc:
                 raise InfraError("postgres", exc) from exc

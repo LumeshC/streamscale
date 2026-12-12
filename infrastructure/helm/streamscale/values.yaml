@@ -1,0 +1,178 @@
+# StreamScale Helm chart (Phase 12.3). Defaults describe a production installation: external
+# PostgreSQL, Kafka, Redis and S3, images by digest, TLS at the ingress. values-local.yaml turns on
+# the built-in single-node infrastructure for the local test cluster.
+#
+# Secrets never go in values files. Every password and key comes from an existing Kubernetes
+# Secret, named below; `infrastructure/k8s/local.sh deploy` creates random ones for the local cluster.
+
+# local or production. production refuses the built-in infrastructure, image tags without
+# digests and the development cookie setting.
+environment: production
+
+image:
+  # Images are published as <repository>/<name> (release.yml).
+  repository: ghcr.io/lumeshc/streamscale
+  # Used only when an image has no digest (local builds).
+  tag: ""
+  # name -> sha256:... ; required for every image in production.
+  digests: {}
+  pullPolicy: IfNotPresent
+
+# The renderer needs CAP_SYS_CHROOT and a Localhost seccomp profile for Chromium's sandbox, which
+# the restricted Pod Security standard forbids. It runs in its own namespace at "baseline";
+# everything else runs in the release namespace at "restricted". Both namespaces are created
+# with their labels before the chart is installed (see docs/phase-12.md).
+rendererNamespace: streamscale-renderer
+
+# Shared settings for the application services.
+config:
+  logLevel: info
+  otel:
+    enabled: false
+    endpoint: ""
+    eventsSampleRatio: "0.01"
+  # Session cookie over HTTPS. Only the local cluster (plain HTTP through a port-forward) turns it off.
+  cookieSecure: true
+  eventsRetentionDays: 0
+  extraction:
+    freshnessSeconds: 3600
+    configVersion: extraction-config/1
+    staleJobSeconds: 3600
+    maxAttempts: 3
+    respectRobots: true
+  egress:
+    domainRps: 5
+    domainBurst: 20
+    domainConcurrency: 2
+    domainWaitMs: 5000
+    domainLimits: ""
+  ai:
+    provider: ollama
+    ollamaUrl: ""
+    textModel: llama3.2:3b
+    embedModel: nomic-embed-text
+    dailyTokenLimit: 2000000
+
+# Connections. With infra.builtin these point at the built-in services automatically.
+kafka:
+  brokers: ""
+  # Extra environment for Kafka TLS and login (KAFKA_TLS, KAFKA_SASL_MECHANISM, ...; see pkg/conn).
+  # Passwords go in kafka.saslSecret, never here.
+  extraEnv: {}
+  saslSecret: {name: "", usernameKey: username, passwordKey: password}
+  # Partitions per topic: copies of a consumer never exceed these.
+  partitions:
+    events: 3
+    extractionJobs: 6
+    small: 3
+database:
+  # Secret with the full connection URL (postgres://user:password@host:5432/db?sslmode=...).
+  secret: {name: streamscale-database, key: url}
+redis:
+  addr: ""
+  secret: {name: streamscale-redis, key: password}
+s3:
+  endpoint: ""
+  bucket: streamscale-extraction
+  secret: {name: streamscale-s3, accessKeyKey: access-key, secretKeyKey: secret-key}
+# Optional Phase 7 service keys for the API (EXTRACTION_API_KEYS).
+apiKeysSecret: {name: "", key: keys}
+
+# Single-node infrastructure for the local cluster only.
+infra:
+  builtin: false
+  storageClass: ""
+  postgres:
+    storage: 5Gi
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+  kafka:
+    storage: 5Gi
+    clusterId: MkU3OEVBNTcwNTJENDM2Qk
+    heap: "-Xms256m -Xmx512m"
+    resources: {requests: {cpu: 100m, memory: 768Mi}, limits: {memory: 1Gi}}
+  redis:
+    maxMemory: 128mb
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 192Mi}}
+  objectstore:
+    storage: 5Gi
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+
+# Scale-down waits this long after the last scale-up signal, so copies do not flap.
+scaleDownStabilizationSeconds: 300
+
+workloads:
+  streamProcessor:
+    # Kafka lag per copy before another starts; never more copies than partitions of "events".
+    autoscaling: {minReplicas: 1, maxReplicas: 3, lagThreshold: 1000}
+    resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
+  analyticsApi:
+    autoscaling: {minReplicas: 2, maxReplicas: 4, cpuUtilization: 70}
+    resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 512Mi}}
+  dashboard:
+    autoscaling: {minReplicas: 2, maxReplicas: 3, cpuUtilization: 70}
+    resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 128Mi}}
+  egressProxy:
+    replicas: 2
+    resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 256Mi}}
+  extractionPages:
+    # Web pages: Kafka lag on extraction.jobs/extraction.retry, and jobs waiting in PostgreSQL.
+    autoscaling: {minReplicas: 1, maxReplicas: 6, lagThreshold: 20, pendingJobsThreshold: 20}
+    resources: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 1536Mi}}
+    terminationGracePeriodSeconds: 180
+  extractionDocuments:
+    # Heavy documents (PDF, OCR): its own copies with more memory, scaled from zero.
+    autoscaling: {minReplicas: 0, maxReplicas: 3, lagThreshold: 5}
+    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+    terminationGracePeriodSeconds: 300
+  extractionRenderer:
+    autoscaling: {minReplicas: 1, maxReplicas: 3, cpuUtilization: 70, memoryUtilization: 80}
+    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 1Gi}}
+    maxConcurrency: 2
+    timeoutMs: 30000
+    # Localhost seccomp profile, relative to the kubelet's seccomp directory on every node
+    # (extraction-renderer/seccomp_profile.json).
+    seccompProfile: profiles/streamscale-renderer.json
+  intelligenceWorker:
+    enabled: false
+    replicas: 1
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+  eventGenerator:
+    # Synthetic demo traffic; off in production.
+    enabled: false
+    rate: 100
+    resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 128Mi}}
+
+# Separate pools: renderers and document workers get their own nodes when these are set, and a
+# lower priority, so they cannot starve the API.
+pools:
+  heavy:
+    nodeSelector: {}
+    tolerations: []
+priorityClasses:
+  create: true
+  # Quota for the heavy workloads in each namespace (0 = none).
+  heavyQuota: {cpu: "0", memory: "0"}
+
+ingress:
+  enabled: true
+  className: ""
+  host: streamscale.example.com
+  # Existing kubernetes.io/tls Secret.
+  tlsSecret: streamscale-tls
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  # Namespace of the ingress controller (label kubernetes.io/metadata.name).
+  ingressNamespace: ingress-nginx
+  # Namespace allowed to scrape /metrics (empty: nobody).
+  monitoringNamespace: ""
+  # Namespace of KEDA, whose scalers read Kafka lag and pending jobs.
+  kedaNamespace: keda
+  # Where external PostgreSQL, Kafka, Redis and S3 live (production): CIDR -> ports.
+  externalBackends: []
+  # - {cidr: 10.0.0.0/16, ports: [5432, 9092, 9093, 6379, 443]}
+  # The model server the AI worker calls.
+  modelServer: {cidr: "", port: 11434}
+  # Address ranges the egress proxy may never reach directly (its own checks run too).
+  privateRanges: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]

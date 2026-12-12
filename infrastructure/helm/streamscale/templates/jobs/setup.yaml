@@ -1,0 +1,138 @@
+{{- /* Setup jobs: migrations, Kafka topics and (built-in store only) the bucket. Each name carries a
+     hash of its pod spec: an unchanged job stays as it is on the next deploy, a changed one runs
+     again under a new name (Job specs cannot be edited). All three are safe to run again. */}}
+{{- $p := .Values.kafka.partitions -}}
+{{- $jobs := list -}}
+
+{{- $c := dict "root" . "component" "migrate" -}}
+{{- $spec := include "ss.job.migrate" . -}}
+{{- $jobs = append $jobs (dict "c" $c "spec" $spec) -}}
+
+{{- $c = dict "root" . "component" "topics" -}}
+{{- $spec = include "ss.job.topics" . -}}
+{{- $jobs = append $jobs (dict "c" $c "spec" $spec) -}}
+
+{{- if .Values.infra.builtin -}}
+{{- $c = dict "root" . "component" "bucket" -}}
+{{- $spec = include "ss.job.bucket" . -}}
+{{- $jobs = append $jobs (dict "c" $c "spec" $spec) -}}
+{{- end -}}
+
+{{- range $j := $jobs }}
+{{- /* The whole pod template, so that any change to it gives the job a new name. */}}
+{{- $tpl := include "ss.job.template" (dict "root" $ "j" $j) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ss.svc" $j.c }}-{{ $tpl | sha256sum | trunc 8 }}
+  labels: {{- include "ss.labels" $j.c | nindent 4 }}
+spec:
+  backoffLimit: 20
+  activeDeadlineSeconds: 900
+  template: {{- $tpl | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "ss.svc" (dict "root" . "component" "setup") }}
+  labels: {{- include "ss.labels" (dict "root" . "component" "setup") | nindent 4 }}
+automountServiceAccountToken: false
+
+{{- define "ss.job.migrate" -}}
+securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 2 }}
+containers:
+  - name: migrate
+    image: {{ include "ss.image" (dict "root" . "name" "stream-processor") }}
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
+    env:
+      {{- include "ss.env.common" . | nindent 6 }}
+      {{- include "ss.env.db" . | nindent 6 }}
+      - {name: MIGRATE_ONLY, value: "true"}
+      - {name: REDIS_ENABLED, value: "false"}
+    resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+{{- end -}}
+
+{{- define "ss.job.topics" -}}
+{{- $p := .Values.kafka.partitions -}}
+securityContext: {{- include "ss.podSecurity" (dict "uid" 1000) | nindent 2 }}
+containers:
+  - name: topics
+    image: {{ include "ss.image" (dict "root" . "name" "kafka") }}
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
+    env:
+      - {name: BROKERS, value: {{ include "ss.kafkaBrokers" . | quote }}}
+      - {name: KAFKA_HEAP_OPTS, value: "-Xmx128m"}
+      - {name: LOG_DIR, value: /tmp}
+      - {name: EVENTS_RETENTION_DAYS, value: {{ .Values.config.eventsRetentionDays | quote }}}
+    command: [/bin/bash, -ec]
+    args:
+      - |
+        t() { /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BROKERS" "$@"; }
+        until t --list >/dev/null; do echo "waiting for kafka"; sleep 3; done
+        t --create --if-not-exists --topic events --partitions {{ $p.events }} --replication-factor 1
+        t --create --if-not-exists --topic events.dlq --partitions {{ $p.small }} --replication-factor 1
+        for n in extraction.jobs extraction.retry extraction.documents extraction.documents.retry; do
+          t --create --if-not-exists --topic "$n" --partitions {{ $p.extractionJobs }} --replication-factor 1
+        done
+        for n in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
+          t --create --if-not-exists --topic "$n" --partitions {{ $p.small }} --replication-factor 1
+        done
+        # Event retention on: events stay one day in Kafka (PostgreSQL keeps them longer).
+        if [ "${EVENTS_RETENTION_DAYS:-0}" -ge 2 ]; then
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BROKERS" --alter --entity-type topics --entity-name events --add-config retention.ms=86400000,segment.ms=3600000
+        fi
+        t --describe --topic events
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 384Mi}}
+    volumeMounts: [{name: tmp, mountPath: /tmp}]
+volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+{{- end -}}
+
+{{- define "ss.job.bucket" -}}
+securityContext: {{- include "ss.podSecurity" (dict "uid" 10001) | nindent 2 }}
+containers:
+  - name: bucket
+    image: {{ include "ss.image" (dict "root" . "name" "extraction-worker") }}
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
+    env:
+      {{- include "ss.env.s3" . | nindent 6 }}
+    command: [python, -c]
+    args:
+      - |
+        import os, time, boto3
+        from botocore.config import Config
+        s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT"], region_name="us-east-1",
+                          aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
+                          aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
+                          config=Config(s3={"addressing_style": "path"}))
+        bucket = os.environ["S3_BUCKET"]
+        for _ in range(100):
+            try:
+                if bucket not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
+                    s3.create_bucket(Bucket=bucket)
+                print("bucket", bucket, "ready"); break
+            except Exception as exc:
+                print("waiting for object store:", type(exc).__name__); time.sleep(3)
+        else:
+            raise SystemExit("object store not reachable")
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+    volumeMounts: [{name: tmp, mountPath: /tmp}]
+volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+{{- end -}}
+
+
+{{- define "ss.job.template" -}}
+metadata:
+  # One network policy and service account for all setup jobs: label them "setup".
+  labels:
+    {{- include "ss.labels" (dict "root" .root "component" "setup") | nindent 4 }}
+    streamscale.io/setup-job: {{ .j.c.component }}
+spec:
+  restartPolicy: OnFailure
+  {{- include "ss.podCommon" (dict "root" .root "component" "setup") | nindent 2 }}
+  {{- .j.spec | nindent 2 }}
+{{- end -}}

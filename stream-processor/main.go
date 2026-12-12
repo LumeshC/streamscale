@@ -67,6 +67,9 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("migrations applied")
+	if cfg.MigrateOnly {
+		return
+	}
 
 	topics := map[string]int{
 		cfg.Topic:    cfg.Partitions,

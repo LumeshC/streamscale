@@ -1,0 +1,22 @@
+# Production template: external managed services, images by digest, HTTPS. Fill in the
+# addresses and digests; create the Secrets named in values.yaml beforehand.
+environment: production
+image:
+  digests: {}
+  # stream-processor: sha256:...   (release.yml prints each digest; deploy.yml verifies signatures)
+kafka:
+  brokers: ""          # e.g. b-1.kafka.internal:9094
+  extraEnv: {}         # e.g. {KAFKA_TLS: "true", KAFKA_SASL_MECHANISM: SCRAM-SHA-512}
+redis:
+  addr: ""
+s3:
+  endpoint: ""         # e.g. https://s3.eu-west-1.amazonaws.com
+ingress:
+  className: nginx
+  host: ""
+  tlsSecret: streamscale-tls
+networkPolicy:
+  ingressNamespace: ingress-nginx
+  externalBackends: []
+priorityClasses:
+  heavyQuota: {cpu: "12", memory: 24Gi}

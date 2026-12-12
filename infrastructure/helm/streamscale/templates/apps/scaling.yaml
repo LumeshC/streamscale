@@ -1,0 +1,108 @@
+{{- $w := .Values.workloads -}}
+{{- $down := .Values.scaleDownStabilizationSeconds -}}
+{{- $kafka := include "ss.kafkaBrokers" . -}}
+{{- /* Kafka lag: KEDA. Copies never exceed the topic's partitions. */}}
+{{- $p := .Values.kafka.partitions -}}
+{{- if gt (int $w.streamProcessor.autoscaling.maxReplicas) (int $p.events) }}{{ fail "workloads.streamProcessor.autoscaling.maxReplicas exceeds the partitions of events" }}{{ end -}}
+{{- if gt (int $w.extractionPages.autoscaling.maxReplicas) (int $p.extractionJobs) }}{{ fail "workloads.extractionPages.autoscaling.maxReplicas exceeds the partitions of extraction.jobs" }}{{ end -}}
+{{- if gt (int $w.extractionDocuments.autoscaling.maxReplicas) (int $p.extractionJobs) }}{{ fail "workloads.extractionDocuments.autoscaling.maxReplicas exceeds the partitions of extraction.documents" }}{{ end -}}
+{{- $scaled := list
+  (dict "component" "stream-processor" "cfg" $w.streamProcessor "group" "streamscale-processor" "topics" (list "events"))
+  (dict "component" "extraction-pages" "cfg" $w.extractionPages "group" "streamscale-extraction-worker" "topics" (list "extraction.jobs" "extraction.retry") "pending" true)
+  (dict "component" "extraction-documents" "cfg" $w.extractionDocuments "group" "streamscale-extraction-worker" "topics" (list "extraction.documents" "extraction.documents.retry"))
+-}}
+{{- range $s := $scaled }}
+{{- $c := dict "root" $ "component" $s.component }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "ss.svc" $c }}
+  minReplicaCount: {{ $s.cfg.autoscaling.minReplicas }}
+  maxReplicaCount: {{ $s.cfg.autoscaling.maxReplicas }}
+  {{- if eq (int $s.cfg.autoscaling.minReplicas) 0 }}
+  # From zero: check every 15 s, and go back to zero after this long without lag.
+  pollingInterval: 15
+  cooldownPeriod: {{ $down }}
+  {{- end }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ $down }}
+          policies: [{type: Pods, value: 1, periodSeconds: 60}]
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 30}]
+  triggers:
+    {{- range $t := $s.topics }}
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ $kafka | quote }}
+        consumerGroup: {{ $s.group }}
+        topic: {{ $t }}
+        lagThreshold: {{ $s.cfg.autoscaling.lagThreshold | quote }}
+        activationLagThreshold: "0"
+        # A topic nobody has read yet counts all its messages as lag (scale up from zero).
+        offsetResetPolicy: earliest
+        allowIdleConsumers: "false"
+        limitToPartitionsWithLag: "false"
+    {{- end }}
+    {{- if $s.pending }}
+    - type: postgresql
+      metadata:
+        # Sources accepted but not finished: waiting to be sent, queued, running or due for a retry.
+        query: "SELECT count(*) FROM extraction_sources WHERE status IN ('pending_dispatch','queued','running','retry_scheduled')"
+        targetQueryValue: {{ $s.cfg.autoscaling.pendingJobsThreshold | quote }}
+        activationTargetQueryValue: "0"
+      authenticationRef:
+        name: {{ $.Release.Name }}-database
+    {{- end }}
+{{- end }}
+---
+# The PostgreSQL scaler reads the same connection URL as the services.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-database
+  labels: {{- include "ss.labels" (dict "root" . "component" "autoscaling") | nindent 4 }}
+spec:
+  secretTargetRef:
+    - {parameter: connection, name: {{ .Values.database.secret.name }}, key: {{ .Values.database.secret.key }}}
+{{- /* CPU and memory: HPA */}}
+{{- $hpas := list
+  (dict "component" "analytics-api" "cfg" $w.analyticsApi)
+  (dict "component" "dashboard" "cfg" $w.dashboard)
+  (dict "component" "extraction-renderer" "cfg" $w.extractionRenderer "namespace" .Values.rendererNamespace)
+-}}
+{{- range $h := $hpas }}
+{{- $c := dict "root" $ "component" $h.component }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ss.svc" $c }}
+  {{- with $h.namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ include "ss.svc" $c }}}
+  minReplicas: {{ $h.cfg.autoscaling.minReplicas }}
+  maxReplicas: {{ $h.cfg.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: {{ $h.cfg.autoscaling.cpuUtilization }}}}
+    {{- with $h.cfg.autoscaling.memoryUtilization }}
+    - type: Resource
+      resource: {name: memory, target: {type: Utilization, averageUtilization: {{ . }}}}
+    {{- end }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: {{ $down }}
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+{{- end }}

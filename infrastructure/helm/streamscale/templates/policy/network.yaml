@@ -1,0 +1,130 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+{{- $w := .Values.workloads -}}
+{{- $rns := .Values.rendererNamespace -}}
+{{- /* Every allowed connection, once: from -> to:port. Both ends get a matching rule; everything
+     else is denied in both namespaces. Components outside the chart are namespaces. */}}
+{{- $db := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $kafka := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $redis := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "egress-proxy" -}}
+{{- $s3 := list "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
+{{- if $w.intelligenceWorker.enabled }}{{ $db = append $db "intelligence-worker" }}{{ $kafka = append $kafka "intelligence-worker" }}{{ end -}}
+{{- if $w.eventGenerator.enabled }}{{ $kafka = append $kafka "event-generator" }}{{ end -}}
+{{- $edges := list
+  (dict "from" "dashboard" "to" "analytics-api" "port" 8082)
+  (dict "from" "extraction-pages" "to" "egress-proxy" "port" 3128)
+  (dict "from" "extraction-documents" "to" "egress-proxy" "port" 3128)
+  (dict "from" "extraction-renderer" "to" "egress-proxy" "port" 3128)
+  (dict "from" "extraction-pages" "to" "extraction-renderer" "port" 8085)
+  (dict "from" "extraction-documents" "to" "extraction-renderer" "port" 8085)
+-}}
+{{- if $w.intelligenceWorker.enabled }}{{ $edges = append $edges (dict "from" "analytics-api" "to" "intelligence-worker" "port" 8086) }}{{ end -}}
+{{- with $np.ingressNamespace }}{{ $edges = append $edges (dict "fromNs" . "to" "dashboard" "port" 8080) }}{{ end -}}
+{{- if .Values.infra.builtin }}
+{{- range $f := $db }}{{ $edges = append $edges (dict "from" $f "to" "postgres" "port" 5432) }}{{ end }}
+{{- range $f := $kafka }}{{ $edges = append $edges (dict "from" $f "to" "kafka" "port" 9092) }}{{ end }}
+{{- range $f := $redis }}{{ $edges = append $edges (dict "from" $f "to" "redis" "port" 6379) }}{{ end }}
+{{- range $f := $s3 }}{{ $edges = append $edges (dict "from" $f "to" "objectstore" "port" 7070) }}{{ end }}
+{{- $edges = append $edges (dict "from" "kafka" "to" "kafka" "port" 9092) }}
+{{- with $np.kedaNamespace }}
+{{- $edges = append $edges (dict "fromNs" . "to" "kafka" "port" 9092) }}
+{{- $edges = append $edges (dict "fromNs" . "to" "postgres" "port" 5432) }}
+{{- end }}
+{{- end }}
+{{- $metrics := dict "stream-processor" 8081 "analytics-api" 8082 "egress-proxy" 8083 "extraction-renderer" 8085 "extraction-pages" 8084 "extraction-documents" 8084 "intelligence-worker" 8086 -}}
+{{- with $np.monitoringNamespace }}
+{{- range $comp, $port := $metrics }}{{ $edges = append $edges (dict "fromNs" $.Values.networkPolicy.monitoringNamespace "to" $comp "port" $port) }}{{ end }}
+{{- end }}
+{{- /* Components in this release, and the namespace each lives in. */}}
+{{- $comps := list "stream-processor" "analytics-api" "dashboard" "egress-proxy" "extraction-renderer" "extraction-pages" "extraction-documents" "setup" -}}
+{{- if $w.intelligenceWorker.enabled }}{{ $comps = append $comps "intelligence-worker" }}{{ end -}}
+{{- if $w.eventGenerator.enabled }}{{ $comps = append $comps "event-generator" }}{{ end -}}
+{{- if .Values.infra.builtin }}{{ $comps = concat $comps (list "postgres" "kafka" "redis" "objectstore") }}{{ end -}}
+{{- range $ns := list $.Release.Namespace $rns }}
+---
+# Deny everything that is not allowed below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-default-deny
+  namespace: {{ $ns }}
+  labels: {{- include "ss.labels" (dict "root" $ "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-dns
+  namespace: {{ $ns }}
+  labels: {{- include "ss.labels" (dict "root" $ "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+{{- end }}
+{{- range $comp := $comps }}
+{{- $ns := ternary $rns $.Release.Namespace (eq $comp "extraction-renderer") }}
+{{- $in := list }}{{ $out := list }}
+{{- range $e := $edges }}
+{{- if eq $e.to $comp }}{{ $in = append $in $e }}{{ end }}
+{{- if eq (default "" $e.from) $comp }}{{ $out = append $out $e }}{{ end }}
+{{- end }}
+{{- $internet := eq $comp "egress-proxy" }}
+{{- $model := and (eq $comp "intelligence-worker") $np.modelServer.cidr }}
+{{- $external := and (not $.Values.infra.builtin) (has $comp (concat $db $kafka $redis $s3)) }}
+{{- if or $in $out $internet $model $external }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ $comp }}
+  namespace: {{ $ns }}
+  labels: {{- include "ss.labels" (dict "root" $ "component" "network-policy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "ss.selector" (dict "root" $ "component" $comp) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $e := $in }}
+    - from:
+        {{- if $e.fromNs }}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $e.fromNs }}}}
+        {{- else }}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ ternary $rns $.Release.Namespace (eq $e.from "extraction-renderer") }}}}
+          podSelector:
+            matchLabels: {{- include "ss.selector" (dict "root" $ "component" $e.from) | nindent 14 }}
+        {{- end }}
+      ports: [{protocol: TCP, port: {{ $e.port }}}]
+    {{- end }}
+  egress:
+    {{- range $e := $out }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ ternary $rns $.Release.Namespace (eq $e.to "extraction-renderer") }}}}
+          podSelector:
+            matchLabels: {{- include "ss.selector" (dict "root" $ "component" $e.to) | nindent 14 }}
+      ports: [{protocol: TCP, port: {{ $e.port }}}]
+    {{- end }}
+    {{- if $internet }}
+    # The egress proxy is the only way to the internet; private ranges stay closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{- toYaml $np.privateRanges | nindent 14 }}
+    {{- end }}
+    {{- if $model }}
+    - to: [{ipBlock: {cidr: {{ $np.modelServer.cidr }}}}]
+      ports: [{protocol: TCP, port: {{ $np.modelServer.port }}}]
+    {{- end }}
+    {{- if $external }}
+    {{- range $b := $np.externalBackends }}
+    - to: [{ipBlock: {cidr: {{ $b.cidr }}}}]
+      ports: [{{- range $i, $p := $b.ports }}{{ if $i }}, {{ end }}{protocol: TCP, port: {{ $p }}}{{- end }}]
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

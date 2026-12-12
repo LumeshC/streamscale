@@ -1,8 +1,8 @@
 # Phase 12 — Production readiness
 
 Specification, decisions and milestones: [specs/phase-12-spec.md](specs/phase-12-spec.md).
-Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"). Not done: Kubernetes
-(12.3), load and failure tests (12.4), backups (12.5).
+Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"), **12.3** (Kubernetes).
+Not done: load and failure tests (12.4), backups (12.5).
 
 ## Several stream processors
 
@@ -155,6 +155,101 @@ These change GitHub, so each needs the owner's approval:
 5. Merge. `release.yml` then publishes the first images. New packages on a personal account start private;
    make each one public in its package settings.
 
+## Kubernetes
+
+One Helm chart, [`infrastructure/helm/streamscale`](../infrastructure/helm/streamscale), with
+[`values-local.yaml`](../infrastructure/helm/streamscale/values-local.yaml) for the local test cluster and
+[`values-production.yaml`](../infrastructure/helm/streamscale/values-production.yaml) as the template for a real one.
+Compose stays the development setup.
+
+**Local cluster (decision D1).** A Colima VM of its own, `streamscale-k8s` (k3s, 4 CPUs, 6 GB, 40 GB disk), with
+KEDA 2.21.1. It does not share anything with the Compose VM: its own images, volumes and data.
+
+```bash
+infrastructure/k8s/local.sh up       # start the VM and KEDA, build the images in it, deploy
+infrastructure/k8s/local.sh status
+kubectl --context colima-streamscale-k8s -n streamscale port-forward svc/ss-dashboard 3000:8080
+infrastructure/k8s/local.sh stop     # data stays on the VM's disk
+```
+
+`deploy` creates the namespaces, random secrets (once, never printed, labelled `local-only`), and the
+renderer's seccomp profile on the node, then runs `helm upgrade --install --wait`. kubectl 1.37.4 and Helm 4.3.3
+come from Homebrew. Colima's k3s has no ingress controller, so the local values turn the Ingress off.
+
+| Workload | Copies (local) | Scales on |
+|---|---|---|
+| analytics-api, dashboard | 2–4 (2–3, 2) | CPU (HPA) |
+| stream-processor | 1–3 | Kafka lag on `events` (KEDA) |
+| extraction-pages (`EXTRACTION_WORKLOADS=web`) | 1–6 (1–3) | Kafka lag on `extraction.jobs`/`.retry`, unfinished sources in PostgreSQL (KEDA) |
+| extraction-documents (`EXTRACTION_WORKLOADS=documents`) | 0–3 (0–2) | Kafka lag on `extraction.documents`/`.retry` (KEDA), 2 GiB memory limit |
+| extraction-renderer | 1–3 (1–2) | CPU and memory (HPA) |
+| egress-proxy | 2 | fixed |
+| intelligence-worker | 0–1 | fixed, off unless `config.ai.ollamaUrl` is set |
+| event-generator | 1 (local only) | fixed; the production guard refuses it |
+| migrations, topics, bucket | Jobs | — |
+
+- **Scaling.** The chart refuses a maximum above the topic's partitions. Scale-down waits 5 minutes after the
+  last signal and removes one copy per minute; scale-up adds up to two copies every 30 s. A topic nobody has
+  read yet counts all its messages as lag, so the document workers start from zero.
+- **Setup jobs.** `MIGRATE_ONLY=true` makes the processor image apply the migrations and exit (the processors
+  still migrate at start, under the existing lock). Job names carry a hash of their whole pod template: a second
+  deploy with the same values leaves them alone, and a changed job runs again under a new name. The jobs are not
+  Helm hooks, so `helm --wait` does not wait for them; the workloads retry until the jobs are done.
+- **Separate pools.** Renderers and document workers have a lower priority class (`preemptionPolicy: Never`),
+  their own quota, and `pools.heavy` node selectors and tolerations for a cluster with a separate node pool.
+  On the one-node local cluster only the priority and quota take effect.
+- **Pod security.** The `streamscale` namespace enforces the *restricted* standard. The renderer runs in
+  `streamscale-renderer` at *baseline*: Chromium's sandbox needs `CAP_SYS_CHROOT` and a Localhost seccomp profile
+  that allows user namespaces, both outside *restricted*. Everything runs as non-root with a read-only root
+  filesystem, except Kafka, whose image writes its configuration at start. Each workload has its own service
+  account, without an API token.
+- **Network.** Both namespaces deny all traffic by default. The chart lists every allowed connection once
+  (from, to, port) and writes the rule on both ends. Only the egress proxy reaches the internet, and never the
+  private ranges; the AI worker reaches only `networkPolicy.modelServer`; KEDA reads Kafka and PostgreSQL;
+  the ingress controller reaches only the dashboard.
+- **Secrets.** Every password and key comes from an existing Secret (`streamscale-database`, `streamscale-redis`,
+  `streamscale-s3`, optional Kafka login and API keys). Values files hold none.
+- **Production.** `environment: production` (the default) refuses the built-in infrastructure, images without
+  digests, an insecure session cookie, the event generator, a missing TLS secret, and the secrets created by
+  `local.sh` or the Compose development keys. PostgreSQL, Kafka, Redis and S3 are external there.
+- **Availability.** Rolling updates never go below the wanted copies; the API, dashboard and egress proxy keep
+  one copy through voluntary disruptions; extraction workers get 3 (pages) and 5 (documents) minutes to finish
+  their job when stopped.
+
+### Checked on the local cluster (2026-12-11)
+
+- **Deploy.** All 68 objects accepted by a server-side dry run; the only Pod Security warning is the renderer's
+  `SYS_CHROOT` (expected, *baseline* namespace). The three setup jobs finished in 4 s, 17 s and 4 s. A second
+  deploy with the same values changed no workload and restarted no pod.
+- **Production guard.** A production dry run against the cluster was refused because its secrets came from
+  `local.sh`; each guard (built-in infrastructure, insecure cookie, event generator, no TLS secret, no digests,
+  no Kafka address, maximum above partitions) was refused with its own message.
+- **Pipeline.** Generated events were stored and windowed with lag 0; two pages extracted through the renderer
+  and egress proxy in about 6 s each.
+- **Network.** From a page worker: Kafka, PostgreSQL, egress proxy and renderer reachable; the internet
+  (example.com, 1.1.1.1) and the API refused. From the renderer: only the egress proxy. From the `default`
+  namespace: PostgreSQL, Kafka, Redis and the dashboard refused. (kube-router rejects instead of dropping.)
+- **Scaling, measured.** With the egress proxy stopped and 300 page sources queued, page workers went from 1 to
+  3 within about 20 s. The stream processor, scaled to 3 by a paused-traffic backlog, came back to 1 in two steps
+  (23:01:37, 23:02:29). The document worker started from 0 on first deploy and stopped again after about 5
+  minutes. In the final run the 300 sources finished about 2 minutes after the proxy came back, and the page
+  workers went 3 → 2 → 1 about 4 and 5 minutes after the queue emptied.
+
+The scaling runs found three extraction-worker bugs, which affect Compose as well and are fixed:
+
+1. The readiness check used the work loop's PostgreSQL connection from another thread. Under frequent probes
+   two workers failed with `OutOfOrderTransactionNesting` and hung, while `/healthz` still passed. Readiness
+   now has its own connection, and `/healthz` fails when the work loop has been silent for two leases (600 s),
+   so a hung worker is restarted.
+2. A partition paused for a retry that is not due stayed paused when a rebalance gave it back to the same
+   worker (librdkafka keeps the pause; the worker had forgotten it). Every assigned partition is now resumed.
+3. Sessions of deleted pods stayed open in PostgreSQL inside a transaction, holding a source's row lock for 40
+   minutes; every later claim of that source waited. Worker sessions now set `lock_timeout=30s` and
+   `idle_in_transaction_session_timeout=60s`, and the chart's PostgreSQL uses TCP keepalives.
+
+After the fixes the same run (proxy stopped for 4 minutes, 300 sources) finished every source, with no lock
+waits, no idle transactions and no dependency errors in the worker logs.
+
 ## Tests
 
 | Test | Shows |
@@ -162,6 +257,7 @@ These change GitHub, so each needs the owner's approval:
 | `TestWindowsFromEvents` | 3 concurrent processors store the same windows as the single in-memory engine; late events, deleted raw events and a 3-day stop |
 | `TestProcessorsSurviveDatabaseOutage` | 2 processors, PostgreSQL frozen for 20 s, one processor stopped: 1,200 of 1,200 events stored and counted once, none in the DLQ |
 | `TestConnectionLimitAcrossProxies` | 3 proxies never exceed 2 connections; slots of a dead proxy expire; behaviour without Redis |
+| worker unit tests (205) | include a stalled work loop failing `/healthz` and partitions resumed after a rebalance |
 | `TestSecureConnections` | Kafka with TLS and SCRAM, Redis with TLS and password; wrong passwords and plain connections are refused |
 
 The hardened Compose setup was also run on 2026-12-10 as a separate project: all services healthy, 3

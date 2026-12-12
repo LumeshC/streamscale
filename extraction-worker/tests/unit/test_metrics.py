@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.error
 import urllib.request
 
 import pytest
@@ -172,6 +173,22 @@ def test_health_server_serves_metrics(mx: Metrics) -> None:
         assert "streamscale_crawl_delay_waits_total 1.0" in body
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/readyz", timeout=5) as r:
             assert json.loads(r.read())["status"] == "ready"
+    finally:
+        srv.shutdown()
+
+
+def test_healthz_fails_when_the_work_loop_stalls() -> None:
+    state = {"alive": True}
+    srv = serve("127.0.0.1:0", lambda: (True, {}), lambda: (state["alive"], "work loop silent for 700 s"))
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/healthz"
+        with urllib.request.urlopen(url, timeout=5) as r:
+            assert json.loads(r.read())["status"] == "ok"
+        state["alive"] = False
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(url, timeout=5)
+        assert exc.value.code == 503
+        assert json.loads(exc.value.read())["status"] == "stalled"
     finally:
         srv.shutdown()
 

@@ -1,0 +1,33 @@
+# Local test cluster (Colima VM "streamscale-k8s", one node, 4 CPUs, 6 GB). Images are built in
+# that VM by `infrastructure/k8s/local.sh images`, so they are referenced by tag and never pulled.
+environment: local
+image:
+  repository: ghcr.io/lumeshc/streamscale
+  tag: local
+  pullPolicy: Never
+infra:
+  builtin: true
+config:
+  # Plain HTTP through `kubectl port-forward`.
+  cookieSecure: false
+ingress:
+  # This k3s has no ingress controller (Colima leaves Traefik out); use a port-forward.
+  enabled: false
+networkPolicy:
+  ingressNamespace: ""
+workloads:
+  analyticsApi:
+    autoscaling: {minReplicas: 2, maxReplicas: 3, cpuUtilization: 70}
+  dashboard:
+    autoscaling: {minReplicas: 2, maxReplicas: 2, cpuUtilization: 70}
+  extractionPages:
+    autoscaling: {minReplicas: 1, maxReplicas: 3, lagThreshold: 20, pendingJobsThreshold: 20}
+  extractionDocuments:
+    autoscaling: {minReplicas: 0, maxReplicas: 2, lagThreshold: 5}
+  extractionRenderer:
+    autoscaling: {minReplicas: 1, maxReplicas: 2, cpuUtilization: 70, memoryUtilization: 80}
+  eventGenerator:
+    enabled: true
+    rate: 20
+priorityClasses:
+  heavyQuota: {cpu: "4", memory: 4Gi}

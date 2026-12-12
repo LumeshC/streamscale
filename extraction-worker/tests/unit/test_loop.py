@@ -120,3 +120,18 @@ def test_revoke_forgets_paused_partitions() -> None:
 
     loop.on_revoke(None, [P()])
     assert loop.paused == {}
+
+
+def test_assign_resumes_partitions_paused_before_a_rebalance() -> None:
+    # librdkafka keeps the pause when the same partition comes back; the loop forgot it on revoke.
+    loop, c, _ = make([], [])
+    loop.paused[("extraction.retry", 4)] = T0 + timedelta(hours=1)
+
+    class P:
+        topic, partition = "extraction.retry", 4
+
+    loop.on_revoke(None, [P()])
+    loop.on_assign(None, [P()])
+    assert ("resume", [("extraction.retry", 4)]) in c.calls
+    loop.on_assign(None, [])
+    assert c.calls.count(("resume", [("extraction.retry", 4)])) == 1
