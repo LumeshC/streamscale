@@ -2,7 +2,7 @@
 
 Specification, decisions and milestones: [specs/phase-12-spec.md](specs/phase-12-spec.md).
 Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"), **12.3** (Kubernetes),
-**12.4** (load and failure tests). Not done: backups (12.5).
+**12.4** (load and failure tests), **12.5** (backups, guides, acceptance review below).
 
 ## Several stream processors
 
@@ -287,6 +287,65 @@ gave 24.2, 41.7 and 33.2 pages/s with no deadlocks. `TestRecomputeJobDoesNotDead
 the interleaving against real PostgreSQL and checks that the old lock deadlocks and the new one does
 not. This also probably explains Phase 7's "3 workers slower than 1". The live Compose stack gets the
 fix when its stream processor is rebuilt (it applies migrations at start).
+
+## Backups (12.5)
+
+Daily backups of PostgreSQL and the object store, with checksums, retention (7 daily, 4 weekly) and a
+daily restore check; a timed restore drill. Everything is in the [backup guide](guides/backup.md).
+
+- **The same scripts everywhere** ([`files/backup/`](../infrastructure/helm/streamscale/files/backup)):
+  `backup-db.sh` dumps the database and, in the same snapshot, counts every table's rows and lists
+  every object key the database references; `objects.py` copies the bucket, writes `SHA256SUMS`, prunes,
+  and restores objects; `restore-check.sh` restores into a given database and compares;
+  `restore-local.sh` runs that against a PostgreSQL started inside the container; `restore-db.sh`
+  replaces a real database.
+- **Compose:** `make backup`, `make restore-check`, `make backup-prune`, to `~/streamscale-backups/compose`.
+- **Kubernetes:** `backup.enabled` adds a volume, the CronJobs `ss-backup` and `ss-restore-check` (the
+  latter without any network access), network rules, and service accounts.
+  `infrastructure/k8s/backup.sh now | check | restore STAMP --yes-replace-data | drill`.
+
+Found while building it:
+
+- The first version listed only objects in `extraction_objects`; result files are referenced from
+  `extraction_results` (`result_object_key` and others). The list now covers every `*_object_key` column.
+- A new pod's network rules take a few seconds in kube-router, so the first connection was refused;
+  the scripts wait up to 2 minutes for the database.
+
+Checked:
+
+- Compose live stack: backup 20 s (4.6 million rows, 52 objects); restore check 41 s, all tables and objects equal.
+- A copy with a changed object, one with a wrong row count, and one missing a referenced object each
+  failed the restore check with the reason; a restore with another client connected was refused.
+- The Compose restore commands of the guide, run against throwaway containers on their own network:
+  stray data gone, every table equal, 52 objects back.
+- Test cluster: backup 60 s (2.7 million rows, 15,203 objects); restore check 11 s.
+- **Restore drill:** both data volumes deleted, restored and verified; **RTO 72 s** from the loss to the
+  service back ([backup guide](guides/backup.md#restore-drill)). RPO 24 hours.
+
+## Acceptance review (spec §9)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | One command deploys the whole system to an empty local cluster from versioned images; a second run changes nothing | **Partly** | `local.sh up` deploys everything; a second deploy changed no object (12.3, and again on 2026-12-14 with backups). The images are built in the VM and tagged `local`: published, versioned images do not exist until the first release (needs your approval) |
+| 2 | Non-root, limits and health checks; no secret in an image, the chart or the repository | **Met** | chart: restricted pod security, read-only roots, limits, probes; renderer and Kafka exceptions documented. Secret scans of the history and of every image pass. In Compose, PostgreSQL and the object store still start as root |
+| 3 | Workers scale with backlog within limits; per-site limits hold with several workers and proxies | **Met** | scaling runs on the cluster (12.3), `TestConnectionLimitAcrossProxies` |
+| 4 | Several processors produce the same windows as one | **Met** | `TestWindowsFromEvents`; load tests with 3 processors checked every window |
+| 5 | Every failure in §6 tested, with recovery and consistency | **Met** | [phase-12-failure.md](benchmarks/phase-12-failure.md): 9 tests, all events stored once, windows equal, jobs complete. Limit: the network cut cannot break connections that stay open |
+| 6 | Network policies shown to block | **Met** | 12.3 checks from a page worker, the renderer and another namespace |
+| 7 | CI runs every stage; fixable critical or high vulnerabilities block a release | **Partly** | the workflows exist and their steps run locally (`make lint audit scan-secrets scan-images workflow-lint`); they have never run on GitHub, because pushing needs your approval |
+| 8 | Load results measured, reproducible and complete | **Met** | [phase-12-load.md](benchmarks/phase-12-load.md), commands and raw JSON lines |
+| 9 | A backup restored and verified; RPO and measured RTO documented | **Met** | restore drill: RTO 72 s, RPO 24 h ([backup guide](guides/backup.md#restore-drill)) |
+| 10 | Deployment, security, operations and incident guides; `make up` works; earlier suites pass | **Met, one check left** | [guides](guides/); every suite passes (below). `make up` was not run again: it rebuilds and restarts the live stack. The Compose file validates, and the live stack runs |
+
+Earlier test suites, 2026-12-14: Go unit tests (33 packages, uncached), staticcheck, lint, monitoring checks,
+workflow lint, secret scan, worker (205), renderer (17), intelligence (84), dashboard (75), the Go e2e suites
+(processor, API, proxy), `TestExtractionPipeline` (7 min), and the worker (11) and AI (7) integration tests.
+
+### Carried forward
+
+- The first release: push, branch protection, environments, publishing (see "Before the first release").
+- A real cluster for `deploy.yml`; backups copied off-site there.
+- Authentication for the analytics routes; least-privilege database roles; a syscall filter for the parsers.
 
 ## Tests
 

@@ -351,7 +351,11 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
 - `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
 - `docs/phase-11.md` — monitoring, alerts and tracing
-- `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD
+- `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD,
+  Kubernetes, load and failure tests, backups
+- `docs/guides/` — [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
+  [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md),
+  [security](docs/guides/security.md), [backup and restore](docs/guides/backup.md)
 - `docs/specs/phase-12-spec.md` — Phase 12 specification and acceptance criteria
 
 ## Known limitations

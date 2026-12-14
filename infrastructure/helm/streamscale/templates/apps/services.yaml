@@ -13,6 +13,7 @@
 {{- if $w.intelligenceWorker.enabled }}{{ $apps = append $apps (dict "component" "intelligence-worker" "port" 8086 "pdb" 0) }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $apps = append $apps (dict "component" "event-generator" "port" 0 "pdb" 0) }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $apps = concat $apps (list (dict "component" "loadtest" "port" 0 "pdb" 0) (dict "component" "fixtures" "port" 0 "pdb" 0)) }}{{ end -}}
+{{- if .Values.backup.enabled }}{{ $apps = concat $apps (list (dict "component" "backup" "port" 0 "pdb" 0) (dict "component" "restore-check" "port" 0 "pdb" 0)) }}{{ end -}}
 {{- if .Values.infra.builtin }}
 {{- range $n := list "postgres" "kafka" "redis" "objectstore" }}{{ $apps = append $apps (dict "component" $n "port" 0 "pdb" 0) }}{{ end }}
 {{- end }}

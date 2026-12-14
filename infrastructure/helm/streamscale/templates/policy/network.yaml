@@ -10,6 +10,7 @@
 {{- $s3 := list "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $db = append $db "intelligence-worker" }}{{ $kafka = append $kafka "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $kafka = append $kafka "event-generator" }}{{ end -}}
+{{- if .Values.backup.enabled }}{{ $db = append $db "backup" }}{{ $s3 = append $s3 "backup" }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $db = append $db "loadtest" }}{{ $kafka = append $kafka "loadtest" }}{{ end -}}
 {{- $edges := list
   (dict "from" "dashboard" "to" "analytics-api" "port" 8082)
@@ -45,6 +46,7 @@
 {{- if $w.intelligenceWorker.enabled }}{{ $comps = append $comps "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $comps = append $comps "event-generator" }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $comps = concat $comps (list "loadtest" "fixtures") }}{{ end -}}
+{{- if .Values.backup.enabled }}{{ $comps = append $comps "backup" }}{{ end -}}
 {{- if .Values.infra.builtin }}{{ $comps = concat $comps (list "postgres" "kafka" "redis" "objectstore") }}{{ end -}}
 {{- range $ns := list $.Release.Namespace $rns }}
 ---

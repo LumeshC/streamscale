@@ -1,0 +1,67 @@
+#!/bin/bash
+# Phase 12.5: backups of the Compose stack (docs/guides/backup.md).
+#
+#   infrastructure/docker/backup.sh backup          PostgreSQL dump + every object, checksums, prune
+#   infrastructure/docker/backup.sh restore-check   restore the newest backup into a throwaway database and compare
+#   infrastructure/docker/backup.sh prune           apply the retention (BACKUP_KEEP_DAILY, BACKUP_KEEP_WEEKLY)
+#
+# Backups go to BACKUP_DIR (default ~/streamscale-backups/compose), a folder on the Mac, outside the
+# Docker disk. They hold account and extraction data: see docs/guides/backup.md for encrypting them and
+# keeping a copy elsewhere. The live stack keeps running; the dump is one consistent snapshot.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=${BACKUP_DIR:-$HOME/streamscale-backups/compose}
+daily=${BACKUP_KEEP_DAILY:-7}
+weekly=${BACKUP_KEEP_WEEKLY:-4}
+scripts=$PWD/infrastructure/helm/streamscale/files/backup
+pg_image=streamscale-postgres:16-pgvector
+py_image=docker-extraction-worker # has Python and boto3
+net=docker_ss-backend
+mkdir -p "$root"
+chmod 700 "$root"
+
+run() { # run IMAGE [docker options...] -- COMMAND...
+	local image=$1 opts=()
+	shift
+	while [ "$1" != -- ]; do opts+=("$1"); shift; done
+	shift
+	docker run --rm --network "$net" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+		--user "$(id -u):$(id -g)" -v "$scripts:/scripts:ro" -v "$root:/backups" "${opts[@]}" "$image" "$@"
+}
+
+latest() { find "$root" -mindepth 1 -maxdepth 1 -type d -name '20*Z' | sort | tail -1; }
+
+case ${1:-} in
+backup)
+	stamp=$(date -u +%Y%m%d-%H%M%SZ)
+	work=.incomplete-$stamp
+	t0=$(date +%s)
+	# Dev credentials, the same as docker-compose.yml.
+	run "$pg_image" --entrypoint bash \
+		-e DATABASE_URL="postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable" \
+		-- /scripts/backup-db.sh "/backups/$work" || { echo "backup failed; $root/$work left for inspection" >&2; exit 1; }
+	run "$py_image" --entrypoint python \
+		-e S3_ENDPOINT=http://objectstore:7070 -e S3_BUCKET=streamscale-extraction \
+		-e S3_ACCESS_KEY_ID=streamscale-dev -e S3_SECRET_ACCESS_KEY=streamscale-dev-secret \
+		-- /scripts/objects.py dump "/backups/$work"
+	run "$py_image" --entrypoint python -- /scripts/objects.py finish "/backups/$work"
+	chmod -R go-rwx "$root/$stamp"
+	echo "backup: $root/$stamp ($(du -sh "$root/$stamp" | cut -f1)) in $(($(date +%s) - t0)) s"
+	run "$py_image" --entrypoint python -- /scripts/objects.py prune /backups --daily "$daily" --weekly "$weekly"
+	;;
+restore-check)
+	d=${2:-$(latest)}
+	[ -n "$d" ] || { echo "no backup in $root" >&2; exit 1; }
+	echo "restore-check: $d"
+	docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 70:70 \
+		--tmpfs /scratch:size=8g,uid=70,gid=70 -e SCRATCH=/scratch \
+		-v "$scripts:/scripts:ro" -v "$d:/backup:ro" --entrypoint bash "$pg_image" /scripts/restore-local.sh /backup
+	;;
+prune)
+	run "$py_image" --entrypoint python -- /scripts/objects.py prune /backups --daily "$daily" --weekly "$weekly"
+	;;
+*)
+	sed -n '2,11p' "$0"
+	exit 2
+	;;
+esac

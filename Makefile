@@ -1,4 +1,4 @@
-.PHONY: test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+.PHONY: backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
@@ -107,6 +107,17 @@ psql:
 
 count:
 	$(COMPOSE) exec postgres psql -U streamscale -d streamscale -c "SELECT COUNT(*) AS events FROM events;"
+
+# Phase 12.5 backups of the Compose stack to BACKUP_DIR (default ~/streamscale-backups/compose),
+# outside the Docker disk (docs/guides/backup.md). restore-check restores the newest into a throwaway database.
+backup:
+	infrastructure/docker/backup.sh backup
+
+restore-check:
+	infrastructure/docker/backup.sh restore-check
+
+backup-prune:
+	infrastructure/docker/backup.sh prune
 
 # Returns the space of deleted events to the disk (docs/event-retention.md). Pauses the stream
 # processor (Kafka holds new events) and needs free space for a copy of the remaining rows.

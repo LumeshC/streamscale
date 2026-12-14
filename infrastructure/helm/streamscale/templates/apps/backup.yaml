@@ -1,0 +1,168 @@
+{{- /* Phase 12.5: daily backup and restore check (docs/guides/backup.md). The scripts are shared with
+     Compose: files/backup/. */ -}}
+{{- if .Values.backup.enabled }}
+{{- $b := .Values.backup -}}
+{{- $bk := dict "root" . "component" "backup" -}}
+{{- $rc := dict "root" . "component" "restore-check" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-backup-scripts
+  labels: {{- include "ss.labels" $bk | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/backup/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-backups
+  labels: {{- include "ss.labels" $bk | nindent 4 }}
+  annotations:
+    # Uninstalling the release keeps the backups.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $b.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ $b.storage }}}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-backup
+  labels: {{- include "ss.labels" $bk | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels: {{- include "ss.labels" $bk | nindent 8 }}
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ $b.timeoutSeconds }}
+      template:
+        metadata:
+          labels: {{- include "ss.labels" $bk | nindent 12 }}
+        spec:
+          {{- include "ss.podCommon" $bk | nindent 10 }}
+          restartPolicy: Never
+          securityContext: {{- include "ss.podSecurity" (dict "uid" 10001) | nindent 12 }}
+          initContainers:
+            # 1. One consistent snapshot of the database: dump, row counts, referenced objects.
+            - name: database
+              image: {{ include "ss.image" (dict "root" . "name" "postgres") }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext: {{- include "ss.containerSecurity" dict | nindent 16 }}
+              env:
+                {{- include "ss.env.db" . | nindent 16 }}
+              command: [bash, -c]
+              args:
+                - |
+                  set -euo pipefail
+                  stamp=$(date -u +%Y%m%d-%H%M%SZ)
+                  echo "$stamp" >/work/stamp
+                  bash /scripts/backup-db.sh "/backups/.incomplete-$stamp"
+              resources: {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts}
+                - {name: backups, mountPath: /backups}
+                - {name: work, mountPath: /work}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            # 2. Every object, checksums, then the retention.
+            - name: objects
+              image: {{ include "ss.image" (dict "root" . "name" "extraction-worker") }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext: {{- include "ss.containerSecurity" dict | nindent 16 }}
+              env:
+                {{- include "ss.env.s3" . | nindent 16 }}
+              command: [bash, -c]
+              args:
+                - |
+                  set -euo pipefail
+                  d=/backups/.incomplete-$(cat /work/stamp)
+                  python /scripts/objects.py dump "$d"
+                  python /scripts/objects.py finish "$d"
+                  python /scripts/objects.py prune /backups --daily {{ $b.keepDaily }} --weekly {{ $b.keepWeekly }}
+              resources: {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts}
+                - {name: backups, mountPath: /backups}
+                - {name: work, mountPath: /work}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - {name: scripts, configMap: {name: {{ .Release.Name }}-backup-scripts}}
+            - {name: backups, persistentVolumeClaim: {claimName: {{ .Release.Name }}-backups}}
+            - {name: work, emptyDir: {sizeLimit: 1Mi}}
+            - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
+{{- if $b.restoreCheck.enabled }}
+---
+# Restores the newest backup into a throwaway PostgreSQL inside the pod and compares it with the
+# counts taken at backup time. It has no network access at all.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-restore-check
+  labels: {{- include "ss.labels" $rc | nindent 4 }}
+spec:
+  schedule: {{ $b.restoreCheck.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels: {{- include "ss.labels" $rc | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $b.timeoutSeconds }}
+      template:
+        metadata:
+          labels: {{- include "ss.labels" $rc | nindent 12 }}
+        spec:
+          {{- include "ss.podCommon" $rc | nindent 10 }}
+          restartPolicy: Never
+          # The PostgreSQL image's own user (initdb needs a user that exists); group 10001 reads the backups.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            supplementalGroups: [10001]
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: restore-check
+              image: {{ include "ss.image" (dict "root" . "name" "postgres") }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              securityContext: {{- include "ss.containerSecurity" dict | nindent 16 }}
+              env:
+                - {name: SCRATCH, value: /scratch}
+              command: [bash, -c]
+              args:
+                - |
+                  set -euo pipefail
+                  d=$(find /backups -mindepth 1 -maxdepth 1 -type d -name '20*Z' | sort | tail -1)
+                  [ -n "$d" ] || { echo "restore-check: no backup yet" >&2; exit 1; }
+                  echo "restore-check: $d"
+                  bash /scripts/restore-local.sh "$d"
+              resources: {{- toYaml $b.restoreCheck.resources | nindent 16 }}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts}
+                - {name: backups, mountPath: /backups, readOnly: true}
+                - {name: scratch, mountPath: /scratch}
+                - {name: tmp, mountPath: /tmp}
+                - {name: run, mountPath: /var/run/postgresql}
+          volumes:
+            - {name: scripts, configMap: {name: {{ .Release.Name }}-backup-scripts}}
+            - {name: backups, persistentVolumeClaim: {claimName: {{ .Release.Name }}-backups}}
+            - {name: scratch, emptyDir: {sizeLimit: {{ $b.restoreCheck.scratch }}}}
+            - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
+            - {name: run, emptyDir: {sizeLimit: 1Mi}}
+{{- end }}
+{{- end }}

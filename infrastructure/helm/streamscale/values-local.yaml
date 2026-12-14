@@ -35,6 +35,12 @@ workloads:
 priorityClasses:
   heavyQuota: {cpu: "4", memory: 4Gi}
 
+# Phase 12.5: backups to a 5 GB volume of the test cluster.
+backup:
+  enabled: true
+  storage: 5Gi
+  restoreCheck: {scratch: 3Gi}
+
 # Phase 12.4: fixture server and loadtest pod (infrastructure/k8s/tests.sh).
 testing:
   enabled: true

@@ -78,6 +78,23 @@ s3:
 # Optional Phase 7 service keys for the API (EXTRACTION_API_KEYS).
 apiKeysSecret: {name: "", key: keys}
 
+# Phase 12.5: daily PostgreSQL dump and object copy to a volume, with checksums and retention,
+# and a daily restore check (docs/guides/backup.md). Copy the backups off the cluster: see the guide.
+backup:
+  enabled: false
+  schedule: "15 3 * * *"     # UTC
+  keepDaily: 7
+  keepWeekly: 4
+  storage: 20Gi
+  storageClass: ""
+  timeoutSeconds: 7200
+  resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+  restoreCheck:
+    enabled: true
+    schedule: "45 4 * * *"   # UTC, after the backup
+    scratch: 8Gi             # room for the restored database
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+
 # Single-node infrastructure for the local cluster only.
 infra:
   builtin: false
