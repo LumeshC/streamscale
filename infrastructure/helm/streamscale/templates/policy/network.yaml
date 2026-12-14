@@ -10,6 +10,7 @@
 {{- $s3 := list "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $db = append $db "intelligence-worker" }}{{ $kafka = append $kafka "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $kafka = append $kafka "event-generator" }}{{ end -}}
+{{- if .Values.testing.enabled }}{{ $db = append $db "loadtest" }}{{ $kafka = append $kafka "loadtest" }}{{ end -}}
 {{- $edges := list
   (dict "from" "dashboard" "to" "analytics-api" "port" 8082)
   (dict "from" "extraction-pages" "to" "egress-proxy" "port" 3128)
@@ -19,6 +20,10 @@
   (dict "from" "extraction-documents" "to" "extraction-renderer" "port" 8085)
 -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $edges = append $edges (dict "from" "analytics-api" "to" "intelligence-worker" "port" 8086) }}{{ end -}}
+{{- if .Values.testing.enabled }}
+{{- $edges = append $edges (dict "from" "loadtest" "to" "analytics-api" "port" 8082) }}
+{{- $edges = append $edges (dict "from" "egress-proxy" "to" "fixtures" "port" 8080) }}
+{{- end }}
 {{- with $np.ingressNamespace }}{{ $edges = append $edges (dict "fromNs" . "to" "dashboard" "port" 8080) }}{{ end -}}
 {{- if .Values.infra.builtin }}
 {{- range $f := $db }}{{ $edges = append $edges (dict "from" $f "to" "postgres" "port" 5432) }}{{ end }}
@@ -39,6 +44,7 @@
 {{- $comps := list "stream-processor" "analytics-api" "dashboard" "egress-proxy" "extraction-renderer" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $comps = append $comps "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $comps = append $comps "event-generator" }}{{ end -}}
+{{- if .Values.testing.enabled }}{{ $comps = concat $comps (list "loadtest" "fixtures") }}{{ end -}}
 {{- if .Values.infra.builtin }}{{ $comps = concat $comps (list "postgres" "kafka" "redis" "objectstore") }}{{ end -}}
 {{- range $ns := list $.Release.Namespace $rns }}
 ---

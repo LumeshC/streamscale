@@ -18,6 +18,10 @@ spec:
     spec:
       {{- include "ss.podCommon" $c | nindent 6 }}
       terminationGracePeriodSeconds: 60
+      {{- if .Values.testing.enabled }}
+      # Test cluster only: the fixture server's name and address (the guard refuses this in production).
+      hostAliases: [{ip: {{ .Values.testing.fixtureIP | quote }}, hostnames: [fixtures.test]}]
+      {{- end }}
       securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
       containers:
         - name: egress-proxy
@@ -35,6 +39,9 @@ spec:
             - {name: EGRESS_DOMAIN_CONCURRENCY, value: {{ .Values.config.egress.domainConcurrency | quote }}}
             - {name: EGRESS_DOMAIN_WAIT_MS, value: {{ .Values.config.egress.domainWaitMs | quote }}}
             - {name: EGRESS_DOMAIN_LIMITS, value: {{ .Values.config.egress.domainLimits | quote }}}
+            {{- if .Values.testing.enabled }}
+            - {name: EGRESS_ALLOW_CIDRS, value: "{{ .Values.testing.fixtureIP }}/32"}
+            {{- end }}
           {{- include "ss.probes" (dict "port" "http" "live" "/healthz" "ready" "/healthz") | nindent 10 }}
           resources: {{- toYaml $w.egressProxy.resources | nindent 12 }}
           volumeMounts: [{name: tmp, mountPath: /tmp}]

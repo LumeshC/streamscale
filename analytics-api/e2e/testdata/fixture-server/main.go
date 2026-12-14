@@ -213,5 +213,9 @@ func main() {
 		log.Printf("%s %s", r.Method, r.URL.Path)
 		mux.ServeHTTP(w, r)
 	})
-	log.Fatal(http.ListenAndServe(":80", h))
+	addr := ":80"
+	if a := os.Getenv("FIXTURE_ADDR"); a != "" { // Kubernetes runs it as non-root on a high port
+		addr = a
+	}
+	log.Fatal(http.ListenAndServe(addr, h))
 }

@@ -1,0 +1,76 @@
+{{- if .Values.testing.enabled }}
+{{- /* Phase 12.4 load and failure tests: a fixture web server and a pod running the loadtest tool.
+     Test clusters only (the production guard refuses testing.enabled). */}}
+{{- $t := .Values.testing -}}
+{{- if not $t.fixtureIP }}{{ fail "testing.fixtureIP is required: a free address in the cluster's service range" }}{{ end -}}
+{{- $c := dict "root" . "component" "fixtures" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  clusterIP: {{ $t.fixtureIP }}
+  selector: {{- include "ss.selector" $c | nindent 4 }}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: fixtures
+          image: {{ include "ss.image" (dict "root" . "name" "fixture-server") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8080}]
+          env: [{name: FIXTURE_ADDR, value: ":8080"}]
+          readinessProbe: {tcpSocket: {port: http}, periodSeconds: 5}
+          resources: {{- toYaml $t.resources | nindent 12 }}
+---
+{{- $c = dict "root" . "component" "loadtest" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 5
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: loadtest
+          image: {{ include "ss.image" (dict "root" . "name" "loadtest") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          env:
+            {{- include "ss.env.kafka" . | nindent 12 }}
+            {{- include "ss.env.db" . | nindent 12 }}
+            - {name: API_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "analytics-api") }}:8082"}
+            # Created by infrastructure/k8s/tests.sh (a random password, never printed).
+            - name: LOADTEST_EMAIL
+              valueFrom: {secretKeyRef: {name: streamscale-loadtest, key: email, optional: true}}
+            - name: LOADTEST_PASSWORD
+              valueFrom: {secretKeyRef: {name: streamscale-loadtest, key: password, optional: true}}
+          resources: {{- toYaml $t.resources | nindent 12 }}
+{{- end }}

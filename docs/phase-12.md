@@ -1,8 +1,8 @@
 # Phase 12 — Production readiness
 
 Specification, decisions and milestones: [specs/phase-12-spec.md](specs/phase-12-spec.md).
-Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"), **12.3** (Kubernetes).
-Not done: load and failure tests (12.4), backups (12.5).
+Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"), **12.3** (Kubernetes),
+**12.4** (load and failure tests). Not done: backups (12.5).
 
 ## Several stream processors
 
@@ -251,6 +251,43 @@ The scaling runs found three extraction-worker bugs, which affect Compose as wel
 After the fixes the same run (proxy stopped for 4 minutes, 300 sources) finished every source, with no lock
 waits, no idle transactions and no dependency errors in the worker logs.
 
+## Load and failure tests
+
+Run against the local test cluster only; they stop databases and kill pods.
+
+```bash
+infrastructure/k8s/local.sh up               # the chart with values-local.yaml (testing.enabled)
+infrastructure/k8s/tests.sh load             # about 15 minutes
+infrastructure/k8s/tests.sh failure          # about 35 minutes; or name tests: failure kafka network
+```
+
+- **Tools.** [`loadtest/`](../loadtest) is a Go command that runs in the cluster (`ss-loadtest` pod). It
+  sends events to Kafka, submits extraction jobs through the API as a signed-in test user, measures
+  API latency, and checks results in PostgreSQL: every accepted event stored exactly once, every
+  finished 1-minute window equal to the stored events of its minute, and every job finished with one
+  result per succeeded source and no missing objects. A run's events belong to users derived from the
+  run ID, so they are found through the `(user_id, ts)` index.
+- **Fixture pages.** `testing.enabled` adds the e2e fixture server as `fixtures.test` at a fixed
+  ClusterIP that the egress proxy may reach (`EGRESS_ALLOW_CIDRS`, exactly that address), and network
+  rules for the loadtest pod. The production guard refuses it. `tests.sh setup` creates the test user;
+  its random password exists only in the Secret `streamscale-loadtest`.
+- **Results.** One JSON line per test in `docs/benchmarks/phase-12-load.jsonl` and
+  `phase-12-failure.jsonl`, with the environment and peak CPU and memory per component;
+  summaries in [benchmarks/phase-12-load.md](benchmarks/phase-12-load.md) and
+  [benchmarks/phase-12-failure.md](benchmarks/phase-12-failure.md).
+
+**Bug found: deadlocks between extraction workers (fixed by migration 0014).** A worker saving a
+result inserts rows that reference the job, which takes a key-share lock on the job row, and then
+`extraction_recompute_job` locked the same row `FOR UPDATE`. Two workers finishing pages of the same
+job each held the first lock and waited for the second; PostgreSQL aborted one after 1 s, and that
+worker backed off 10 s. In the load test 6 workers were 5 times slower than 1 (5.2 against 24.7
+pages/s; 74 deadlocks in 30 minutes). The function now locks `FOR NO KEY UPDATE`, which still runs
+one recompute per job at a time but does not conflict with key-share locks: 1, 3 and 6 workers then
+gave 24.2, 41.7 and 33.2 pages/s with no deadlocks. `TestRecomputeJobDoesNotDeadlock` reproduces
+the interleaving against real PostgreSQL and checks that the old lock deadlocks and the new one does
+not. This also probably explains Phase 7's "3 workers slower than 1". The live Compose stack gets the
+fix when its stream processor is rebuilt (it applies migrations at start).
+
 ## Tests
 
 | Test | Shows |
@@ -258,6 +295,7 @@ waits, no idle transactions and no dependency errors in the worker logs.
 | `TestWindowsFromEvents` | 3 concurrent processors store the same windows as the single in-memory engine; late events, deleted raw events and a 3-day stop |
 | `TestProcessorsSurviveDatabaseOutage` | 2 processors, PostgreSQL frozen for 20 s, one processor stopped: 1,200 of 1,200 events stored and counted once, none in the DLQ |
 | `TestConnectionLimitAcrossProxies` | 3 proxies never exceed 2 connections; slots of a dead proxy expire; behaviour without Redis |
+| `TestRecomputeJobDoesNotDeadlock` | two workers finishing sources of one job: the old job lock deadlocks, migration 0014 does not |
 | worker unit tests (205) | include a stalled work loop failing `/healthz` and partitions resumed after a rebalance |
 | `TestSecureConnections` | Kafka with TLS and SCRAM, Redis with TLS and password; wrong passwords and plain connections are refused |
 

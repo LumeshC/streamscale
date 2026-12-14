@@ -85,8 +85,8 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), max(version) FROM schema_migrations`).Scan(&versions, &maxV); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 13 || maxV != 13 {
-		t.Fatalf("schema_migrations: %d rows, max %d; want 13 rows, max 13", versions, maxV)
+	if versions != 14 || maxV != 14 {
+		t.Fatalf("schema_migrations: %d rows, max %d; want 14 rows, max 14", versions, maxV)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events); err != nil {
 		t.Fatal(err)

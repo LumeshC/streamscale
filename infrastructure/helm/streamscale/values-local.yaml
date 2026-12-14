@@ -10,6 +10,9 @@ infra:
 config:
   # Plain HTTP through `kubectl port-forward`.
   cookieSecure: false
+  egress:
+    # The load tests' single fixture host; real websites keep the default per-site limits.
+    domainLimits: "fixtures.test=200/32"
 ingress:
   # This k3s has no ingress controller (Colima leaves Traefik out); use a port-forward.
   enabled: false
@@ -31,3 +34,8 @@ workloads:
     rate: 20
 priorityClasses:
   heavyQuota: {cpu: "4", memory: 4Gi}
+
+# Phase 12.4: fixture server and loadtest pod (infrastructure/k8s/tests.sh).
+testing:
+  enabled: true
+  fixtureIP: 10.43.250.80

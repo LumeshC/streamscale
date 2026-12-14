@@ -143,6 +143,7 @@ readinessProbe:
 {{- if not .Values.config.cookieSecure -}}{{ fail "production needs config.cookieSecure=true (HTTPS)" }}{{- end -}}
 {{- if .Values.workloads.eventGenerator.enabled -}}{{ fail "the event generator writes synthetic events: not in production" }}{{- end -}}
 {{- if not .Values.ingress.tlsSecret -}}{{ fail "production needs ingress.tlsSecret" }}{{- end -}}
+{{- if .Values.testing.enabled -}}{{ fail "testing.enabled opens the egress proxy to a fixture server: test clusters only" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 

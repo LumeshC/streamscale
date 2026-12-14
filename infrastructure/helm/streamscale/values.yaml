@@ -176,3 +176,12 @@ networkPolicy:
   modelServer: {cidr: "", port: 11434}
   # Address ranges the egress proxy may never reach directly (its own checks run too).
   privateRanges: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
+
+# Phase 12.4 load and failure tests (infrastructure/k8s/tests.sh). Test clusters only: adds a fixture
+# web server the egress proxy may reach (fixtures.test) and a loadtest pod. Production refuses it.
+testing:
+  enabled: false
+  # Fixed ClusterIP of the fixture server, inside the cluster's service range; the egress proxy
+  # allows exactly this address.
+  fixtureIP: ""
+  resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 512Mi}}

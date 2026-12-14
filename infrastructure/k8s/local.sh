@@ -9,6 +9,8 @@
 #   infrastructure/k8s/local.sh up         images + deploy
 #   infrastructure/k8s/local.sh status     pods, autoscalers and jobs
 #   infrastructure/k8s/local.sh stop       stop the VM (data stays)
+#
+# Load and failure tests: infrastructure/k8s/tests.sh (Phase 12.4).
 set -euo pipefail
 
 PROFILE=${K8S_PROFILE:-streamscale-k8s}
@@ -47,6 +49,10 @@ images() {
 			echo "== $name"
 			d build -q -t "$REPO/$name:local" -f "$ROOT/$file" ${target:+--target "$target"} "$ROOT/$context" </dev/null >/dev/null
 		done
+	# Test-only images for the load and failure tests (values-local.yaml: testing.enabled); never released.
+	echo "== fixture-server, loadtest (tests only)"
+	d build -q -t "$REPO/fixture-server:local" -f "$ROOT/analytics-api/e2e/testdata/fixture-server/Dockerfile" "$ROOT" >/dev/null
+	d build -q -t "$REPO/loadtest:local" -f "$ROOT/loadtest/Dockerfile" "$ROOT" >/dev/null
 	d image prune -f >/dev/null
 	d images "$REPO/*" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 }
