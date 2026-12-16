@@ -1,8 +1,8 @@
 # Architecture
 
-StreamScale has two pipelines that share PostgreSQL, Kafka, Redis and the API: **event analytics**
-(events in, per-minute windows and real-time figures out) and **content extraction** (URLs in,
-structured results and files out). It runs the same images in Compose (development) and on
+StreamScale has three pipelines that share PostgreSQL, Kafka, Redis and the API: **event analytics**
+(events in, per-minute windows and real-time figures out), **content extraction** (URLs in,
+structured results and files out) and **visitor tracking** (visits of websites in, statistics for their owners out). It runs the same images in Compose (development) and on
 Kubernetes (the Helm chart). Details of each part are in the phase documents linked below.
 
 ## Components
@@ -12,11 +12,13 @@ flowchart LR
   subgraph clients[Clients]
     browser[Browser]
     apikey[API clients<br/>session or API key]
+    visitor[Visitors of websites]
   end
   subgraph app[Applications]
     dash[dashboard<br/>nginx + React]
     api[analytics-api<br/>Go]
     sp[stream-processor<br/>Go, 1–3 copies]
+    coll[collector<br/>Go, public]
     gen[event-generator<br/>local only]
     wp[extraction workers<br/>Python: pages, documents]
     rend[extraction-renderer<br/>Chromium]
@@ -33,8 +35,9 @@ flowchart LR
 
   browser --> dash --> api
   apikey --> api
+  visitor --> coll -- site.events --> kafka
   gen -- events --> kafka
-  kafka -- events --> sp --> pg
+  kafka -- events / site.events --> sp --> pg
   sp --> redis
   api --> pg & redis & kafka & s3
   kafka -- extraction.jobs / .documents --> wp
@@ -55,6 +58,9 @@ flowchart LR
   Workers fetch through the egress proxy only, optionally render in Chromium, parse, store raw and
   derived files content-addressed in S3 and the result rows in PostgreSQL. Failed attempts go to the
   `.retry` topics and finally to dead letters.
+- **Visitor tracking** ([phase-14](../phase-14.md)). A script on a website sends page views to the collector, a small service without a
+  database that is open to everyone. The stream processor stores them with a consumer of its own and computes daily totals; the API
+  shows each website to its owner only.
 - **Accounts and access** ([phase-8](../phase-8.md)). Users sign in to the API with sessions (cookie and
   CSRF token) or API keys; every extraction job belongs to its owner.
 - **AI intelligence** ([phase-9](../phase-9.md)). Optional: summaries, entities and embeddings from a
@@ -67,8 +73,10 @@ flowchart LR
 ```mermaid
 flowchart TB
   ingress[Ingress controller<br/>TLS] --> dash
+  ingress -- own host --> coll
   subgraph ns[namespace streamscale — restricted pod security, default deny]
     dash[dashboard ×2+] --> api[analytics-api ×2–4<br/>HPA on CPU]
+    coll[collector ×2–4<br/>HPA on CPU, optional]
     sp[stream-processor ×1–3<br/>KEDA on Kafka lag]
     pages[extraction-pages ×1–6<br/>KEDA on lag + pending sources]
     docs[extraction-documents ×0–3<br/>KEDA on lag]
@@ -84,6 +92,8 @@ flowchart TB
   pages & docs --> rend
   pages & docs & rend --> proxy --> internet
   api & sp & pages & docs & cron --> ext
+  coll -- Kafka only --> ext
+  coll -- country file --> proxy
   keda[KEDA] -. reads lag .-> ext
 ```
 
@@ -98,7 +108,8 @@ See the [deployment guide](deployment.md).
 |---|---|---|---|
 | Events, windows, accounts, jobs, results, dead letters | PostgreSQL | events: forever, or N days with [event retention](../event-retention.md); the rest until deleted | yes, daily dump |
 | Raw pages and files, text, structured results | S3 bucket `streamscale-extraction`, content-addressed | until no result references them ([phase-10](../phase-10.md#data-lifecycle-102)) | yes, daily copy |
-| Messages in flight | Kafka | 7 days (1 day with event retention on) | no: see [backup](backup.md#what-is-not-backed-up) |
+| Visits of websites | PostgreSQL `site_events`, `site_daily` | single visits 7 days, daily totals 13 months | yes |
+| Messages in flight | Kafka | 7 days (1 day with event retention on); visits 3 days | no: see [backup](backup.md#what-is-not-backed-up) |
 | Real-time figures, sessions' rate limits, per-site connection slots | Redis | minutes to hours (TTLs) | no: rebuilt from traffic |
 
 ## Event path, end to end

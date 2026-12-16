@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.8.0
+  version: 1.11.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -16,8 +16,9 @@ info:
     link-local or internal destinations) and fetched asynchronously by workers
     through an SSRF-enforcing egress proxy.
 
-    **Analytics routes** (`/metrics/*`, `/anomalies`, `/errors`) require the same
-    session or API key (since 1.7.0). Only `/health` and this document are public.
+    **Analytics routes** (`/metrics/*`, `/anomalies`, `/errors`) show generated
+    demo data, not visits of a website. They need a session or key of an **admin**, or a service
+    key; other users get `403 forbidden` (since 1.11.0). Only `/health` and this document are public.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -107,6 +108,7 @@ paths:
               schema: { $ref: "#/components/schemas/Overview" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -140,6 +142,7 @@ paths:
                         items: { $ref: "#/components/schemas/EventPoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -175,6 +178,7 @@ paths:
                         items: { $ref: "#/components/schemas/RevenuePoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -209,6 +213,7 @@ paths:
                         items: { $ref: "#/components/schemas/PaymentPoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -232,6 +237,7 @@ paths:
               schema: { $ref: "#/components/schemas/Breakdown" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -259,6 +265,7 @@ paths:
               schema: { $ref: "#/components/schemas/Breakdown" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -283,6 +290,7 @@ paths:
               schema: { $ref: "#/components/schemas/ConsumerLag" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -311,6 +319,7 @@ paths:
               schema: { $ref: "#/components/schemas/Latency" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -344,6 +353,7 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -391,6 +401,7 @@ paths:
               schema: { $ref: "#/components/schemas/AnomalyList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -909,6 +920,42 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [sites]
+      summary: Change a website's settings (Phase 14)
+      description: |
+        Only the given fields change. After `new_key` the old key no longer counts visits, so the
+        line on the website has to be replaced.
+      operationId: changeSite
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                time_zone: { type: string, maxLength: 64, example: Europe/Berlin }
+                tracking: { type: boolean }
+                new_key: { type: boolean }
+      responses:
+        "200":
+          description: The website after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       tags: [sites]
       summary: Remove a website with all its reports
@@ -923,6 +970,145 @@ paths:
         "204": { description: Removed }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/installation:
+    get:
+      tags: [sites]
+      summary: The line to add to the website so that its visits are counted (Phase 14)
+      operationId: getSiteInstallation
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Installation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tracking: { type: boolean }
+                  key: { type: string, description: "Public: it is visible in the website's pages." }
+                  snippet: { type: string, nullable: true, description: "Null if this StreamScale has no collector address (`COLLECTOR_PUBLIC_URL`)." }
+                  call_snippet:
+                    type: string
+                    description: |
+                      For websites that call `streamscale("action")` or `streamscale.consent(true)`: goes before the first
+                      such call, so that the page works even if the script has not loaded.
+                  last_visit_at: { type: string, format: date-time, nullable: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/stats:
+    get:
+      tags: [sites]
+      summary: Page views and visitors of a website in a period (Phase 14)
+      description: |
+        Days are those of the website's time zone; both ends are included, and days after today are left out.
+
+        Within the days whose single visits are kept (7, today included; `SITE_VISITS_RETENTION_DAYS`) the numbers are
+        live and a visitor counts once per period. In a longer or older period the numbers come from daily totals, which
+        for today are about a minute old. Visitors of several days cannot be added up then: `totals.visitors` is null and
+        `totals.visitors_per_day` tells the average. Days before the first one with statistics do not lower it.
+
+        Only visitors who agreed to the cookie are counted as visitors. Page views count everybody.
+      operationId: getSiteStats
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/StatsFrom" }
+        - { $ref: "#/components/parameters/StatsTo" }
+      responses:
+        "200":
+          description: Statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site_id, time_zone, from, to, totals, days, active_visitors]
+                properties:
+                  site_id: { type: string, format: uuid }
+                  time_zone: { type: string }
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  totals: { $ref: "#/components/schemas/SiteVisitNumbers" }
+                  days:
+                    type: array
+                    description: Every day of the period, also those without visits.
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteVisitNumbers" }
+                        - { type: object, required: [day], properties: { day: { type: string, format: date } } }
+                  active_visitors: { type: integer, description: Visitors of the last 5 minutes. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sites]
+      summary: Delete all visits and totals of a website (Phase 14)
+      description: The website stays, and new visits are counted.
+      operationId: deleteSiteStats
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/stats/{dimension}:
+    get:
+      tags: [sites]
+      summary: The most frequent pages, referrers, countries, … of a period (Phase 14)
+      description: |
+        Same periods as the statistics. Per day and dimension the 1,000 most frequent values are kept by name in the daily
+        totals; the others are part of `other`.
+      operationId: getSiteStatsValues
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - name: dimension
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [pages, entry-pages, referrers, sources, mediums, campaigns, countries, devices, browsers, actions]
+        - { $ref: "#/components/parameters/StatsFrom" }
+        - { $ref: "#/components/parameters/StatsTo" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 10 } }
+      responses:
+        "200":
+          description: Values, most frequent first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, data, other]
+                properties:
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [value, count, visitors]
+                      properties:
+                        value:
+                          type: string
+                          description: |
+                            Empty: no referrer, or an unknown country. Countries are two-letter codes (IP geolocation by
+                            [DB-IP](https://db-ip.com), CC BY 4.0).
+                        count: { type: integer, format: int64, description: "Page views; for actions, how often they happened." }
+                        visitors: { type: integer, format: int64, nullable: true }
+                        visitors_per_day: { type: number, description: Only if `visitors` is null. }
+                  other: { type: integer, format: int64, description: Count of all values that are not in `data`. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -1781,6 +1967,16 @@ components:
       schema: { type: string }
 
   parameters:
+    StatsFrom:
+      name: from
+      in: query
+      description: First day. Default 6 days before `to`; at most 400 days.
+      schema: { type: string, format: date }
+    StatsTo:
+      name: to
+      in: query
+      description: Last day. Default today.
+      schema: { type: string, format: date }
     CSRFToken:
       name: X-CSRF-Token
       in: header
@@ -1899,6 +2095,14 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    SiteVisitNumbers:
+      type: object
+      required: [page_views, visitors, returning_visitors]
+      properties:
+        page_views: { type: integer, format: int64 }
+        visitors: { type: integer, format: int64, nullable: true, description: Different visitors who agreed to the cookie. }
+        returning_visitors: { type: integer, format: int64, nullable: true, description: Those whose cookie is from before the period. }
+        visitors_per_day: { type: number, description: Average of the days. Only in totals. }
     Site:
       type: object
       properties:
@@ -1912,6 +2116,9 @@ components:
           type: object
           description: Pages a report reads by default, and the most that can be asked for.
           properties: { default: { type: integer }, max: { type: integer } }
+        tracking: { type: boolean, description: "Whether visits are counted (Phase 14)." }
+        time_zone: { type: string, description: "IANA name; a day of the statistics starts at midnight there.", example: Europe/Berlin }
+        last_visit_at: { type: string, format: date-time, nullable: true, description: "When the last counted visit arrived." }
     SiteReport:
       type: object
       properties:

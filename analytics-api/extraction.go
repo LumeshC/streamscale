@@ -45,7 +45,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		// Accounts are part of these routes. Without them analytics stays closed to everyone but
 		// the service keys, rather than open to all.
 		log.Warn("extraction and accounts disabled (API_EXTRACTION_ENABLED=false); analytics needs a service key")
-		return nil, (&auth.Service{Env: envKeys}).Require, nil, func() {}, nil
+		return nil, (&auth.Service{Env: envKeys}).RequireOperator, nil, func() {}, nil
 	}
 	ports, err := netguard.ParsePorts(ec.AllowedPorts)
 	if err != nil {
@@ -181,8 +181,9 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	routes = append(routes, ai.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: limiter, Policy: policy, Metrics: siteMetrics,
-		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout}}).Routes()...)
-	return routes, authSvc.Require, extraction.IsArtifactRequest, func() {
+		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout,
+			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays}}).Routes()...)
+	return routes, authSvc.RequireOperator, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net/http"
@@ -39,7 +40,12 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/sites", Handler: r(h.listSites)},
 		{Method: http.MethodPost, Path: "/v1/sites", Handler: r(h.addSite)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}", Handler: r(h.getSite)},
+		{Method: http.MethodPatch, Path: "/v1/sites/{site_id}", Handler: r(h.changeSite)},
 		{Method: http.MethodDelete, Path: "/v1/sites/{site_id}", Handler: r(h.deleteSite)},
+		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/installation", Handler: r(h.installation)},
+		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats", Handler: r(h.stats)},
+		{Method: http.MethodDelete, Path: "/v1/sites/{site_id}/stats", Handler: r(h.deleteStats)},
+		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats/{dimension}", Handler: r(h.statsValues)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/reports", Handler: r(h.listReports)},
 		{Method: http.MethodPost, Path: "/v1/sites/{site_id}/reports", Handler: r(h.startReport)},
 		{Method: http.MethodGet, Path: "/v1/reports/{report_id}", Handler: r(h.getReport)},
@@ -76,6 +82,9 @@ type siteView struct {
 	CreatedAt    time.Time   `json:"created_at"`
 	LatestReport *reportView `json:"latest_report"`
 	PageLimit    pageLimits  `json:"page_limit"`
+	Tracking     bool        `json:"tracking"`
+	TimeZone     string      `json:"time_zone"`
+	LastVisitAt  *time.Time  `json:"last_visit_at"`
 }
 
 // pageLimits are the pages a report reads if nothing else is asked for, and the most that may be asked for.
@@ -134,7 +143,8 @@ func viewReport(r Report) reportView {
 
 func (h *Handler) viewSite(s Site) siteView {
 	v := siteView{SiteID: s.ID, URL: s.URL, Host: s.Host, Name: s.Name, CreatedAt: s.CreatedAt.UTC(),
-		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages}}
+		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
+		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit}
 	if s.Latest != nil {
 		r := viewReport(*s.Latest)
 		v.LatestReport = &r
@@ -270,24 +280,122 @@ func (h *Handler) newSite(rawURL, name string, authorized bool) (Site, error) {
 	if len(errs) > 0 {
 		return Site{}, httpx.InvalidBody(errs...)
 	}
-	return Site{ID: uuid.NewString(), URL: a.URL, Host: a.Host, Name: name, CreatedAt: time.Now().UTC()}, nil
+	return Site{ID: uuid.NewString(), URL: a.URL, Host: a.Host, Name: name, CreatedAt: time.Now().UTC(),
+		Tracking: true, TimeZone: "UTC"}, nil
 }
 
-func (h *Handler) getSite(w http.ResponseWriter, r *http.Request) {
+// site returns the website of a request.
+func (h *Handler) site(r *http.Request) (Site, error) {
 	id, err := pathID(r, "site_id")
-	var sites []Site
-	if err == nil {
-		sites, err = h.Store.Sites(r.Context(), owner(r), id)
+	if err != nil {
+		return Site{}, err
 	}
+	sites, err := h.Store.Sites(r.Context(), owner(r), id)
 	if err == nil && len(sites) == 0 {
 		err = ErrNotFound
 	}
+	if err != nil {
+		return Site{}, err
+	}
+	return sites[0], nil
+}
+
+func (h *Handler) getSite(w http.ResponseWriter, r *http.Request) {
+	s, err := h.site(r)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 	noStore(w)
-	httpx.WriteJSON(w, http.StatusOK, h.viewSite(sites[0]))
+	httpx.WriteJSON(w, http.StatusOK, h.viewSite(s))
+}
+
+func (h *Handler) changeSite(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     *string `json:"name"`
+		TimeZone *string `json:"time_zone"`
+		Tracking *bool   `json:"tracking"`
+		NewKey   bool    `json:"new_key"`
+	}
+	id, err := pathID(r, "site_id")
+	if err == nil {
+		err = readJSON(r, &body)
+	}
+	c := SiteChange{Name: body.Name, TimeZone: body.TimeZone, Tracking: body.Tracking, NewKey: body.NewKey}
+	if err == nil {
+		err = c.check()
+	}
+	if err == nil {
+		err = h.Store.ChangeSite(r.Context(), owner(r), id, c, h.Settings.VisitDays)
+	}
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	h.getSite(w, r)
+}
+
+var badZone = httpx.FieldError{Field: "time_zone", Reason: "must be a time zone name such as Europe/Berlin or UTC"}
+
+// check validates a change and tidies the name.
+func (c *SiteChange) check() error {
+	var errs []httpx.FieldError
+	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && !c.NewKey {
+		errs = append(errs, httpx.FieldError{Field: "body", Reason: "nothing to change"})
+	}
+	if c.Name != nil {
+		name := strings.TrimSpace(*c.Name)
+		c.Name = &name
+		if name == "" || !httpx.ValidText(name) || utf8.RuneCountInString(name) > 100 {
+			errs = append(errs, httpx.FieldError{Field: "name", Reason: "must be 1 to 100 characters of text"})
+		}
+	}
+	if c.TimeZone != nil && !validZone(*c.TimeZone) {
+		errs = append(errs, badZone)
+	}
+	if len(errs) > 0 {
+		return httpx.InvalidBody(errs...)
+	}
+	return nil
+}
+
+// validZone accepts names of the IANA database. "" and "Local" would mean the server's own zone.
+func validZone(name string) bool {
+	if name == "" || name == "Local" || len(name) > 64 {
+		return false
+	}
+	_, err := time.LoadLocation(name)
+	return err == nil
+}
+
+// callSnippet keeps calls that a page makes before the script has loaded. Without it such a call would
+// be an error, also when StreamScale cannot be reached.
+const callSnippet = `<script>window.streamscale=window.streamscale||function(){(streamscale.q=streamscale.q||[]).push(arguments)};` +
+	`streamscale.consent=streamscale.consent||function(y){streamscale("consent",y)}</script>`
+
+type installationView struct {
+	Tracking    bool       `json:"tracking"`
+	Key         string     `json:"key"`
+	Snippet     *string    `json:"snippet"` // nil: this StreamScale has no public collector address
+	CallSnippet string     `json:"call_snippet"`
+	LastVisitAt *time.Time `json:"last_visit_at"`
+}
+
+// installation returns the line the owner adds to the website.
+func (h *Handler) installation(w http.ResponseWriter, r *http.Request) {
+	s, err := h.site(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	v := installationView{Tracking: s.Tracking, Key: s.Key, LastVisitAt: s.LastVisit, CallSnippet: callSnippet}
+	if h.Settings.CollectorURL != "" {
+		line := fmt.Sprintf(`<script defer src="%s/s.js" data-site="%s"></script>`,
+			html.EscapeString(h.Settings.CollectorURL), s.Key)
+		v.Snippet = &line
+	}
+	noStore(w)
+	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
 func (h *Handler) deleteSite(w http.ResponseWriter, r *http.Request) {

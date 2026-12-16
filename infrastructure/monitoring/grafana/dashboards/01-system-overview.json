@@ -21,7 +21,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Scrape targets answering (10 = every StreamScale service and exporter).",
+      "description": "Scrape targets answering (11 = every StreamScale service and exporter).",
       "fieldConfig": {
         "defaults": {
           "mappings": [],
@@ -34,7 +34,7 @@
               },
               {
                 "color": "green",
-                "value": 10
+                "value": 11
               }
             ]
           },

@@ -182,6 +182,9 @@ func newEnv(t *testing.T) *env {
 	mux.Handle("POST /v1/thing", e.svc.Require(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, map[string]string{"principal": FromContext(r.Context()).ID})
 	}))
+	mux.Handle("GET /demo", e.svc.RequireOperator(func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, 200, map[string]string{"principal": FromContext(r.Context()).ID})
+	}))
 	e.h = httpx.Chain(mux, slog.New(slog.NewJSONHandler(e.logs, nil)), 5*time.Second)
 	return e
 }
@@ -514,5 +517,40 @@ func TestDeleteMe(t *testing.T) {
 	}
 	if strings.Contains(e.logs.String(), pw) {
 		t.Fatal("password logged")
+	}
+}
+
+// Phase 14.3: the demo analytics are for admins and the operator's service keys.
+func TestDemoAnalyticsAreForOperators(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.CreateUser(context.Background(), "root@example.com", pw, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	bearer := func(k string) map[string]string { return map[string]string{"Authorization": "Bearer " + k} }
+	userKey := func(email string) string {
+		u, err := e.store.UserByEmail(context.Background(), email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, token, err := e.svc.NewKey(context.Background(), u.ID, "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	session, _ := e.login(t)
+	if r := e.do("GET", "/demo", "", nil, session); r.code != 403 || errCode(r) != "forbidden" {
+		t.Errorf("a user's session: %d %v", r.code, r.body)
+	}
+	for who, c := range map[string]struct {
+		hdr  map[string]string
+		want int
+	}{
+		"nobody": {nil, 401}, "a user's key": {bearer(userKey("ada@example.com")), 403},
+		"an admin's key": {bearer(userKey("root@example.com")), 200}, "a service key": {bearer("env-service-key-123456"), 200},
+	} {
+		if r := e.do("GET", "/demo", "", c.hdr); r.code != c.want {
+			t.Errorf("%s: %d, want %d", who, r.code, c.want)
+		}
 	}
 }

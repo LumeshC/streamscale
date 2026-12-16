@@ -67,6 +67,9 @@ spec:
             {{- include "ss.env.kafka" . | nindent 12 }}
             {{- include "ss.env.db" . | nindent 12 }}
             - {name: API_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "analytics-api") }}:8082"}
+            {{- if .Values.workloads.collector.enabled }}
+            - {name: COLLECTOR_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "collector") }}:8084"}
+            {{- end }}
             # Created by infrastructure/k8s/tests.sh (a random password, never printed).
             - name: LOADTEST_EMAIL
               valueFrom: {secretKeyRef: {name: streamscale-loadtest, key: email, optional: true}}

@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -104,6 +105,11 @@ type Extraction struct {
 	ReportTimeout  time.Duration
 	ReportInterval time.Duration
 
+	// CollectorURL is the public address of the visit collector (Phase 14); empty: none.
+	CollectorURL string
+	// VisitDays must be what the stream processor uses (SITE_VISITS_RETENTION_DAYS).
+	VisitDays int
+
 	// Phase 10.2: retention (0 = keep, decision D2) and cleanup of unreferenced objects.
 	RetentionRawDays     int
 	RetentionResultsDays int
@@ -187,6 +193,9 @@ func Load() (Config, error) {
 		ReportTimeout:  time.Duration(envcfg.Int("SITE_REPORT_TIMEOUT_S", 3600)) * time.Second,
 		ReportInterval: ms("SITE_REPORT_INTERVAL_MS", 2*time.Second),
 
+		CollectorURL: strings.TrimSuffix(envcfg.String("COLLECTOR_PUBLIC_URL", ""), "/"),
+		VisitDays:    envcfg.Int("SITE_VISITS_RETENTION_DAYS", 7),
+
 		RetentionRawDays:     envcfg.Int("RETENTION_RAW_DAYS", 0),
 		RetentionResultsDays: envcfg.Int("RETENTION_RESULTS_DAYS", 0),
 		RetentionVersions:    envcfg.Int("RETENTION_VERSIONS_KEEP", 0),
@@ -259,6 +268,10 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("SITE_REPORT_TIMEOUT_S must be 60..86400")
 	case e.ReportInterval < 100*time.Millisecond || e.ReportInterval > time.Minute:
 		return fmt.Errorf("SITE_REPORT_INTERVAL_MS must be 100..60000")
+	case e.VisitDays < 3 || e.VisitDays > 90:
+		return fmt.Errorf("SITE_VISITS_RETENTION_DAYS must be 3..90")
+	case e.CollectorURL != "" && !isOrigin(e.CollectorURL):
+		return fmt.Errorf("COLLECTOR_PUBLIC_URL must be an address such as https://stats.example.com")
 	case e.RetentionRawDays < 0 || e.RetentionResultsDays < 0 || e.RetentionVersions < 0:
 		return fmt.Errorf("RETENTION_RAW_DAYS, RETENTION_RESULTS_DAYS and RETENTION_VERSIONS_KEEP must be >= 0 (0 = keep)")
 	case e.CleanupInterval < time.Minute || e.CleanupInterval > 7*24*time.Hour:
@@ -289,4 +302,10 @@ func (e *Extraction) validate() error {
 	}
 	e.S3Endpoint = strings.TrimSuffix(ep, "/")
 	return nil
+}
+
+// isOrigin reports whether s is only a scheme and a host.
+func isOrigin(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && s == u.Scheme+"://"+u.Host
 }

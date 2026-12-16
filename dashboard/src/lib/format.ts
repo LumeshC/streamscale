@@ -69,7 +69,8 @@ export function formatAgo(from: Date | number | null, now: number = Date.now()):
   if (s < 60) return `${s}s ago`;
   const m = Math.round(s / 60);
   if (m < 60) return `${m}m ago`;
-  return `${Math.round(m / 60)}h ago`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 }
 
 /** Human label for an API enum like PAYMENT_SUCCESS or invalid_json. */

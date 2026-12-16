@@ -1,4 +1,4 @@
-// Typed client for the Phase 13 website reports (/v1/sites, /v1/reports).
+// Typed client for websites: their reports (Phase 13) and visitors (Phase 14).
 import { type Query, request } from "./client";
 import { apiHref } from "./extraction";
 import type { Page } from "./types";
@@ -63,6 +63,65 @@ export interface Site {
   created_at: string;
   latest_report: Report | null;
   page_limit: { default: number; max: number };
+  tracking: boolean;
+  time_zone: string;
+  last_visit_at: string | null;
+}
+
+export interface SiteChange {
+  time_zone?: string;
+  tracking?: boolean;
+  new_key?: boolean;
+}
+
+export interface Installation {
+  tracking: boolean;
+  key: string;
+  snippet: string | null; // null: this StreamScale has no address for websites
+  call_snippet: string;
+  last_visit_at: string | null;
+}
+
+export interface VisitNumbers {
+  page_views: number;
+  visitors: number | null; // null: several days that are kept only as daily totals
+  returning_visitors: number | null;
+}
+
+export interface VisitStats {
+  site_id: string;
+  time_zone: string;
+  from: string; // dates in the website's time zone, both included
+  to: string;
+  totals: VisitNumbers & { visitors_per_day: number };
+  days: (VisitNumbers & { day: string })[];
+  active_visitors: number; // last 5 minutes
+}
+
+export type VisitDimension =
+  | "pages"
+  | "entry-pages"
+  | "referrers"
+  | "sources"
+  | "mediums"
+  | "campaigns"
+  | "countries"
+  | "devices"
+  | "browsers"
+  | "actions";
+
+export interface VisitValue {
+  value: string;
+  count: number;
+  visitors: number | null;
+  visitors_per_day?: number;
+}
+
+export interface VisitValues {
+  from: string;
+  to: string;
+  data: VisitValue[];
+  other: number;
 }
 
 export interface Finding extends Check {
@@ -112,6 +171,12 @@ export const sitesApi = {
   add: (url: string, name: string, authorized: boolean) =>
     request<Site>("/v1/sites", { method: "POST", body: { url, authorized, ...(name ? { name } : {}) } }),
   get: (id: string, signal?: AbortSignal) => request<Site>(`/v1/sites/${id}`, { signal }),
+  change: (id: string, change: SiteChange) => request<Site>(`/v1/sites/${id}`, { method: "PATCH", body: change }),
+  installation: (id: string, signal?: AbortSignal) => request<Installation>(`/v1/sites/${id}/installation`, { signal }),
+  stats: (id: string, query: Query, signal?: AbortSignal) => request<VisitStats>(`/v1/sites/${id}/stats`, { query, signal }),
+  values: (id: string, dimension: VisitDimension, query: Query, signal?: AbortSignal) =>
+    request<VisitValues>(`/v1/sites/${id}/stats/${dimension}`, { query, signal }),
+  removeStats: (id: string) => request<void>(`/v1/sites/${id}/stats`, { method: "DELETE" }),
   remove: (id: string) => request<void>(`/v1/sites/${id}`, { method: "DELETE" }),
   reports: (id: string, signal?: AbortSignal) => request<{ data: Report[] }>(`/v1/sites/${id}/reports`, { signal }),
   start: (id: string, pageLimit: number) =>

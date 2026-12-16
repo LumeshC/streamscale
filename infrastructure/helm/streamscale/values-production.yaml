@@ -15,6 +15,9 @@ ingress:
   className: nginx
   host: ""
   tlsSecret: streamscale-tls
+  # Visitor statistics of websites: turn on workloads.collector and fill these in (docs/guides/deployment.md).
+  # collectorHost: stats.example.com
+  # collectorTlsSecret: streamscale-collector-tls
 networkPolicy:
   ingressNamespace: ingress-nginx
   externalBackends: []

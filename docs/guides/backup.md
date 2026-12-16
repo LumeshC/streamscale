@@ -28,6 +28,7 @@ weeks (`keepDaily`, `keepWeekly`). Unfinished folders older than a day are remov
 
 - **Kafka.** Messages are short-lived. Extraction jobs not yet dispatched are in PostgreSQL and are
   dispatched again; events not yet processed are lost if Kafka's disk is lost.
+- **Events and visits of websites stored since the last backup.** They are gone after a restore; Kafka does not deliver them again.
 - **Redis.** Real-time figures and rate-limit state rebuild from new traffic.
 - **Monitoring data** (Prometheus, Tempo) and logs.
 

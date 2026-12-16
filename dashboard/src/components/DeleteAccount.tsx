@@ -43,7 +43,7 @@ export function DeleteAccount() {
   return (
     <Card title="Delete account" subtitle={me.email ? `Signed in as ${me.email}` : undefined} id="delete-account">
       <p className="hint">
-        Permanently deletes your account, API keys, extraction jobs, results, version history, AI outputs and
+        Permanently deletes your account, API keys, websites with their reports and visitor statistics, extraction jobs, results, version history, AI outputs and
         stored files. This cannot be undone.
       </p>
       {!open ? (

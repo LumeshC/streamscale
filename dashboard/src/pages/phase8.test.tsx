@@ -50,7 +50,7 @@ describe("routing and sign-in", () => {
   const signedOut = (c: ApiCall) =>
     c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined;
 
-  it.each(["/", "/extractions", "/search", "/keys", "/operations", `/extractions/${JOB_ID}`, "/login", "/no-such-page"])(
+  it.each(["/", "/demo-analytics", "/websites/x/visitors", "/extractions", "/search", "/keys", "/operations", `/extractions/${JOB_ID}`, "/login", "/no-such-page"])(
     "shows only the sign-in form at %s until signed in",
     async (path) => {
       const { calls } = mockApi(signedOut);
@@ -63,7 +63,7 @@ describe("routing and sign-in", () => {
     },
   );
 
-  it("opens the analytics dashboard after one sign-in, and closes it on sign-out", async () => {
+  it("opens the websites after one sign-in, and closes them on sign-out", async () => {
     const user = userEvent.setup();
     let session = false;
     mockApi((c) => {
@@ -78,21 +78,21 @@ describe("routing and sign-in", () => {
     await user.type(await screen.findByLabelText("Email"), "ada@example.com");
     await user.type(screen.getByLabelText("Password"), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Real-time event analytics")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Add a website" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
     expect(screen.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.queryByText("Real-time event analytics")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add a website" })).toBeNull();
   });
 
   it("returns to sign-in when the session ends while analytics is open", async () => {
     mockApi((c) =>
-      c.path === "/v1/auth/me" ? { body: ME }
+      c.path === "/v1/auth/me" ? { body: { ...ME, role: "admin" } }
         : c.path.startsWith("/metrics/") ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } }
           : undefined,
     );
-    renderAt("/");
+    renderAt("/demo-analytics");
     expect(await screen.findByText("Your session ended. Sign in again to continue.")).toBeInTheDocument();
   });
 

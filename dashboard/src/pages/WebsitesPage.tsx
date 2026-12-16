@@ -6,7 +6,7 @@ import { DataTable } from "../components/DataTable";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
-import { formatCount, formatDateTime } from "../lib/format";
+import { formatAgo, formatCount, formatDateTime } from "../lib/format";
 import { Link, useRouter } from "../lib/router";
 import { urlProblem } from "../lib/urls";
 
@@ -23,20 +23,20 @@ export function WebsitesPage() {
     <main className="grid">
       {location.search.get("deleted") === "1" ? (
         <div className="span-12 notice" role="status">
-          The website and its reports were deleted.
+          The website, its reports and its visitor statistics were deleted.
         </div>
       ) : null}
       <div className="span-12">
         <Card
           title="Add a website"
-          subtitle="A report reads the pages of one website and checks links, search, accessibility, mobile and security basics"
+          subtitle="A report checks its pages: links, search, accessibility, mobile and security basics. With one line of code StreamScale also counts its visitors."
           id="site-add"
         >
           <AddSite />
         </Card>
       </div>
       <div className="span-12">
-        <Card title="Your websites" subtitle="With the latest report of each" id="sites">
+        <Card title="Your websites" subtitle="With the latest report and visit of each" id="sites">
           {state.loading ? (
             <LoadingState height={160} label="Loading websites" />
           ) : state.error && !state.data ? (
@@ -65,6 +65,15 @@ export function WebsitesPage() {
                   header: "Latest report",
                   render: (s) =>
                     s.latest_report ? <ReportStatusBadge report={s.latest_report} /> : <span className="muted">none yet</span>,
+                },
+                {
+                  key: "visitors",
+                  header: "Last visit",
+                  render: (s) => (
+                    <Link to={`/websites/${s.site_id}/visitors`} aria-label={`Visitors of ${s.name}`}>
+                      {s.last_visit_at ? formatAgo(new Date(s.last_visit_at)) : "Set up"}
+                    </Link>
+                  ),
                 },
                 { key: "date", header: "Started", render: (s) => (s.latest_report ? formatDateTime(s.latest_report.created_at) : "—") },
                 { key: "pages", header: "Pages checked", numeric: true, render: (s) => formatCount(summary(s)?.checked_pages) },

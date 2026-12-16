@@ -153,6 +153,57 @@ groups:
           description: "Their steps have kept failing for 10 minutes; a report that is stuck ends at its time limit with what it has read."
           runbook: "docs/phase-11.md#sitereportsfailing"
 
+      # Phase 14: visits of websites.
+      - alert: VisitsLost
+        expr: sum(increase(streamscale_collector_visits_lost_total[15m])) + sum(increase(streamscale_collector_requests_total{outcome="queue_full"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Visits of websites are being lost"
+          description: "The collector cannot pass them to Kafka; it keeps up to 20,000 for a minute. Lost visits cannot be recovered."
+          runbook: "docs/phase-11.md#visitslost"
+
+      - alert: VisitsWaiting
+        expr: max(streamscale_site_visits_waiting) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Visits of websites are not being stored"
+          description: "PostgreSQL does not take them. They wait in Kafka and are stored when it is back, at most 3 days later."
+          runbook: "docs/phase-11.md#visitswaiting"
+
+      - alert: VisitsFlood
+        expr: sum(rate(streamscale_collector_requests_total{outcome=~"address_limited|site_limited"}[5m])) > 20
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The collector refuses {{ $value | humanize }} visits a second"
+          description: "Somebody sends more visits than the limits allow. Sign-in and the dashboard are kept apart from it."
+          runbook: "docs/phase-11.md#visitsflood"
+
+      - alert: VisitsRefused
+        expr: sum(increase(streamscale_site_visits_total{outcome=~"failed|malformed"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Visits went to site.events.dlq"
+          runbook: "docs/phase-11.md#visitsrefused"
+
+      - alert: VisitTotalsFailing
+        expr: sum(increase(streamscale_site_totals_runs_total{outcome="error"}[15m])) > 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Daily totals of websites are not computed"
+          description: "Periods over 7 days stop advancing. Single visits are only deleted once their day is computed."
+          runbook: "docs/phase-11.md#visittotalsfailing"
+
+      - alert: CountryDatabaseOld
+        expr: max(time() - (streamscale_collector_country_db_built_seconds > 0)) > 45 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The country database is {{ $value | humanizeDuration }} old"
+          runbook: "docs/phase-11.md#countrydatabaseold"
+
       - alert: ApiErrorRateHigh
         expr: |
           sum(rate(streamscale_http_requests_total{code=~"5.."}[10m])) / sum(rate(streamscale_http_requests_total[10m])) > 0.05

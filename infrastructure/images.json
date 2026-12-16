@@ -2,6 +2,7 @@
   {"name": "event-generator", "context": ".", "dockerfile": "event-generator/Dockerfile", "target": ""},
   {"name": "stream-processor", "context": ".", "dockerfile": "stream-processor/Dockerfile", "target": ""},
   {"name": "analytics-api", "context": ".", "dockerfile": "analytics-api/Dockerfile", "target": ""},
+  {"name": "collector", "context": ".", "dockerfile": "collector/Dockerfile", "target": ""},
   {"name": "egress-proxy", "context": ".", "dockerfile": "egress-proxy/Dockerfile", "target": ""},
   {"name": "dashboard", "context": "dashboard", "dockerfile": "dashboard/Dockerfile", "target": ""},
   {"name": "extraction-worker", "context": ".", "dockerfile": "extraction-worker/Dockerfile", "target": "runtime"},

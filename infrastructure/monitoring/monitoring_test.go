@@ -131,8 +131,8 @@ type panel struct {
 func TestDashboards(t *testing.T) {
 	src := sourceText(t)
 	files, err := filepath.Glob("grafana/dashboards/*.json")
-	if err != nil || len(files) != 8 {
-		t.Fatalf("want 8 dashboards, got %d (%v)", len(files), err)
+	if err != nil || len(files) != 9 {
+		t.Fatalf("want 9 dashboards, got %d (%v)", len(files), err)
 	}
 	uids := map[string]string{}
 	used := map[string]bool{}
@@ -188,7 +188,7 @@ func TestDashboards(t *testing.T) {
 	// The dashboards cover both pipelines and every dependency.
 	for _, must := range []string{"streamscale_events_processed_total", "streamscale_extraction_attempts_total",
 		"streamscale_extraction_duration_seconds_bucket", "kafka_consumergroup_lag", "pg_stat_activity_count",
-		"redis_up", "streamscale_dead_letters", "process_resident_memory_bytes", "streamscale_render_total"} {
+		"redis_up", "streamscale_dead_letters", "process_resident_memory_bytes", "streamscale_render_total", "streamscale_collector_requests_total"} {
 		if !used[must] {
 			t.Errorf("no dashboard shows %s", must)
 		}
@@ -245,7 +245,7 @@ func TestAlertRules(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"AnalyticsWindowsFailing", "ApiErrorRateHigh", "BrowserFailuresHigh", "DatabaseConnectionsExhausted", "DatabasePoolSaturated", "DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "EventsWaitingForDatabase", "ExtractionFailureRateHigh", "ExtractionRetryRateHigh", "ExtractionWorkerRetrying", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit", "RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting", "SiteReportsFailing"}
+	want := []string{"AnalyticsWindowsFailing", "ApiErrorRateHigh", "BrowserFailuresHigh", "CountryDatabaseOld", "DatabaseConnectionsExhausted", "DatabasePoolSaturated", "DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "EventsWaitingForDatabase", "ExtractionFailureRateHigh", "ExtractionRetryRateHigh", "ExtractionWorkerRetrying", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit", "RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting", "SiteReportsFailing", "VisitTotalsFailing", "VisitsFlood", "VisitsLost", "VisitsRefused", "VisitsWaiting"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("alerts %v", names)
 	}

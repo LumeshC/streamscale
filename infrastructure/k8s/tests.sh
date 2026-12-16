@@ -7,12 +7,14 @@
 #   infrastructure/k8s/tests.sh failure [NAME...] kafka postgres redis objectstore kill-worker
 #                                                 kill-processor kill-renderer network duplicates
 #                                                 kill-mid-job network-established (default: all)
+#   infrastructure/k8s/tests.sh visits [NAME...] fastest steady flood flood-keys kafka postgres processor
+#                                                 rollout kill privacy (Phase 14; default: all)
 #   infrastructure/k8s/tests.sh smoke            everything once, in minutes (CI runs it on a temporary cluster):
-#                                                 events, extraction, network policies, a deploy that changes
+#                                                 events, visits, extraction, network policies, a deploy that changes
 #                                                 nothing, backup, and a failed and repeated restore
 #
 # Results: one JSON object per test, appended to docs/benchmarks/phase-12-load.jsonl or
-# phase-12-failure.jsonl (override with RESULTS=...). Each line holds the measured values, the
+# phase-12-failure.jsonl, for visits phase-14-visits.jsonl (override with RESULTS=...). Each line holds the measured values, the
 # environment and the resources used; nothing is estimated. The event generator is stopped while
 # the tests run and started again at the end; autoscaling is pinned where a test needs fixed copies.
 set -euo pipefail
@@ -141,6 +143,7 @@ cleanup() {
 	log "restoring: autoscaling, renderer copies, event generator"
 	for so in ss-stream-processor ss-extraction-pages ss-extraction-documents; do pin "$so" -; done
 	[ -n "${RENDER_MIN:-}" ] && renderers - || true
+	[ -n "${COLLECT_MIN:-}" ] && collectors - || true
 	generator 1
 	[ -z "${CUT:-}" ] || restore_established || true
 	[ -n "${SAMPLER:-}" ] && kill "$SAMPLER" 2>/dev/null || true
@@ -170,18 +173,23 @@ EOF
 # ---- setup ----
 
 setup() {
+	# The load test reads the demo analytics, which are for admins since Phase 14.3. A user from before is replaced.
+	if k get secret streamscale-loadtest >/dev/null 2>&1 && [ -z "$(k get secret -l streamscale.io/role=admin -o name)" ]; then
+		k exec deploy/ss-analytics-api -- streamscale-admin delete-user --email loadtest@example.com --yes >/dev/null
+		k delete secret streamscale-loadtest >/dev/null
+	fi
 	if k get secret streamscale-loadtest >/dev/null 2>&1; then
 		log "test user already set up"
 	else
 		local email=loadtest@example.com pw
 		pw=$(openssl rand -hex 16)
-		printf '%s' "$pw" | k exec -i deploy/ss-analytics-api -- streamscale-admin create-user --email "$email" --role user >/dev/null
+		printf '%s' "$pw" | k exec -i deploy/ss-analytics-api -- streamscale-admin create-user --email "$email" --role admin >/dev/null
 		k create secret generic streamscale-loadtest --from-literal=email="$email" --from-file=password=<(printf '%s' "$pw") >/dev/null
-		k label secret streamscale-loadtest streamscale.io/local-only=true >/dev/null
+		k label secret streamscale-loadtest streamscale.io/local-only=true streamscale.io/role=admin >/dev/null
 		unset pw
 		log "created $email; password stored only in Secret streamscale-loadtest"
 	fi
-	k rollout restart deploy/ss-loadtest >/dev/null
+	k rollout restart deploy/ss-loadtest >/dev/null # reads the Secret
 	k rollout status deploy/ss-loadtest --timeout=120s >/dev/null
 	k rollout status deploy/ss-fixtures --timeout=120s >/dev/null
 }
@@ -438,6 +446,195 @@ failure() {
 	esac
 }
 
+# ---- visits of websites (Phase 14.4) ----
+# Made-up websites of the load test user. What the visitors' side was told (the collector answers 204 to
+# everything), what the collector counted, what is stored, the daily totals and the API's numbers are compared.
+
+collectors() { # fix the collector's copies (HPA), or restore the chart's values
+	local lo=$1 hi=$1 i
+	if [ "$1" = - ]; then lo=$COLLECT_MIN hi=$COLLECT_MAX; fi
+	k patch hpa ss-collector --type merge -p "{\"spec\":{\"minReplicas\":$lo,\"maxReplicas\":$hi}}" >/dev/null
+	[ "$1" = - ] || for i in $(seq 150); do
+		[ "$(k get deploy ss-collector -o jsonpath='{.status.readyReplicas}/{.status.replicas}')" = "$1/$1" ] && break
+		sleep 2
+	done
+}
+collector_counts() { # JSON: per pod, its counters and its largest memory use so far (cgroup)
+	local p
+	for p in $(k get pods -l app.kubernetes.io/component=collector --field-selector=status.phase=Running -o name); do
+		echo "pod $p"
+		k exec "$p" -- sh -c 'wget -qO- http://127.0.0.1:8085/metrics; echo "memory_peak $(cat /sys/fs/cgroup/memory.peak)"' || true
+	done | python3 -c '
+import json, re, sys
+pods, cur = {}, None
+for line in sys.stdin:
+    if line.startswith("pod "): cur = pods.setdefault(line.split()[1], {}); continue
+    m = re.match(r"streamscale_collector_(?:requests_total\{.*outcome=\"(\w+)\".*\}|(visits_\w+)_total(?:\{.*\})?) (\S+)", line)
+    if m: cur[m[1] or m[2]] = int(float(m[3]))
+    elif line.startswith("memory_peak "): cur["memory_peak"] = int(line.split()[1])
+    elif line.startswith("process_cpu_seconds_total"): cur["cpu_s"] = float(line.split()[-1])
+print(json.dumps(pods))'
+}
+collector_change() { # two files of collector_counts: what happened in between
+	python3 - "$1" "$2" <<'EOF'
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:])
+out = {}
+for pod, c in b.items():
+    for k, v in c.items():
+        if k != "memory_peak": out[k] = round(out.get(k, 0) + v - a.get(pod, {}).get(k, 0), 2)
+out["memory_peak_mib"] = [round(c.get("memory_peak", 0) / 2**20) for c in b.values()]
+out["copies_gone"] = len(a.keys() - b.keys())
+print(json.dumps(out))
+EOF
+}
+field() { python3 -c 'import json,sys;print(json.loads(open(sys.argv[1]).read().strip().splitlines()[-1])[sys.argv[2]])' "$1" "$2" 2>/dev/null || echo -1; }
+
+# Sends visits and does something meanwhile; then everything must add up.
+visits_run() { # name, copies, what to do 10 s after the start ("true": nothing), loadtest arguments...
+	local name=$1 copies=$2 meanwhile=$3 run; shift 3
+	run=v$(date +%s)
+	log "visits: $name"
+	collectors "$copies"
+	echo null >"$TMP/extra"
+	sample_start
+	collector_counts >"$TMP/c0"
+	lt visits -run "$run" "$@" >"$TMP/vs" 2>"$TMP/vs.err" &
+	local sender=$!
+	sleep 10
+	eval "$meanwhile"
+	wait "$sender" || cat "$TMP/vs.err" >&2
+	sleep 3
+	collector_counts >"$TMP/c1"
+	collector_change "$TMP/c0" "$TMP/c1" >"$TMP/cc"
+}
+visits_end() { # name, expected visits (-1: unknown), visitors (-1: unknown), Python condition on s(ent), c(ollector), d(one), x(tra)
+	local pass
+	lt visits-stored -run "$(field "$TMP/vs" run)" -expect "$2" -visitors "$3" >"$TMP/vd" 2>"$TMP/vd.err" || cat "$TMP/vd.err" >&2
+	sample_stop >"$TMP/res"
+	pass=$(python3 - "$4" "$TMP/vs" "$TMP/cc" "$TMP/vd" "$TMP/extra" <<'EOF' || echo false
+import json, sys
+s, c, d, x = (json.loads(open(p).read().strip().splitlines()[-1]) for p in sys.argv[2:])
+print(str(bool(d["complete"] and eval(sys.argv[1]))).lower())
+EOF
+)
+	record "$RESULTS" test="visits-$1" pass="$pass" criterion="\"$4\"" sent=@"$TMP/vs" collector=@"$TMP/cc" stored=@"$TMP/vd" details=@"$TMP/extra" \
+		copies="$(k get deploy ss-collector -o jsonpath='{.status.readyReplicas}')" resources=@"$TMP/res" env="$ENVJSON"
+	psql "DELETE FROM sites WHERE host LIKE '%.load.test'" >/dev/null # with their visits and totals
+}
+nothing_lost='s["failed"] == 0 and c["accepted"] == s["answered"] and c["visits_lost"] == 0'
+
+visits() {
+	case $1 in
+	fastest) # as fast as one copy answers; what it accepts must arrive
+		visits_run fastest 1 true -sites 200 -duration 60s -concurrency 64
+		visits_end fastest "$(field "$TMP/cc" accepted)" -1 's["failed"] == 0 and c["visits_lost"] == 0' ;;
+	steady)
+		visits_run steady 1 true -sites 50 -duration 120s -rate 500
+		visits_end steady "$(field "$TMP/vs" answered)" "$(field "$TMP/vs" visitors)" "$nothing_lost" ;;
+	kafka) # shorter than the 60 s that the collector waits
+		visits_run kafka 1 'k scale statefulset/ss-kafka --replicas=0 >/dev/null; sleep 25; k scale statefulset/ss-kafka --replicas=1 >/dev/null; '"$(ready_sts ss-kafka)" \
+			-sites 20 -duration 120s -rate 200
+		visits_end kafka "$(field "$TMP/vs" answered)" "$(field "$TMP/vs" visitors)" "$nothing_lost" ;;
+	postgres) # 5 minutes (acceptance criterion 2)
+		visits_run postgres 2 'k scale statefulset/ss-postgres --replicas=0 >/dev/null; sleep 300; k scale statefulset/ss-postgres --replicas=1 >/dev/null; '"$(ready_sts ss-postgres)" \
+			-sites 20 -duration 360s -rate 100
+		visits_end postgres "$(field "$TMP/vs" answered)" "$(field "$TMP/vs" visitors)" "$nothing_lost" ;;
+	processor) # killed twice without warning: repeated deliveries
+		visits_run processor 2 'for _ in 1 2; do k delete pod -l app.kubernetes.io/component=stream-processor --grace-period=0 --force >/dev/null 2>&1; sleep 15; done' \
+			-sites 20 -duration 60s -rate 500
+		visits_end processor "$(field "$TMP/vs" answered)" "$(field "$TMP/vs" visitors)" "$nothing_lost" ;;
+	rollout) # four new versions of the collector while visits arrive (the old copies' counters go with them)
+		visits_run rollout 2 'for _ in 1 2 3 4; do k rollout restart deploy/ss-collector >/dev/null; k rollout status deploy/ss-collector --timeout=300s >/dev/null; sleep 12; done' \
+			-sites 20 -duration 180s -rate 500
+		visits_end rollout "$(field "$TMP/vs" answered)" "$(field "$TMP/vs" visitors)" 's["failed"] == 0' ;;
+	kill) # one of two copies killed without warning: what it had not passed on is lost, at most 1 s of visits
+		visits_run kill 2 'k delete --grace-period=0 --force "$(k get pods -l app.kubernetes.io/component=collector -o name | head -1)" >/dev/null 2>&1' \
+			-sites 20 -duration 60s -rate 200
+		visits_end kill -1 -1 's["answered"] + s["failed"] - d["stored"] <= 200' ;;
+	flood) visits_flood flood ;;
+	flood-keys) visits_flood flood-keys -unknown-keys ;;
+	privacy) visits_privacy ;;
+	*) echo "unknown visits test $1" >&2; exit 2 ;;
+	esac
+}
+
+# Somebody floods the collector from 100,000 addresses, for one website or with made-up keys. Sign-in and the pages that a signed-in
+# user loads must stay fast, and another website's visits must still count.
+visits_flood() { # name, loadtest arguments
+	local name=$1; shift
+	local paths='/v1/sites,/v1/extractions,/metrics/overview,/metrics/events?interval=1m' other
+	log "visits: $name, first without it"
+	collectors "$COLLECT_MIN"
+	measure() { # file prefix
+		lt signin -n 30 >"$TMP/$1-signin" &
+		lt api -concurrency 4 -duration 45s -paths "$paths" >"$TMP/$1-api" || true
+		wait $!
+	}
+	measure calm
+	collectors -
+	other=other$(date +%s)
+	visits_run "$name" "$COLLECT_MIN" "collectors -; lt visits -run $other -sites 1 -addresses 50 -duration 60s -rate 5 -concurrency 2 >\"\$TMP/other\" & measure busy; wait \$!" \
+		-sites 1 -addresses 100000 -duration 90s -concurrency 128 "$@"
+	lt visits-stored -run "$other" >"$TMP/other-stored" || true
+	python3 - "$TMP" >"$TMP/extra" <<'EOF'
+import json, sys
+j = lambda n: json.loads(open(f"{sys.argv[1]}/{n}").read().strip().splitlines()[-1])
+out = {}
+for w in ("calm", "busy"):
+    api, sign = j(w + "-api"), j(w + "-signin")
+    out[w] = {"api_errors": api["errors"], "api_requests": api["requests"], "api_p95_ms": api["latency"]["p95_ms"], "api_p99_ms": api["latency"]["p99_ms"],
+              "signin_failed": sign["failed"], "signin_p50_ms": sign["latency"]["p50_ms"], "signin_p95_ms": sign["latency"]["p95_ms"]}
+o = j("other")
+out["other_website"] = {"answered": o["answered"], "failed": o["failed"], "stored": j("other-stored")["stored"]}
+print(json.dumps(out))
+EOF
+	# Fixed before the first run: no errors, pages under 100 ms and sign-in under 1 s for 95 of 100.
+	visits_end "$name" -1 -1 'x["busy"]["api_errors"] == 0 and x["busy"]["signin_failed"] == 0 and x["busy"]["api_p95_ms"] < 100 and x["busy"]["signin_p95_ms"] < 1000 and x["other_website"]["stored"] == x["other_website"]["answered"]'
+}
+
+# One visit with an address, cookie, browser string, page parameter and referring path that occur nowhere else.
+# Afterwards they are in no table, Kafka topic, Redis key or log of the cluster; the path is, so the search works.
+visits_privacy() {
+	local run key mark pods p found
+	log "visits: what is kept"
+	run=p$(date +%s); mark=mk$(openssl rand -hex 6)
+	lt visits -run "$run" -sites 1 -duration 1s -rate 5 >"$TMP/vs"
+	key=$(psql "SELECT tracking_key FROM sites WHERE host = 's0.$run.load.test'")
+	k exec deploy/ss-loadtest -- wget -qO- --header "X-Forwarded-For: 203.0.113.77" --header "Origin: https://s0.$run.load.test" \
+		--header "User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0 $mark-agent" \
+		--post-data "{\"k\":\"$key\",\"t\":\"pageview\",\"u\":\"https://s0.$run.load.test/$mark-path?email=$mark-param&utm_source=$mark-utm\",\"r\":\"search.example\",\"v\":\"c0c0c0c0feedfacec0c0c0c0feedface\",\"n\":1}" \
+		"http://ss-collector:8084/collect"
+	sleep 15
+	{
+		echo "== postgres"; k exec ss-postgres-0 -- pg_dump -U streamscale -d streamscale --data-only -t 'site*' -t 'auth*' -t 'dead_letters*'
+		echo "== kafka"; for p in site.events site.events.dlq events.dlq; do k exec ss-kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh \
+			--bootstrap-server 127.0.0.1:9092 --topic "$p" --from-beginning --timeout-ms 8000 2>/dev/null | grep -F "$run" || true; done
+		echo "== redis"; k exec deploy/ss-redis -- sh -c 'export REDISCLI_AUTH="$REDIS_PASSWORD"; redis-cli --scan | while read -r key; do echo "$key"; redis-cli dump "$key"; done'
+		echo "== logs"; for p in $(k get pods --field-selector=status.phase=Running -o name | grep -v loadtest); do k logs "$p" --all-containers --since=5m; done
+	} >"$TMP/kept" 2>"$TMP/kept.err" || true
+	found=$(python3 - "$TMP/kept" "$mark" <<'EOF'
+import json, sys
+places, cur = {}, None
+for line in open(sys.argv[1], errors="replace"):
+    if line.startswith("== "): cur = places.setdefault(line[3:].strip(), []); continue
+    cur.append(line)
+m = sys.argv[2]
+marks = {"address": "203.0.113.77", "cookie": "c0c0c0c0feedface", "browser string": m + "-agent", "page parameter": m + "-param", "path": m + "-path", "utm_source": m + "-utm"}
+print(json.dumps({p: {"lines": len(t), **{n: sum(v in l for l in t) for n, v in marks.items()}} for p, t in places.items()}))
+EOF
+)
+	echo "$found" >"$TMP/extra"
+	record "$RESULTS" test=visits-privacy pass="$(python3 - "$TMP/extra" <<'EOF'
+import json, sys
+f = json.load(open(sys.argv[1]))
+ok = all(f[p]["lines"] > 0 for p in ("postgres", "kafka", "redis", "logs")) and f["postgres"]["path"] > 0 and f["kafka"]["path"] > 0
+print(str(ok and not any(f[p][n] for p in f for n in ("address", "cookie", "browser string", "page parameter"))).lower())
+EOF
+)" lines_with_the_mark=@"$TMP/extra" env="$ENVJSON"
+	psql "DELETE FROM sites WHERE host LIKE '%.load.test'" >/dev/null
+}
+
 # ---- smoke test ----
 
 step() { log "smoke: $*"; }
@@ -466,6 +663,11 @@ smoke() {
 	lt stored -run "$run" -expect 2000 -since "$t0" || smoke_fail "not every event was stored"
 	lt windows -from "$t0" -to "$(now)" || smoke_fail "windows differ from the stored events"
 
+	step "visits of websites: 20 a second through the collector are stored once and shown by the API"
+	lt visits -run "$run" -sites 3 -duration 10s -rate 20 >"$TMP/vs" || smoke_fail "visits"
+	[ "$(field "$TMP/vs" answered)" -ge 200 ] && [ "$(field "$TMP/vs" failed)" = 0 ] || smoke_fail "the collector did not answer"
+	lt visits-stored -run "$run" -expect "$(field "$TMP/vs" answered)" -visitors "$(field "$TMP/vs" visitors)" || smoke_fail "visits differ"
+
 	step "extraction: pages, a browser-rendered page, and a PDF (its worker starts from zero copies)"
 	lt extract -run "$run" -sources 10 -per-job 10 -render never || smoke_fail "pages"
 	lt extract -run "$run-js" -sources 1 -render always -url 'http://fixtures.test/fixtures/spa.html?lt=%s-%d' || smoke_fail "rendering"
@@ -483,6 +685,12 @@ for host, port, want in (("ss-kafka", 9092, True), ("ss-postgres", 5432, True), 
     print(host, port, "reachable" if ok else "blocked")
     if ok != want: bad.append(host)
 sys.exit(bool(bad))' || smoke_fail "network policies"
+	step "network policies: the public collector reaches Kafka and the egress proxy, nothing else"
+	k exec deploy/ss-collector -- sh -c '
+		for t in "ss-kafka 9092 yes" "ss-egress-proxy 3128 yes" "ss-postgres 5432 no" "ss-redis 6379 no" "ss-objectstore 7070 no" "ss-analytics-api 8082 no" "1.1.1.1 443 no"; do
+			set -- $t; if nc -z -w 5 "$1" "$2" 2>/dev/null; then got=yes; else got=no; fi
+			echo "$1 $2 reachable: $got"; [ "$got" = "$3" ] || bad=1
+		done; [ -z "$bad" ]' || smoke_fail "network policies of the collector"
 
 	step "a second deploy changes nothing"
 	deployed_state >"$TMP/before"
@@ -518,13 +726,16 @@ cmd=${1:-}; shift || true
 case $cmd in
 setup) setup; exit 0 ;;
 smoke) trap 'rm -rf "$TMP"' EXIT; setup; smoke; exit 0 ;;
-load | failure) ;;
-*) sed -n '2,18p' "$0"; exit 2 ;;
+load | failure | visits) ;;
+*) sed -n '2,20p' "$0"; exit 2 ;;
 esac
 k get secret streamscale-loadtest >/dev/null 2>&1 || setup
-RESULTS=${RESULTS:-$ROOT/docs/benchmarks/phase-12-$cmd.jsonl}
+[ "$cmd" = visits ] && phase=14 || phase=12
+RESULTS=${RESULTS:-$ROOT/docs/benchmarks/phase-$phase-$cmd.jsonl}
 RENDER_MIN=$(kr get hpa ss-extraction-renderer -o jsonpath='{.spec.minReplicas}')
 RENDER_MAX=$(kr get hpa ss-extraction-renderer -o jsonpath='{.spec.maxReplicas}')
+COLLECT_MIN=$(k get hpa ss-collector -o jsonpath='{.spec.minReplicas}')
+COLLECT_MAX=$(k get hpa ss-collector -o jsonpath='{.spec.maxReplicas}')
 trap cleanup EXIT
 ENVJSON=$(environment)
 generator 0
@@ -532,6 +743,9 @@ wait_replicas deploy/ss-event-generator 0 2>/dev/null || true
 if [ "$cmd" = load ]; then
 	[ $# -gt 0 ] || set -- events api extraction renderer
 	for t in "$@"; do "load_$t"; done
+elif [ "$cmd" = visits ]; then
+	[ $# -gt 0 ] || set -- fastest steady flood flood-keys kafka postgres processor rollout kill privacy
+	for t in "$@"; do visits "$t"; done
 else
 	[ $# -gt 0 ] || set -- kafka postgres redis objectstore kill-worker kill-processor kill-renderer network duplicates kill-mid-job network-established
 	for t in "$@"; do failure "$t"; done

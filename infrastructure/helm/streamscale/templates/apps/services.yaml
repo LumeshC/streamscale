@@ -10,6 +10,7 @@
   (dict "component" "extraction-pages" "port" 0 "pdb" 0)
   (dict "component" "extraction-documents" "port" 0 "pdb" 0)
 -}}
+{{- if $w.collector.enabled }}{{ $apps = append $apps (dict "component" "collector" "port" 8084 "pdb" 1) }}{{ end -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $apps = append $apps (dict "component" "intelligence-worker" "port" 8086 "pdb" 0) }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $apps = append $apps (dict "component" "event-generator" "port" 0 "pdb" 0) }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $apps = concat $apps (list (dict "component" "loadtest" "port" 0 "pdb" 0) (dict "component" "fixtures" "port" 0 "pdb" 0)) }}{{ end -}}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
 	"github.com/LumeshC/streamscale/pkg/obs"
+	"github.com/LumeshC/streamscale/pkg/visit"
 	procanalytics "github.com/LumeshC/streamscale/stream-processor/internal/analytics"
 	"github.com/LumeshC/streamscale/stream-processor/internal/config"
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
@@ -24,6 +27,7 @@ import (
 	"github.com/LumeshC/streamscale/stream-processor/internal/retention"
 	"github.com/LumeshC/streamscale/stream-processor/internal/retry"
 	"github.com/LumeshC/streamscale/stream-processor/internal/store"
+	"github.com/LumeshC/streamscale/stream-processor/internal/visits"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,8 +76,10 @@ func main() {
 	}
 
 	topics := map[string]int{
-		cfg.Topic:    cfg.Partitions,
-		cfg.DLQTopic: cfg.DLQPartitions,
+		cfg.Topic:          cfg.Partitions,
+		cfg.DLQTopic:       cfg.DLQPartitions,
+		cfg.VisitsTopic:    visit.Partitions,
+		cfg.VisitsDLQTopic: visit.Partitions,
 	}
 	if err := ktopic.EnsureMany(ctx, cfg.Brokers, topics, log); err != nil {
 		log.Error("kafka topics", "err", err)
@@ -161,6 +167,22 @@ func main() {
 		cleaner.Run(ctx)
 	}()
 
+	// Phase 14: visits of websites. Apart from the events: neither waits for the other.
+	visitMetrics := visits.NewMetrics(reg)
+	visitStore := &visits.Store{Pool: pool, Days: cfg.VisitsDays, Months: cfg.VisitsMonths}
+	visitReader := visits.NewReader(cfg.Brokers, cfg.VisitsTopic, cfg.VisitsGroupID)
+	visitDLQ := dlq.New(cfg.Brokers, cfg.VisitsDLQTopic, log)
+	var visitsDone sync.WaitGroup
+	visitsDone.Go(func() {
+		visits.NewConsumer(visitReader, visitStore, visitDLQ, visitMetrics, log).Run(ctx)
+		_ = visitReader.Close()
+		_ = visitDLQ.Close()
+	})
+	visitsDone.Go(func() {
+		(&visits.Keeper{Store: visitStore, Metrics: visitMetrics, Log: log, Interval: 5 * time.Second,
+			CleanupEvery: time.Hour}).Run(ctx)
+	})
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- proc.Run(ctx)
@@ -181,6 +203,7 @@ func main() {
 	stop()
 	<-cleanerDone // both release their connections before the pool closes
 	<-closerDone
+	visitsDone.Wait()
 	log.Info("shutdown complete")
 }
 
@@ -188,6 +211,9 @@ func connectDB(ctx context.Context, url string, tracer *obs.QueryTracer, log *sl
 	pcfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
+	}
+	if !strings.Contains(url, "pool_max_conns") {
+		pcfg.MaxConns = max(pcfg.MaxConns, 8) // events, windows, retention, visits, their totals, health
 	}
 	obs.InstrumentPool(pcfg, tracer)
 	var last error

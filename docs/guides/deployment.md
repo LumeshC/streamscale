@@ -84,6 +84,41 @@ template, so they run again only when they change.
 4. Turn on backups: `backup.enabled: true`, with a `storageClass` whose volumes are snapshotted or
    replicated, and copy the backups off the cluster ([backup guide](backup.md)).
 
+### Visitor tracking
+
+Off until you turn it on, because it is open to everyone. Website owners then get the line for their pages
+([guide for them](visitor-tracking.md)).
+
+1. Choose a host name of its own, for example `stats.example.com`, and create its certificate as a TLS Secret.
+2. In your values file:
+
+   ```yaml
+   ingress:
+     collectorHost: stats.example.com
+     collectorTlsSecret: streamscale-collector-tls
+   workloads:
+     collector:
+       enabled: true
+       trustedProxies: [10.1.0.0/16]   # addresses of the ingress controller's pods
+   ```
+3. Check that the ingress controller passes the visitor's address on in `X-Forwarded-For`. Behind another load balancer, add
+   that one to `trustedProxies`, and let the controller trust it. Otherwise all visitors share one address, one
+   limit and one country. Do not list addresses that others can send from: they could then invent addresses.
+4. Turn off the access log for this host, or tell the website owners about it: it contains IP addresses.
+5. Open `https://stats.example.com/s.js`, then connect a website and look for the first visit.
+
+- The ingress passes on `/s.js` and `/collect` only. The collector can reach Kafka and the egress proxy, nothing
+  else: of `networkPolicy.externalBackends` it gets only the ports named in `kafka.brokers`.
+- Each copy downloads the country database once a month from `download.db-ip.com` through the egress proxy. Without it
+  countries are unknown and everything else works. `countryDbUrl: ""` turns it off.
+- The limits (`addressRps`, `siteRps`) are per copy. The CPU limit keeps a flood away from the other services.
+
+On the local test cluster it is on. To try it, forward its port:
+
+```bash
+kubectl --context colima-streamscale-k8s -n streamscale port-forward svc/ss-collector 8084
+```
+
 ### Deploying a version
 
 `release.yml` publishes signed images from `main` as `0.12.<run>`. Run **deploy** (GitHub → Actions →
@@ -105,7 +140,7 @@ helm upgrade --install ss infrastructure/helm/streamscale -n streamscale \
 
 The guard (`ss.guard`) stops a production render that uses the built-in infrastructure, images
 without digests, an insecure session cookie, the event generator, a missing TLS secret, the testing
-features, or development credentials.
+features, development credentials, or a collector without its own host, TLS secret and trusted proxies.
 
 ### Rolling back
 
@@ -119,6 +154,8 @@ indexes), so an older version runs on a newer schema; a migration that is not is
 phase document. If data itself must go back, restore a backup ([backup guide](backup.md#restoring)).
 
 ### Capacity, measured
+
+Visits of websites: at least 42,500 a second by one collector ([results](../benchmarks/phase-14-visits.md)).
 
 On the 4-CPU local cluster ([load results](../benchmarks/phase-12-load.md)): 1,885 events/s stored by
 one processor and 3,921/s by three; the API at about 5,500 requests/s with p99 under 5 ms; 24 pages/s

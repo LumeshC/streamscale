@@ -324,6 +324,8 @@ type Settings struct {
 	DefaultPages int           // pages per report unless the request says otherwise
 	MaxPages     int           // the most a request may ask for
 	Timeout      time.Duration // a report ends after this long with what it has
+	CollectorURL string        // public address of the visit collector (Phase 14); empty: none
+	VisitDays    int           // single visits are kept this many days, today included
 }
 
 // Fixed limits per user and website.

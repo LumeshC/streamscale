@@ -36,6 +36,7 @@ const running = (id: string) =>
 const site = (latest: Report | null): Site => ({
   site_id: SITE, url: "https://shop.example/", host: "shop.example", name: "Shop", created_at: "2026-12-16T09:00:00Z",
   latest_report: latest, page_limit: { default: 100, max: 500 },
+  tracking: true, time_zone: "UTC", last_visit_at: null,
 });
 
 /** The API of one website; `extra` answers first. */
@@ -254,6 +255,6 @@ describe("website page", () => {
     await user.click(screen.getByRole("button", { name: "Delete website" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(screen.getByRole("button", { name: "Delete permanently" }));
-    expect(await screen.findByText("The website and its reports were deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("The website, its reports and its visitor statistics were deleted.")).toBeInTheDocument();
   });
 });

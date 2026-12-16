@@ -19,6 +19,8 @@ scrape_configs:
     static_configs: [{ targets: ["event-generator:8080"] }]
   - job_name: analytics-api
     static_configs: [{ targets: ["analytics-api:8092"] }]
+  - job_name: collector
+    static_configs: [{ targets: ["collector:8085"] }]
   - job_name: egress-proxy
     static_configs: [{ targets: ["egress-proxy:8083"] }]
   - job_name: extraction-worker

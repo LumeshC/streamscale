@@ -18,13 +18,16 @@ export interface TimeSeriesChartProps {
   series: TSeries[];
   yTick: (v: number) => string;
   seconds?: boolean;
+  /** Label of a point in time; default: the time of day. */
+  xLabel?: (t: number) => string;
   height?: number;
   ariaLabel: string;
 }
 
 /** Line/area chart over time: 2px lines, hairline grid, crosshair tooltip. */
-export function TimeSeriesChart({ data, series, yTick, seconds, height = 240, ariaLabel }: TimeSeriesChartProps) {
-  const Tip = makeTooltip(series, (x) => formatTime(new Date(x).toISOString(), seconds));
+export function TimeSeriesChart({ data, series, yTick, seconds, xLabel, height = 240, ariaLabel }: TimeSeriesChartProps) {
+  const label = xLabel ?? ((x: number) => formatTime(new Date(x).toISOString(), seconds));
+  const Tip = makeTooltip(series, label);
   const rows = fillGaps(data, series.map((s) => s.key));
   // A point with no neighbours draws no line segment; mark it with a dot
   // (r=4, surface ring) so isolated data stays visible.
@@ -50,7 +53,7 @@ export function TimeSeriesChart({ data, series, yTick, seconds, height = 240, ar
               type="number"
               scale="time"
               domain={["dataMin", "dataMax"]}
-              tickFormatter={(v) => formatTime(new Date(v).toISOString(), seconds)}
+              tickFormatter={label}
               stroke="var(--axis)"
               tickLine={false}
               minTickGap={40}

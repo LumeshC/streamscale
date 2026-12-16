@@ -367,3 +367,109 @@ tests:
               summary: "Website reports are not making progress"
               description: "Their steps have kept failing for 10 minutes; a report that is stuck ends at its time limit with what it has read."
               runbook: "docs/phase-11.md#sitereportsfailing"
+
+  - name: visits of websites
+    interval: 1m
+    input_series:
+      - series: 'streamscale_collector_visits_lost_total{job="collector"}'
+        values: "0x30 5x40"
+      - series: 'streamscale_collector_requests_total{job="collector", outcome="queue_full"}'
+        values: "0x70"
+      - series: 'streamscale_collector_requests_total{job="collector", outcome="address_limited"}'
+        values: "0+900x70"
+      - series: 'streamscale_site_visits_waiting{job="stream-processor", instance="a"}'
+        values: "0x10 1x2 0x17 1x40"
+      - series: 'streamscale_site_visits_waiting{job="stream-processor", instance="b"}'
+        values: "0x70"
+      - series: 'streamscale_site_visits_total{job="stream-processor", outcome="unknown_key"}'
+        values: "0+50x70"
+      - series: 'streamscale_site_visits_total{job="stream-processor", outcome="failed"}'
+        values: "0x30 1x40"
+      - series: 'streamscale_site_totals_runs_total{job="stream-processor", outcome="error"}'
+        values: "0x10 1x19 1+2x40"
+    alert_rule_test:
+      - eval_time: 28m
+        alertname: VisitsLost
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: VisitsWaiting
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: VisitsRefused
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: VisitTotalsFailing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: VisitsLost
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+                  summary: "Visits of websites are being lost"
+                  description: "The collector cannot pass them to Kafka; it keeps up to 20,000 for a minute. Lost visits cannot be recovered."
+                  runbook: "docs/phase-11.md#visitslost"
+      - eval_time: 60m
+        alertname: VisitsLost
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: VisitsWaiting
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+                  summary: "Visits of websites are not being stored"
+                  description: "PostgreSQL does not take them. They wait in Kafka and are stored when it is back, at most 3 days later."
+                  runbook: "docs/phase-11.md#visitswaiting"
+      - eval_time: 35m
+        alertname: VisitsRefused
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+                  summary: "Visits went to site.events.dlq"
+                  runbook: "docs/phase-11.md#visitsrefused"
+      - eval_time: 50m
+        alertname: VisitTotalsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+                  summary: "Daily totals of websites are not computed"
+                  description: "Periods over 7 days stop advancing. Single visits are only deleted once their day is computed."
+                  runbook: "docs/phase-11.md#visittotalsfailing"
+
+  - name: flood of visits
+    interval: 1m
+    input_series:
+      - series: 'streamscale_collector_requests_total{job="collector", outcome="address_limited"}'
+        values: "0+900x20 18000+1800x30"
+      - series: 'streamscale_collector_requests_total{job="collector", outcome="site_limited"}'
+        values: "0x20 0+600x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: VisitsFlood
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: VisitsFlood
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The collector refuses 40 visits a second"
+              description: "Somebody sends more visits than the limits allow. Sign-in and the dashboard are kept apart from it."
+              runbook: "docs/phase-11.md#visitsflood"
+
+  - name: old country database # times are seconds since 1970, as in these tests
+    interval: 5m
+    input_series:
+      - series: 'streamscale_collector_country_db_built_seconds{job="collector", instance="none"}'
+        values: "0x14000"
+      - series: 'streamscale_collector_country_db_built_seconds{job="collector", instance="a"}'
+        values: "3600x14000"
+    alert_rule_test:
+      - eval_time: 44d
+        alertname: CountryDatabaseOld
+        exp_alerts: []
+      - eval_time: 1106h
+        alertname: CountryDatabaseOld
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+                  summary: "The country database is 46d 1h 0m 0s old"
+                  runbook: "docs/phase-11.md#countrydatabaseold"

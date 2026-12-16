@@ -65,3 +65,19 @@ func TestMigrateOnly(t *testing.T) {
 		t.Fatalf("MIGRATE_ONLY=true: %v %v", c.MigrateOnly, err)
 	}
 }
+
+func TestSiteVisitSettings(t *testing.T) {
+	for _, tc := range []struct {
+		days, months string
+		ok           bool
+	}{
+		{"", "", true}, {"3", "4", true}, {"2", "", false}, {"91", "", false}, {"7d", "", false}, {"", "3", false}, {"", "x", false},
+	} {
+		t.Setenv("SITE_VISITS_RETENTION_DAYS", tc.days)
+		t.Setenv("SITE_TOTALS_RETENTION_MONTHS", tc.months)
+		c, err := Load()
+		if (err == nil) != tc.ok || tc.days == "" && tc.months == "" && (c.VisitsDays != 7 || c.VisitsMonths != 13) {
+			t.Errorf("days=%q months=%q: %d, %d, %v", tc.days, tc.months, c.VisitsDays, c.VisitsMonths, err)
+		}
+	}
+}

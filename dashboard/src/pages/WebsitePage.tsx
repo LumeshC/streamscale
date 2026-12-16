@@ -15,6 +15,7 @@ import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { ExternalLink } from "../components/extraction/ResultView";
 import { errorText, findingText, linkedFrom, SEVERITY } from "../components/sites/findings";
+import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
@@ -22,7 +23,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { usePaged } from "../hooks/usePaged";
 import { backoffDelay, useResource } from "../hooks/useResource";
 import { formatBytes, formatCount, formatDateTime, formatMs, humanize } from "../lib/format";
-import { Link, useRouter } from "../lib/router";
+import { useRouter } from "../lib/router";
 
 const toApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(String(e), 0, "internal"));
 
@@ -59,6 +60,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
     <main className="grid">
       <div className="span-12">
         <BackLink />
+        <SiteTabs siteId={siteId} current="report" />
         <SiteCard
           site={site}
           reports={reports}
@@ -87,14 +89,6 @@ export function WebsitePage({ siteId }: { siteId: string }) {
         </div>
       )}
     </main>
-  );
-}
-
-function BackLink() {
-  return (
-    <p className="back">
-      <Link to="/websites">← All websites</Link>
-    </p>
   );
 }
 
@@ -197,7 +191,7 @@ function SiteCard({
       {confirming ? (
         <Confirm
           title={`Delete “${site.name}”?`}
-          body="The website is removed from StreamScale with all of its reports. This cannot be undone. The website itself is not touched."
+          body="The website is removed from StreamScale with all of its reports and visitor statistics. This cannot be undone. The website itself is not touched."
           confirmLabel="Delete permanently"
           busy={busy === "delete"}
           onConfirm={() => void remove()}

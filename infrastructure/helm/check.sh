@@ -22,7 +22,9 @@ cat >"$OUT/production.yaml" <<'EOF'
 kafka: {brokers: "kafka.example:9094"}
 redis: {addr: "redis.example:6379"}
 s3: {endpoint: "https://s3.example"}
-ingress: {host: "streamscale.example"}
+ingress: {host: "streamscale.example", collectorHost: "stats.example", collectorTlsSecret: "stats-tls"}
+workloads: {collector: {enabled: true, trustedProxies: ["10.1.0.0/16"]}}
+networkPolicy: {externalBackends: [{cidr: "10.9.0.0/16", ports: [5432, 9094, 6379, 443]}]}
 backup: {enabled: true}
 EOF
 i=0
@@ -54,6 +56,14 @@ while read -r image; do
 done <"$OUT/images"
 echo "chart-check: $(wc -l <"$OUT/images" | tr -d ' ') production images by digest"
 
+# The collector is open to everyone: it may open connections to Kafka, DNS (a rule for all) and the egress proxy, no more.
+policy=$(awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-collector\n/' "$OUT/production.out" | sed -n '/^  egress:/,$p')
+[ "$(grep -oE 'port: [0-9]+' <<<"$policy" | sort -u | tr '\n' ' ')" = "port: 3128 port: 9094 " ] || fail "the collector may reach more or less than Kafka and the egress proxy: $policy"
+grep -q 'component: egress-proxy' <<<"$policy" || fail "port 3128 of the collector's policy is not the egress proxy"
+deployment=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-collector\n/' "$OUT/production.out")
+grep -q KAFKA_BROKERS <<<"$deployment" || fail "no collector in the production render"
+if grep -E 'DATABASE|REDIS|S3_|API_KEYS' <<<"$deployment"; then fail "the collector has settings it must not know"; fi
+
 # The production guard and the digest script refuse what they should, with the expected message.
 refused() { # expected message, helm arguments...
 	local want=$1 got; shift
@@ -66,6 +76,9 @@ refused "config.cookieSecure" --set config.cookieSecure=false
 refused "event generator" --set workloads.eventGenerator.enabled=true
 refused "ingress.tlsSecret" --set ingress.tlsSecret=
 refused "test clusters only" --set testing.enabled=true
+refused "ingress.collectorHost and ingress.collectorTlsSecret" --set ingress.collectorTlsSecret=
+refused "must not be the dashboard" --set ingress.collectorHost=streamscale.example
+refused "workloads.collector.trustedProxies" --set workloads.collector.trustedProxies=null
 refused "kafka.brokers is required" --set kafka.brokers=
 refused "exceeds the partitions" --set workloads.streamProcessor.autoscaling.maxReplicas=99
 refused "production needs image.digests.analytics-api" --set image.digests.analytics-api=
