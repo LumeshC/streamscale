@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ..classify import Classification
+from ..clean import WARNING as CLEAN_WARNING
+from ..clean import clean
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
 
@@ -74,6 +76,26 @@ class ConnectorOutput:
 
     def warn(self, code: str, message: str) -> None:
         self.warnings.append({"code": code, "message": message})
+
+    def warn_cleaned(self) -> None:
+        if not any(w["code"] == CLEAN_WARNING[0] for w in self.warnings):
+            self.warn(*CLEAN_WARNING)
+
+    def make_storable(self) -> None:
+        """Replace what the database cannot hold in every extracted value (see clean.py)."""
+        changed = False
+        for name in ("title", "text", "structured_data", "metadata", "warnings"):
+            value, c = clean(getattr(self, name))
+            if c:
+                setattr(self, name, value)
+                changed = True
+        for i, ln in enumerate(self.links):
+            fields, c = clean((ln.url, ln.text, ln.rel, ln.kind))
+            if c:
+                self.links[i] = Link(*fields)
+                changed = True
+        if changed:
+            self.warn_cleaned()
 
 
 class Connector(Protocol):

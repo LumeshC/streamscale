@@ -14,6 +14,7 @@ import (
 
 	"github.com/LumeshC/streamscale/egress-proxy/internal/config"
 	"github.com/LumeshC/streamscale/egress-proxy/internal/proxy"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/logging"
 	"github.com/LumeshC/streamscale/pkg/obs"
@@ -22,6 +23,10 @@ import (
 
 func main() {
 	log := logging.New("egress-proxy")
+	if err := conn.Init(); err != nil { // Phase 12.1: TLS and login for Kafka and Redis
+		log.Error("connection settings", "err", err)
+		os.Exit(2)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("config", "err", err)
@@ -66,17 +71,19 @@ func main() {
 	}
 	local := &proxy.LocalLimiter{RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides}
 	var limiter proxy.Limiter = local
+	var slots *proxy.RedisSlots
 	healthOpts := []health.Option{health.WithRoutes(obs.Route(reg))}
 	if cfg.RedisEnabled {
-		rc := redis.NewClient(&redis.Options{
+		rc := redis.NewClient(conn.Redis(&redis.Options{
 			Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
 			DialTimeout: 500 * time.Millisecond, ReadTimeout: 200 * time.Millisecond,
 			WriteTimeout: 200 * time.Millisecond, PoolSize: 20, MaxRetries: 1,
-		})
+		}))
 		defer func() { _ = rc.Close() }()
 		rc.AddHook(redisMetrics.Hook())
 		limiter = &proxy.RedisLimiter{Client: rc, RPS: cfg.DomainRPS, Burst: cfg.DomainBurst, Overrides: overrides,
 			Local: local, Log: log}
+		slots = &proxy.RedisSlots{Client: rc, Log: log}
 		healthOpts = append(healthOpts, health.WithInfo("redis", func(c context.Context) error { return rc.Ping(c).Err() }))
 	}
 
@@ -91,7 +98,7 @@ func main() {
 		MaxBytes:       cfg.MaxBytes,
 		MaxConns:       cfg.MaxConns,
 		Concurrency: &proxy.Concurrency{Default: cfg.DomainConcurrency, Overrides: overrides,
-			Wait: cfg.DomainWait},
+			Wait: cfg.DomainWait, Shared: slots},
 		Metrics: metrics,
 	})
 	p := px

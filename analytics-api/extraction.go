@@ -13,6 +13,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
@@ -21,7 +22,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// setupExtraction wires the Phase 7 /v1/extractions routes. Nothing here may
+// setupExtraction wires the Phase 7 /v1/extractions routes and returns the sign-in check that
+// also guards the analytics routes. Nothing here may
 // stop the existing API from starting: Kafka, S3 and Redis are optional at
 // runtime (submissions queue as pending_dispatch; downloads return 503).
 // observability carries the Phase 11 metrics plumbing into the extraction setup.
@@ -32,19 +34,21 @@ type observability struct {
 }
 
 func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, ob observability) ([]httpx.MethodRoute,
-	func(*http.Request) bool, func(), error) {
+	func(http.HandlerFunc) http.HandlerFunc, func(*http.Request) bool, func(), error) {
 	ec := cfg.Extraction
-	if !ec.Enabled {
-		log.Info("extraction disabled (API_EXTRACTION_ENABLED=false)")
-		return nil, nil, func() {}, nil
-	}
 	envKeys, err := auth.ParseEnvKeys(ec.APIKeys)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
+	}
+	if !ec.Enabled {
+		// Accounts are part of these routes. Without them analytics stays closed to everyone but
+		// the service keys, rather than open to all.
+		log.Warn("extraction and accounts disabled (API_EXTRACTION_ENABLED=false); analytics needs a service key")
+		return nil, (&auth.Service{Env: envKeys}).Require, nil, func() {}, nil
 	}
 	ports, err := netguard.ParsePorts(ec.AllowedPorts)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	policy := netguard.Policy{AllowedPorts: ports, MaxURLLength: ec.MaxURLLength}
 
@@ -52,7 +56,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true, Tracer: ob.tracer,
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	store := extraction.NewPostgres(pool)
 	stops := []func(){pool.Close}
@@ -66,6 +70,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		stops = append(stops, func() { _ = kp.Close() })
 		topics := map[string]int{
 			ec.Topics.Jobs: ec.JobsPartitions, ec.Topics.Retry: ec.JobsPartitions,
+			ec.Topics.Documents: ec.JobsPartitions, ec.Topics.DocumentsRetry: ec.JobsPartitions,
 			ec.Topics.Completed: ec.EventPartitions, ec.Topics.Failed: ec.EventPartitions,
 			ec.Topics.Processed: ec.EventPartitions, ec.Topics.DLQ: ec.EventPartitions,
 			intelcontract.TopicRequests: ec.EventPartitions, intelcontract.TopicEvents: ec.EventPartitions,
@@ -84,7 +89,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	if ec.S3AccessKey != "" && ec.S3SecretKey != "" {
 		o, err := extraction.NewS3Objects(ec.S3Endpoint, ec.S3Region, ec.S3Bucket, ec.S3AccessKey, ec.S3SecretKey, ec.S3UseTLS, ec.S3PathStyle)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		objects = o
 	} else {
@@ -95,8 +100,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	local := &auth.MemoryThrottle{MaxFailures: cfg.Auth.LoginMaxFailures, Window: cfg.Auth.LoginWindow}
 	var throttle auth.Throttle = local
 	if cfg.RedisEnabled {
-		rc := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
-			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond})
+		rc := redis.NewClient(conn.Redis(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPass, DB: cfg.RedisDB,
+			DialTimeout: 500 * time.Millisecond, ReadTimeout: 300 * time.Millisecond, WriteTimeout: 300 * time.Millisecond}))
 		rc.AddHook(ob.redis.Hook())
 		stops = append(stops, func() { _ = rc.Close() })
 		limiter = &extraction.RedisSubmitLimiter{Client: rc, PerMinute: ec.SubmitPerMinute, Log: log}
@@ -117,7 +122,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 			Lifecycle: extraction.Lifecycle{RawDays: ec.RetentionRawDays, ResultsDays: ec.RetentionResultsDays,
 				VersionsKeep: ec.RetentionVersions, CleanupInterval: ec.CleanupInterval, Grace: ec.CleanupGrace},
 			StaleAfter: ec.StaleAfter,
-			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry, Completed: ec.Topics.Completed,
+			Topics: extraction.Topics{Jobs: ec.Topics.Jobs, Retry: ec.Topics.Retry,
+				Documents: ec.Topics.Documents, DocumentsRetry: ec.Topics.DocumentsRetry, Completed: ec.Topics.Completed,
 				Failed: ec.Topics.Failed, Processed: ec.Topics.Processed, DLQ: ec.Topics.DLQ},
 		},
 	}
@@ -168,7 +174,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	}
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	routes = append(routes, ai.Routes()...)
-	return routes, extraction.IsArtifactRequest, func() {
+	return routes, authSvc.Require, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
+	"github.com/segmentio/kafka-go"
 )
 
 // dropPublisher accepts messages and loses them (a Kafka outage after the dispatch commit).
@@ -130,6 +131,61 @@ func phase103Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			hs["source_id"]).Scan(&events)
 		if events != 1 {
 			t.Fatalf("replay events %d", events)
+		}
+	})
+
+	// 2026-12-15 review: a page PostgreSQL could not store was retried forever and blocked the
+	// jobs behind it.
+	t.Run("phase 10.3: unstorable pages do not block the queue", func(t *testing.T) {
+		gus := e.login(t, "gus@example.com")
+		tok := time.Now().UnixNano()
+		urls := []string{fmt.Sprintf("%s/unstorable/%d.json", fx, tok), fmt.Sprintf("%s/unstorable/%d.csv", fx, tok)}
+		for i := range 10 {
+			urls = append(urls, fmt.Sprintf("%s/fixtures/article.html?after=%d-%d", fx, tok, i))
+		}
+		code, job := gus.json(t, "POST", "/v1/extractions", map[string]any{"urls": urls})
+		if code != 202 {
+			t.Fatalf("submit %d %v", code, job)
+		}
+		done := gus.waitTerminal(t, job["job_id"].(string))
+		if done["status"] != "succeeded" {
+			t.Fatalf("job %v: %v", done["status"], done["sources"])
+		}
+		for _, s := range done["sources"].([]any) {
+			if a := s.(map[string]any)["attempts"].(float64); a != 1 {
+				t.Errorf("%v took %v attempts", s.(map[string]any)["url"], a)
+			}
+		}
+		var cleaned int
+		_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM extraction_results r JOIN extraction_sources s USING (source_id)
+			WHERE s.job_id = $1 AND r.warnings @> '[{"code":"content_cleaned"}]'`, job["job_id"]).Scan(&cleaned)
+		if cleaned != 2 {
+			t.Fatalf("%d results report replaced characters, want 2", cleaned)
+		}
+	})
+
+	t.Run("phase 10.3: an odd dead letter does not stop the recording", func(t *testing.T) {
+		kw := &kafka.Writer{Addr: kafka.TCP(e.brokers...), Topic: contract.TopicDLQ, RequiredAcks: kafka.RequireAll,
+			Balancer: kafka.BalancerFunc(func(kafka.Message, ...int) int { return 0 })}
+		defer func() { _ = kw.Close() }()
+		reason := fmt.Sprintf("odd-%d", time.Now().UnixNano())
+		hdr := func(k, v string) kafka.Header { return kafka.Header{Key: k, Value: []byte(v)} }
+		if err := kw.WriteMessages(ctx,
+			kafka.Message{Key: []byte("a\x00\xff"), Value: []byte("x\x00"),
+				Headers: []kafka.Header{hdr("dlq.reason", reason), hdr("dlq.error", "e\x00"), hdr("h\x00", "\x00")}},
+			kafka.Message{Key: []byte("good"), Value: []byte("{}"), Headers: []kafka.Header{hdr("dlq.reason", reason)}},
+		); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for n := 0; n != 2; time.Sleep(300 * time.Millisecond) {
+			_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM dead_letters WHERE reason = $1`, reason).Scan(&n)
+			if n != 2 && time.Now().After(deadline) {
+				t.Fatalf("%d of 2 dead letters recorded", n)
+			}
+		}
+		if _, err := e.pool.Exec(ctx, `DELETE FROM dead_letters WHERE reason = $1`, reason); err != nil {
+			t.Fatal(err)
 		}
 	})
 

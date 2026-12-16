@@ -25,6 +25,8 @@ and `extract(payload, classification, ctx) -> ConnectorOutput`:
 
 - Connectors raise only `ExtractionError(code)`. Anything else becomes
   `connector_crash` (exception type name only).
+- Their output is cleaned before saving (NUL, broken Unicode, `NaN`): see
+  [phase-7.md](../phase-7.md#retries).
 - They check `ctx.deadline`.
 - They do no network I/O, except `rest_api`, which calls `ctx.fetch_page` (same fetch
   layer, robots and proxy).

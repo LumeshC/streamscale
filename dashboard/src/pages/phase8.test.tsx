@@ -47,25 +47,63 @@ afterEach(() => {
 });
 
 describe("routing and sign-in", () => {
-  it("keeps the analytics dashboard open and shows sign-in for extraction", async () => {
-    const { calls } = mockApi((c) =>
-      c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined,
-    );
-    renderAt("/extractions");
+  const signedOut = (c: ApiCall) =>
+    c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined;
+
+  it.each(["/", "/extractions", "/search", "/keys", "/operations", `/extractions/${JOB_ID}`, "/login", "/no-such-page"])(
+    "shows only the sign-in form at %s until signed in",
+    async (path) => {
+      const { calls } = mockApi(signedOut);
+      renderAt(path);
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(1);
+      expect(screen.queryByRole("navigation")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+      expect(calls.map((c) => c.path)).toEqual(["/v1/auth/me"]); // no page asked for data
+    },
+  );
+
+  it("opens the analytics dashboard after one sign-in, and closes it on sign-out", async () => {
+    const user = userEvent.setup();
+    let session = false;
+    mockApi((c) => {
+      if (c.path === "/v1/auth/login") {
+        session = true;
+        return { body: { user: { user_id: "u1", email: ME.email, role: "user" }, csrf_token: "t", expires_at: "x" } };
+      }
+      if (c.path === "/v1/auth/logout") return { status: 204 };
+      return session && c.path === "/v1/auth/me" ? { body: ME } : signedOut(c);
+    });
+    renderAt("/");
+    await user.type(await screen.findByLabelText("Email"), "ada@example.com");
+    await user.type(screen.getByLabelText("Password"), "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Real-time event analytics")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(calls.some((c) => c.path === "/v1/extractions")).toBe(false);
-    expect(screen.getByRole("link", { name: "Analytics" })).toBeInTheDocument();
+    expect(screen.queryByText("Real-time event analytics")).toBeNull();
   });
 
-  it("serves the analytics dashboard at / without signing in", async () => {
-    const { calls } = mockApi((c) =>
-      c.path === "/v1/auth/me" ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } } : undefined,
+  it("returns to sign-in when the session ends while analytics is open", async () => {
+    mockApi((c) =>
+      c.path === "/v1/auth/me" ? { body: ME }
+        : c.path.startsWith("/metrics/") ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } }
+          : undefined,
     );
     renderAt("/");
-    expect(await screen.findByText("Real-time event analytics")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
-    await waitFor(() => expect(calls.some((c) => c.path.startsWith("/metrics/") || c.path === "/health")).toBe(true));
+    expect(await screen.findByText("Your session ended. Sign in again to continue.")).toBeInTheDocument();
   });
+
+  it.each([["//evil.example/x", "/"], ["/\\evil.example", "/"], ["https://evil.example", "/"], ["/login", "/"], ["/keys", "/keys"]])(
+    "a signed-in visit to /login?next=%s goes to %s",
+    async (next, want) => {
+      mockApi((c) => (c.path === "/v1/auth/keys" ? { body: { data: [] } } : signedIn(c)));
+      renderAt(`/login?next=${encodeURIComponent(next)}`);
+      await waitFor(() => expect(window.location.pathname).toBe(want));
+    },
+  );
 
   it("keeps what was typed into the sign-in form while the page sits idle", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -97,6 +135,27 @@ describe("routing and sign-in", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password.");
     expect(screen.getByLabelText("Password")).toHaveValue(""); // never kept after a failure
+  });
+
+  it("tells a busy server apart from a locked account", async () => {
+    const user = userEvent.setup();
+    let code = "busy";
+    mockApi((c) => {
+      if (c.path === "/v1/auth/me") return { status: 401, body: { error: { code: "unauthorized", message: "x" } } };
+      if (c.path === "/v1/auth/login") return { status: 429, body: { error: { code, message: "x" } } };
+      return undefined;
+    });
+    renderAt("/login");
+    const attempt = async () => {
+      await user.type(await screen.findByLabelText("Password"), "some-password-123");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+    };
+    await user.type(await screen.findByLabelText("Email"), "ada@example.com");
+    await attempt();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in a few seconds.");
+    code = "rate_limited";
+    await attempt();
+    expect(await screen.findByText("Too many failed attempts. Try again in 15 minutes.")).toBeInTheDocument();
   });
 
   it("signs in and goes to the requested page", async () => {

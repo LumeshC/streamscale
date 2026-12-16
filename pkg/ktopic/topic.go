@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"strings"
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -48,42 +48,22 @@ func EnsureMany(ctx context.Context, brokers []string, topics map[string]int, lo
 	return nil
 }
 
+// create uses kafka.Client, which agrees on a protocol version with the broker and sends the
+// request to the controller. kafka.Conn.CreateTopics used a version that Kafka 4 no longer
+// accepts: the broker closed the connection and the topic was never confirmed.
 func create(ctx context.Context, broker, topic string, partitions int) error {
-	conn, err := kafka.DialContext(ctx, "tcp", broker)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-
-	cfg := kafka.TopicConfig{
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	client := &kafka.Client{Addr: kafka.TCP(broker), Timeout: 10 * time.Second, Transport: conn.KafkaTransport()}
+	res, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{Topics: []kafka.TopicConfig{{
 		Topic:             topic,
 		NumPartitions:     partitions,
 		ReplicationFactor: 1,
-	}
-	if err := conn.CreateTopics(cfg); err == nil || alreadyExists(err) {
-		return nil
-	}
-
-	controller, err := conn.Controller()
+	}}})
 	if err != nil {
-		return fmt.Errorf("controller: %w", err)
+		return err
 	}
-	host := controller.Host
-	if host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1" {
-		h, _, splitErr := net.SplitHostPort(broker)
-		if splitErr == nil {
-			host = h
-		}
-	}
-	ctrlAddr := net.JoinHostPort(host, fmt.Sprintf("%d", controller.Port))
-	admin, err := kafka.DialContext(ctx, "tcp", ctrlAddr)
-	if err != nil {
-		return fmt.Errorf("dial controller %s: %w", ctrlAddr, err)
-	}
-	defer admin.Close()
-	_ = admin.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := admin.CreateTopics(cfg); err != nil && !alreadyExists(err) {
+	if err := res.Errors[topic]; err != nil && !alreadyExists(err) {
 		return err
 	}
 	return nil

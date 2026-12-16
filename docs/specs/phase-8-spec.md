@@ -8,7 +8,7 @@ Implementer: Claude Code, milestone by milestone (8.1 → 8.2 → 8.3), each rev
 | # | Decision | Consequence |
 |---|---|---|
 | D1 | **Local accounts**: users in PostgreSQL, Argon2id hashes, httpOnly session cookie + CSRF token; first admin via a CLI command | No new services. API keys become per-user (DB), for scripts. Phase 7 `EXTRACTION_API_KEYS` env keys keep working (backward compatible) as service principals. |
-| D2 | **Sign-in only for extraction** | `/health`, `/metrics/*`, `/errors`, `/anomalies`, `/openapi.yaml` and the analytics dashboard stay open and byte-for-byte compatible. `/v1/extractions*`, `/v1/search`, `/v1/auth/keys*` require a principal. |
+| D2 | **Sign-in only for extraction** (replaced 2026-12-15: one sign-in for everything) | `/health`, `/metrics/*`, `/errors`, `/anomalies`, `/openapi.yaml` and the analytics dashboard stay open and byte-for-byte compatible. `/v1/extractions*`, `/v1/search`, `/v1/auth/keys*` require a principal. |
 | D3 | **DELETE = cancel + permanently delete data** | Two-phase: mark the job `deleting` (sources `cancelled`, hidden immediately), then the sweeper purges DB rows and stored objects once no worker can still write. Irreversible. |
 | D4 | **One submit endpoint** | `POST /v1/extractions` accepts 1–100 URLs; the dashboard has single and batch forms over it. No `/batch` alias. |
 

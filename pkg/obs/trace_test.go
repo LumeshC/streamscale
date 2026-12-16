@@ -68,7 +68,7 @@ func TestHTTPServerSpanNamedByRoute(t *testing.T) {
 	}
 	attrs := map[string]string{}
 	for _, a := range s.Attributes {
-		attrs[string(a.Key)] = a.Value.Emit()
+		attrs[string(a.Key)] = a.Value.String()
 	}
 	if attrs["http.route"] != "/v1/jobs/{id}" || attrs["http.response.status_code"] != "503" {
 		t.Fatalf("attributes %v", attrs)
@@ -98,7 +98,7 @@ func TestDBSpansOnlyInsideTraces(t *testing.T) {
 		t.Fatalf("db span %+v", spans)
 	}
 	for _, a := range spans[0].Attributes {
-		if strings.Contains(a.Value.Emit(), "secret") {
+		if strings.Contains(a.Value.String(), "secret") {
 			t.Fatal("SQL text in span")
 		}
 	}

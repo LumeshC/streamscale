@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,16 +47,19 @@ func ParseDomainLimits(s string) (map[string]DomainLimit, error) {
 	return out, nil
 }
 
-// Concurrency bounds simultaneous upstream connections per domain within this proxy
-// process. A forward request holds its slot until the response body is copied; a CONNECT
-// tunnel holds it for the tunnel's life (closed after TunnelIdle without traffic).
+// Concurrency bounds simultaneous upstream connections per domain: across all proxies with
+// Shared, otherwise within this process. A forward request holds its slot until the response body
+// is copied; a CONNECT tunnel holds it for the tunnel's life (closed after TunnelIdle without
+// traffic).
 type Concurrency struct {
 	Default   int
 	Overrides map[string]DomainLimit
 	Wait      time.Duration // how long a request may wait for a slot
+	Shared    *RedisSlots   // nil = this process only
 
-	mu    sync.Mutex
-	slots map[string]chan struct{}
+	mu       sync.Mutex
+	slots    map[string]chan struct{}
+	fallback map[string]chan struct{} // one slot per domain while Redis is unavailable
 }
 
 func (c *Concurrency) limit(domain string) int {
@@ -65,23 +69,23 @@ func (c *Concurrency) limit(domain string) int {
 	return c.Default
 }
 
-func (c *Concurrency) sem(domain string) chan struct{} {
+func (c *Concurrency) sem(m *map[string]chan struct{}, domain string, size int) chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.slots == nil {
-		c.slots = map[string]chan struct{}{}
+	if *m == nil {
+		*m = map[string]chan struct{}{}
 	}
-	s, ok := c.slots[domain]
+	s, ok := (*m)[domain]
 	if !ok {
-		if len(c.slots) > 10000 { // bound memory: drop idle domains
-			for k, v := range c.slots {
+		if len(*m) > 10000 { // bound memory: drop idle domains
+			for k, v := range *m {
 				if len(v) == 0 {
-					delete(c.slots, k)
+					delete(*m, k)
 				}
 			}
 		}
-		s = make(chan struct{}, c.limit(domain))
-		c.slots[domain] = s
+		s = make(chan struct{}, size)
+		(*m)[domain] = s
 	}
 	return s
 }
@@ -92,11 +96,43 @@ func (c *Concurrency) Acquire(ctx context.Context, domain string) (release func(
 	if c == nil || c.Default <= 0 {
 		return func() {}, true
 	}
-	s := c.sem(domain)
+	limit := c.limit(domain)
+	if c.Shared == nil {
+		return take(ctx, c.sem(&c.slots, domain, limit), c.Wait)
+	}
+	deadline := time.Now().Add(c.Wait)
+	for {
+		release, ok, err := c.Shared.try(ctx, domain, limit)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			// How many proxies run is unknown here, so each allows one connection per domain.
+			return take(ctx, c.sem(&c.fallback, domain, 1), time.Until(deadline))
+		}
+		if ok {
+			return release, true
+		}
+		pause := 50*time.Millisecond + time.Duration(rand.Int64N(int64(50*time.Millisecond)))
+		if time.Until(deadline) < pause {
+			return nil, false
+		}
+		t := time.NewTimer(pause)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return nil, false
+		}
+	}
+}
+
+// take waits up to wait for a place in s.
+func take(ctx context.Context, s chan struct{}, wait time.Duration) (release func(), ok bool) {
 	select {
 	case s <- struct{}{}:
 	default:
-		t := time.NewTimer(c.Wait)
+		t := time.NewTimer(wait)
 		defer t.Stop()
 		select {
 		case s <- struct{}{}:

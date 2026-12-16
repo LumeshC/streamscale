@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import psycopg
 import pytest
 
 from streamscale_extraction.db import DB, AttemptFields, ResultFields
-from streamscale_extraction.errors import LeaseLost
+from streamscale_extraction.errors import InfraError, LeaseLost, ResultRejected
 
 pytestmark = pytest.mark.integration
 
@@ -231,8 +232,6 @@ def test_persisted_result_is_full_text_searchable(dsn: str) -> None:
 
 # ---- Phase 10: versions, change detection, joined sources ----
 
-from dataclasses import replace  # noqa: E402
-
 from streamscale_extraction import normalize  # noqa: E402
 
 DOC_KEY = "d" * 64
@@ -405,3 +404,42 @@ def test_raw_key_may_be_null_after_migration(dsn: str) -> None:
         "SELECT is_nullable FROM information_schema.columns "
         "WHERE table_name = 'extraction_results' AND column_name = 'raw_object_key'",
     ) == ("YES",)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"structured_data": {"a": "x\x00y"}},
+        {"structured_data": {"a": float("nan")}},
+        {"title": "a\x00b"},
+        {"title": "\ud800"},
+        {"search_text": "x" * 300_000},
+    ],
+)
+def test_refused_data_is_not_an_outage(dsn: str, bad: dict[str, object]) -> None:
+    """Retrying cannot store these, so they must not look like a database failure
+    (2026-12-15 review). The source can still be failed on the same connection."""
+    _, src = new_source(dsn)
+    db = DB(dsn)
+    assert db.claim(src, 1, "w1", 60).claimed
+    with pytest.raises(ResultRejected):
+        db.persist_success(src, 1, "w1", replace(result(), **bad), attempt("succeeded"))  # type: ignore[arg-type]
+    db.persist_failure(
+        src,
+        1,
+        "w1",
+        attempt("failed", "unstorable_content", "permanent"),
+        retry_at=None,
+        source_type="json",
+        content_type=None,
+        final_url=None,
+    )
+    assert row(dsn, "SELECT status, last_error_code FROM extraction_sources WHERE source_id = %s", src) == (
+        "failed",
+        "unstorable_content",
+    )
+
+
+def test_unreachable_database_is_an_outage() -> None:
+    with pytest.raises(InfraError):
+        DB("postgresql://nobody@127.0.0.1:1/none").claim(str(uuid.uuid4()), 1, "w1", 60)

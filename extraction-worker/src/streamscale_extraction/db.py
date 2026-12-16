@@ -13,8 +13,16 @@ import psycopg
 from psycopg.rows import dict_row
 
 from . import metrics, normalize
-from .errors import InfraError, LeaseLost
+from .errors import InfraError, LeaseLost, ResultRejected
 from .metrics import timed_db
+
+
+def rejects_data(exc: psycopg.Error) -> bool:
+    """True when the server refused the values themselves: class 22 (data exception, such as NUL
+    in jsonb), class 54 (a value over a server limit) or a check / not-null violation. The same
+    values are refused every time, so this is not an outage."""
+    state = exc.sqlstate or ""
+    return isinstance(exc, psycopg.DataError) or state[:2] in ("22", "54") or state in ("23502", "23514")
 
 
 @dataclass
@@ -85,6 +93,10 @@ class DB:
                     connect_timeout=5,
                     autocommit=True,
                     application_name="extraction-worker",
+                    # A worker never waits on a row lock for long (it retries the message later),
+                    # and the server ends a session left inside a transaction: a worker that hung
+                    # mid-transaction once held a source's lock for 40 minutes (2026-12-11).
+                    options="-c lock_timeout=30s -c idle_in_transaction_session_timeout=60s",
                 )
             except psycopg.Error as exc:
                 raise InfraError("postgres", exc) from exc
@@ -273,7 +285,11 @@ class DB:
                 return status
         except LeaseLost:
             raise
+        except UnicodeEncodeError as exc:  # psycopg cannot encode the value: the data is at fault
+            raise ResultRejected(exc) from exc
         except psycopg.Error as exc:
+            if rejects_data(exc):
+                raise ResultRejected(exc) from exc
             self._conn = None if isinstance(exc, psycopg.OperationalError) else self._conn
             raise InfraError("postgres", exc) from exc
 

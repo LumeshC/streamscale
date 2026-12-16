@@ -1,6 +1,7 @@
 package event
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,6 +62,40 @@ func TestDecodeDoesNotValidate(t *testing.T) {
 	}
 	if err := e.Validate(); err == nil {
 		t.Fatal("expected validation error")
+	}
+}
+
+// Found in the 2026-12-15 review: these were stored but counted wrongly or not at all.
+func TestValidateRejectsOtherSpellings(t *testing.T) {
+	for _, typ := range []Type{"purchase", " PURCHASE ", "Login"} {
+		e := validPurchase()
+		e.EventType = typ
+		if e.Validate() == nil {
+			t.Errorf("event_type %q accepted", typ)
+		}
+	}
+	for _, a := range []string{"0x10", "1/3", "1_000", "0b1", "Inf", "NaN", "1e", "."} {
+		e := validPurchase()
+		e.Amount = a
+		if e.Validate() == nil {
+			t.Errorf("amount %q accepted", a)
+		}
+	}
+	for _, a := range []string{"0", "19.99", "5.", ".5", "1e3", "+2.50"} {
+		e := validPurchase()
+		e.Amount = a
+		if err := e.Validate(); err != nil {
+			t.Errorf("amount %q: %v", a, err)
+		}
+	}
+	e := validLogin()
+	e.Region = strings.Repeat("r", MaxRegionLen)
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	e.Region += "r"
+	if e.Validate() == nil {
+		t.Fatal("unbounded region accepted")
 	}
 }
 

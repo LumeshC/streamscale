@@ -18,6 +18,21 @@ import (
 // Topics are the extraction topic names.
 type Topics struct {
 	Jobs, Retry, Completed, Failed, Processed, DLQ string
+	// Phase 12.1: sources for the document workers. Empty: they use Jobs and Retry.
+	Documents, DocumentsRetry string
+}
+
+// job returns the topic for an attempt at a source.
+func (t Topics) job(document, retry bool) string {
+	switch {
+	case document && retry && t.DocumentsRetry != "":
+		return t.DocumentsRetry
+	case document && !retry && t.Documents != "":
+		return t.Documents
+	case retry:
+		return t.Retry
+	}
+	return t.Jobs
 }
 
 // Settings are the service's behavioural knobs.
@@ -234,10 +249,7 @@ func (s *Service) jobPayload(job Job, src Source, attempt int, notBefore *time.T
 }
 
 func (s *Service) jobMessage(job Job, src Source, attempt int, notBefore *time.Time, prev *contract.ErrorRef) Outgoing {
-	topic := s.Settings.Topics.Jobs
-	if notBefore != nil {
-		topic = s.Settings.Topics.Retry
-	}
+	topic := s.Settings.Topics.job(contract.IsDocument(src.NormalizedURL, job.Options), notBefore != nil)
 	return Outgoing{Topic: topic, Key: src.ID, Value: mustMarshal(s.jobPayload(job, src, attempt, notBefore, prev)),
 		Headers: headers(contract.TypeJob, job.RequestID)}
 }
@@ -293,7 +305,7 @@ func (s *Service) leaseMessages(ps PendingSource, d LeaseDecision, jobStatus str
 			Headers: headers(contract.TypeSourceProcessed, job.RequestID)},
 		Outgoing{Topic: s.Settings.Topics.DLQ, Key: ps.ID, Value: mustMarshal(jm), Headers: map[string]string{
 			"dlq.reason": "retries_exhausted", "dlq.kind": contract.ClassTransient,
-			"dlq.failure_class": contract.ClassTransient, "dlq.original_topic": s.Settings.Topics.Jobs,
+			"dlq.failure_class": contract.ClassTransient, "dlq.original_topic": s.Settings.Topics.job(contract.IsDocument(ps.NormalizedURL, job.Options), false),
 			"dlq.partition": "-1", "dlq.offset": "-1", "dlq.attempts": strconv.Itoa(n),
 			"dlq.error": "worker_lost", "dlq.job_id": job.ID, "dlq.source_id": ps.ID,
 		}})

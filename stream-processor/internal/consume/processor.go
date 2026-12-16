@@ -3,6 +3,7 @@ package consume
 import (
 	"context"
 	"errors"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/obs"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -61,6 +62,7 @@ type Processor struct {
 	metrics      *Metrics
 	summaryEvery time.Duration
 	now          func() time.Time
+	outageDelay  time.Duration // first wait while the database is unavailable (doubles up to 10 s)
 }
 
 func New(opts Options) *Processor {
@@ -91,8 +93,10 @@ func New(opts Options) *Processor {
 		metrics:      opts.Metrics,
 		summaryEvery: opts.SummaryEvery,
 		now:          time.Now,
+		outageDelay:  500 * time.Millisecond,
 		reader: kafka.NewReader(kafka.ReaderConfig{
 			Brokers:        opts.Brokers,
+			Dialer:         conn.KafkaDialer(),
 			GroupID:        opts.GroupID,
 			Topic:          opts.Topic,
 			MinBytes:       1,
@@ -188,14 +192,7 @@ func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) (err e
 		return p.toDLQ(ctx, msg, "", 0, parseErr, start)
 	}
 
-	var outcome store.ProcessOutcome
-	attempts, err := retry.Do(ctx, p.retry, func(attempt int) error {
-		writeCtx, cancel := context.WithTimeout(ctx, p.writeTimeout)
-		defer cancel()
-		var processErr error
-		outcome, processErr = p.store.Process(writeCtx, e)
-		return processErr
-	})
+	outcome, attempts, err := p.process(ctx, e)
 	if err != nil {
 		c := classify.Of(err)
 		if errors.Is(err, context.Canceled) ||
@@ -251,6 +248,65 @@ func (p *Processor) HandleMessage(ctx context.Context, msg kafka.Message) (err e
 		"offset", msg.Offset,
 	)
 	return nil
+}
+
+// process stores the event. While PostgreSQL is unavailable it waits: the offset is not committed,
+// so events stay in Kafka, and only events that fail with a working database go to the DLQ.
+func (p *Processor) process(ctx context.Context, e event.Event) (outcome store.ProcessOutcome, attempts int, err error) {
+	const healthyRounds = 3 // rounds of retries against a database that answers, before the DLQ
+	var waitingSince time.Time
+	delay := p.outageDelay
+	defer func() {
+		if !waitingSince.IsZero() {
+			p.metrics.storeWaiting.Set(0)
+			if err == nil {
+				p.log.Info("database available again; resuming", "waited", p.now().Sub(waitingSince).Round(time.Millisecond).String())
+			}
+		}
+	}()
+	for healthy := 0; ; {
+		n, perr := retry.Do(ctx, p.retry, func(int) error {
+			writeCtx, cancel := context.WithTimeout(ctx, p.writeTimeout)
+			defer cancel()
+			var processErr error
+			outcome, processErr = p.store.Process(writeCtx, e)
+			return processErr
+		})
+		attempts += n
+		if perr == nil {
+			return outcome, attempts, nil
+		}
+		if ctx.Err() != nil {
+			return "", attempts, classify.Transient("context_done", ctx.Err())
+		}
+		pinger, ok := p.store.(interface{ Ping(context.Context) error })
+		if !ok || classify.Of(perr).Class != classify.ClassTransient {
+			return "", attempts, perr
+		}
+		if !classify.StoreDown(perr) {
+			pingCtx, cancel := context.WithTimeout(ctx, p.writeTimeout)
+			pingErr := pinger.Ping(pingCtx)
+			cancel()
+			if pingErr == nil {
+				if healthy++; healthy >= healthyRounds {
+					return "", attempts, perr
+				}
+			}
+		}
+		if waitingSince.IsZero() {
+			waitingSince = p.now()
+			p.metrics.storeWaiting.Set(1)
+			p.log.Warn("database unavailable; waiting (events stay in Kafka)", "err", perr)
+		}
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return "", attempts, classify.Transient("context_done", ctx.Err())
+		case <-t.C:
+		}
+		delay = min(delay*2, 10*time.Second)
+	}
 }
 
 func decodeAndValidate(payload []byte) (event.Event, error) {

@@ -1,0 +1,2 @@
+# A made-up API key in a unit test ("test-key-" and a digit sequence); it opens nothing.
+370c15f080555d15cf519b7e694a599955f8e7af:analytics-api/internal/extraction/extraction_test.go:generic-api-key:25

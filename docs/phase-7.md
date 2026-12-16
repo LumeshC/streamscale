@@ -105,6 +105,12 @@ image of the same version).
 
 `delay = min(30 s × 4^(attempt−1), 600 s)` ±20% jitter. An origin `Retry-After` overrides this, capped at 600 s. At most `EXTRACTION_MAX_ATTEMPTS` attempts (default 3, max 10). Only `transient` errors retry. Error classes come from `pkg/extraction/contract/schemas/v1/error_codes.json`, which both languages load.
 
+**Content the database cannot hold.** NUL characters, lone surrogates, `NaN` and `Infinity` in a
+page are replaced (U+FFFD or `null`) before saving, and the result carries a `content_cleaned`
+warning; the stored raw file is unchanged. If PostgreSQL still refuses a result, that source
+fails at once with `unstorable_content`. Only real outages are retried without charging an
+attempt, so one page cannot block the queue.
+
 ## Object storage
 
 The spec named MinIO. **MinIO's images can no longer be pulled anonymously**: Docker Hub reports "repository does not exist" and quay.io returns 401. Compose therefore runs **versitygw** (Apache-2.0, POSIX backend), pinned to `v1.0.13`, which passed bucket, put/get, metadata and head checks.
@@ -182,7 +188,7 @@ make extraction-logs
 - No OCR for scanned PDFs (images only). OCR is off by default (`EXTRACTION_OCR_ENABLED`).
 - The sandbox limits memory and CPU (rlimits) but has no syscall filtering; container isolation is the outer boundary.
 - `tesseract-ocr` comes from Debian bookworm packages and is not version-pinned.
-- API keys only (no users or roles); metrics routes stay unauthenticated (Phase 8).
+- API keys only (no users or roles); metrics routes stay unauthenticated (sign-in since 2026-12-15).
 - Raw objects are kept indefinitely; retention and deletion come in Phase 10.
 - The object store runs as root inside its container (versitygw image default); local development only.
 - A worker rebalanced away while holding a live lease leaves the source `running` until the lease expires (300 s). The sweeper then charges one `worker_lost` attempt.
@@ -234,4 +240,4 @@ recorded check.
 
 ### Open items carried forward (not Phase 7 blockers)
 - Horizontal scaling is **not demonstrated**. On the 2-vCPU Colima VM, 3 workers were slower than 1 (18.4 vs 35.4 sources/s). Re-measure on representative hardware (Phase 11/12).
-- Metrics routes and the dashboard are unauthenticated (Phase 8). One DB user for all services; Kafka plaintext (Phase 12). Raw-object retention (Phase 10).
+- Metrics routes and the dashboard are unauthenticated (sign-in since 2026-12-15). One DB user for all services; Kafka plaintext (Phase 12). Raw-object retention (Phase 10).

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"net/http"
@@ -112,6 +114,9 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		if strings.HasPrefix(p, "/v1/") {
 			continue
 		}
+		if _, documented := ops["get"].Responses["401"]; documented == publicPaths[p] {
+			t.Errorf("%s: public=%v but 401 documented=%v", p, publicPaths[p], documented)
+		}
 		specPaths = append(specPaths, p)
 		if len(ops) != 1 || ops["get"].OperationID == "" {
 			t.Errorf("%s: expected exactly one GET operation with operationId", p)
@@ -159,5 +164,47 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s accepts an undocumented parameter (status %d)", p, rec.Code)
 		}
+	}
+}
+
+// Analytics needs the same sign-in as everything else; only probes and the API description are
+// public. Every route is checked, so a new one cannot be left open by accident.
+func TestAnalyticsNeedsSignIn(t *testing.T) {
+	sum := sha256.Sum256([]byte("service-key-for-tests-1234"))
+	keys, err := auth.ParseEnvKeys("svc:" + hex.EncodeToString(sum[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI,
+		Protect: (&auth.Service{Env: keys}).Require})
+	h := a.Router(slog.New(slog.DiscardHandler), 0)
+	get := func(path, key string) int {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if key != "" {
+			r.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	public := 0
+	for _, rt := range a.Routes() {
+		anon := get(rt.Path, "")
+		if rt.Path == "/health" || rt.Path == "/openapi.yaml" {
+			public++
+			if anon == http.StatusUnauthorized {
+				t.Errorf("%s must stay public", rt.Path)
+			}
+			continue
+		}
+		if anon != http.StatusUnauthorized || get(rt.Path, "wrong-key-wrong-key-12345") != http.StatusUnauthorized {
+			t.Errorf("%s answers %d without a sign-in", rt.Path, anon)
+		}
+		if c := get(rt.Path, "service-key-for-tests-1234"); c == http.StatusUnauthorized {
+			t.Errorf("%s refuses a valid key", rt.Path)
+		}
+	}
+	if public != 2 {
+		t.Fatalf("%d public routes, want 2", public)
 	}
 }

@@ -1,0 +1,247 @@
+{{- if .Values.infra.builtin }}
+{{- $i := .Values.infra -}}
+{{- /* Single-node PostgreSQL, Kafka, Redis and object store for the local cluster only (the
+     production guard refuses them). No replication and no backups here: see 12.5. */}}
+{{- $c := dict "root" . "component" "postgres" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "ss.selector" $c | nindent 4 }}
+  ports: [{name: main, port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "ss.svc" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 70) | nindent 8 }}
+      containers:
+        - name: postgres
+          image: {{ include "ss.image" (dict "root" . "name" "postgres") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          # Keepalives close sessions whose pod vanished without closing them (a deleted pod's
+          # network goes away silently), so their locks do not stay held.
+          args: [postgres, -c, tcp_keepalives_idle=60, -c, tcp_keepalives_interval=10, -c, tcp_keepalives_count=6]
+          ports: [{name: main, containerPort: 5432}]
+          env:
+            - {name: POSTGRES_USER, value: streamscale}
+            - {name: POSTGRES_DB, value: streamscale}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.database.secret.name }}, key: password}}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, streamscale, -d, streamscale]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -U, streamscale, -d, streamscale]}
+            periodSeconds: 15
+            failureThreshold: 6
+          resources: {{- toYaml $i.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $i.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $i.postgres.storage }}}}
+---
+{{- $c = dict "root" . "component" "kafka" }}
+{{- $kafkaHost := include "ss.host" $c }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "ss.selector" $c | nindent 4 }}
+  ports: [{name: main, port: 9092, targetPort: 9092}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "ss.svc" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 1000) | nindent 8 }}
+      containers:
+        - name: kafka
+          image: {{ include "ss.image" (dict "root" . "name" "kafka") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The image writes its configuration at start, so the root filesystem stays writable.
+          securityContext: {{- include "ss.containerSecurity" (dict "readOnly" false) | nindent 12 }}
+          ports: [{name: main, containerPort: 9092}]
+          env:
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://127.0.0.1:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://{{ $kafkaHost }}:9092"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@127.0.0.1:9093"}
+            - {name: KAFKA_INTER_BROKER_LISTENER_NAME, value: PLAINTEXT}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
+            - {name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0"}
+            - {name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false"}
+            - {name: CLUSTER_ID, value: {{ $i.kafka.clusterId | quote }}}
+            - {name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data/logs}
+            - {name: KAFKA_HEAP_OPTS, value: {{ $i.kafka.heap | quote }}}
+          startupProbe:
+            tcpSocket: {port: 9092}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: 9092}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 9092}
+            periodSeconds: 15
+            failureThreshold: 6
+          resources: {{- toYaml $i.kafka.resources | nindent 12 }}
+          volumeMounts: [{name: data, mountPath: /var/lib/kafka/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $i.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $i.kafka.storage }}}}
+---
+{{- $c = dict "root" . "component" "redis" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "ss.selector" $c | nindent 4 }}
+  ports: [{name: main, port: 6379, targetPort: 6379}]
+---
+# A pure cache, as in Compose: no persistence, bounded memory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 999 "gid" 1000) | nindent 8 }}
+      containers:
+        - name: redis
+          image: {{ include "ss.image" (dict "root" . "name" "redis") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.redis.secret.name }}, key: {{ .Values.redis.secret.key }}}}
+          command: [redis-server]
+          args: [--save, "", --appendonly, "no", --maxmemory, {{ $i.redis.maxMemory | quote }}, --maxmemory-policy, volatile-lru, --requirepass, $(REDIS_PASSWORD)]
+          ports: [{name: main, containerPort: 6379}]
+          readinessProbe:
+            tcpSocket: {port: 6379}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 6379}
+            periodSeconds: 15
+          resources: {{- toYaml $i.redis.resources | nindent 12 }}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {sizeLimit: 64Mi}}]
+---
+{{- $c = dict "root" . "component" "objectstore" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "ss.selector" $c | nindent 4 }}
+  ports: [{name: main, port: 7070, targetPort: 7070}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  serviceName: {{ include "ss.svc" $c }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: objectstore
+          image: {{ include "ss.image" (dict "root" . "name" "objectstore") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          args: [posix, /data]
+          env:
+            - name: ROOT_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.s3.secret.name }}, key: {{ .Values.s3.secret.accessKeyKey }}}}
+            - name: ROOT_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.s3.secret.name }}, key: {{ .Values.s3.secret.secretKeyKey }}}}
+          ports: [{name: main, containerPort: 7070}]
+          readinessProbe:
+            tcpSocket: {port: 7070}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 7070}
+            periodSeconds: 15
+          resources: {{- toYaml $i.objectstore.resources | nindent 12 }}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $i.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $i.objectstore.storage }}}}
+{{- end }}

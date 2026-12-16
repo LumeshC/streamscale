@@ -17,14 +17,12 @@ processors:
     timeout: 2s
     send_batch_size: 512
   # Defence in depth: never keep request URLs with query strings if a library adds them.
-  attributes/redact:
-    actions:
-      - key: url.full
-        action: delete
-      - key: url.query
-        action: delete
-      - key: http.url
-        action: delete
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - delete_key(span.attributes, "url.full")
+      - delete_key(span.attributes, "url.query")
+      - delete_key(span.attributes, "http.url")
 
 exporters:
   otlp/tempo:
@@ -35,9 +33,14 @@ exporters:
 service:
   telemetry:
     metrics:
-      address: 0.0.0.0:8888
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, attributes/redact, batch]
+      processors: [memory_limiter, transform/redact, batch]
       exporters: [otlp/tempo]

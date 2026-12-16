@@ -14,6 +14,7 @@ import (
 	"github.com/LumeshC/streamscale/event-generator/internal/config"
 	"github.com/LumeshC/streamscale/event-generator/internal/generate"
 	"github.com/LumeshC/streamscale/event-generator/internal/produce"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
@@ -23,6 +24,10 @@ import (
 
 func main() {
 	log := logging.New("event-generator")
+	if err := conn.Init(); err != nil { // Phase 12.1: TLS and login for Kafka and Redis
+		log.Error("connection settings", "err", err)
+		os.Exit(2)
+	}
 	cfg, err := config.Parse()
 	if err != nil {
 		log.Error("config", "err", err)

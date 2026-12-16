@@ -92,17 +92,26 @@ func FromStore(err error) *Error {
 			return Permanent("invalid_input", err)
 		case "40001", "40P01":
 			return Transient("serialization", err)
-		case "57P01", "57P03", "08000", "08003", "08006", "53300":
+		case "55P03", "25006": // lock not available; read-only (failover)
 			return Transient("postgres_unavailable", err)
 		default:
-			if strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "53") {
+			// Connection, resources (disk full, too many clients), operator intervention
+			// (shutdown, canceled statement) and I/O errors say nothing about the event.
+			switch pgErr.Code[:min(2, len(pgErr.Code))] {
+			case "08", "53", "57", "58":
 				return Transient("postgres_unavailable", err)
+			// Login rejected (a rotated password), database or schema missing, permission or table
+			// missing. The statements are fixed, so this is never the event's fault either.
+			case "28", "3D", "3F", "42":
+				return Transient("postgres_misconfigured", err)
 			}
 			return Permanent("postgres_"+pgErr.Code, err)
 		}
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "failed to encode"): // a value that fits no column, e.g. a bad UUID
+		return Permanent("invalid_input", err)
 	case strings.Contains(msg, "connection refused"),
 		strings.Contains(msg, "connection reset"),
 		strings.Contains(msg, "broken pipe"),
@@ -141,4 +150,21 @@ func FromKafka(err error) *Error {
 	default:
 		return Transient("kafka_error", err)
 	}
+}
+
+// StoreDown reports whether a store failure is an outage by itself: it says nothing about the
+// event, and the event should wait rather than go to the DLQ.
+func StoreDown(err error) bool {
+	for err != nil {
+		var ce *Error
+		if !errors.As(err, &ce) {
+			break
+		}
+		switch ce.Reason {
+		case "postgres_unavailable", "postgres_misconfigured", "network", "context_deadline", "serialization":
+			return true
+		}
+		err = ce.Err
+	}
+	return false
 }

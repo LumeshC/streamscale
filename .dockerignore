@@ -2,6 +2,8 @@
 # repository root; keep it small. (dashboard/ builds with its own context.)
 .git
 .github
+.env
+.env.*
 dashboard/node_modules
 dashboard/dist
 **/__pycache__

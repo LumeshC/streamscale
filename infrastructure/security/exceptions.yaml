@@ -1,0 +1,9 @@
+# Known vulnerabilities that do not fail the build, for a limited time.
+# Read by Trivy (image scans) and by infrastructure/security/audit (govulncheck, pip-audit, npm audit,
+# CodeQL). Every entry needs a reason and an expiry date, at most 90 days ahead; after that date the
+# build fails again. For CodeQL, id is the rule and paths (required) lists the files.
+#
+#   - id: CVE-2026-12345
+#     statement: Why it does not affect StreamScale, or what the fix is waiting for.
+#     expired_at: 2027-01-31
+vulnerabilities: []

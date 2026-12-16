@@ -3,6 +3,7 @@ package classify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 
@@ -45,5 +46,22 @@ func TestOf(t *testing.T) {
 	}
 	if Of(errors.New("connection refused")).Class != ClassTransient {
 		t.Fatal("unclassified connectivity should be transient")
+	}
+}
+
+func TestServerSideFailuresAreOutages(t *testing.T) {
+	for code, down := range map[string]bool{
+		"28P01": true, "28000": true, "3D000": true, "42501": true, "42P01": true, // login, database, permission, table
+		"57P01": true, "53100": true, "08006": true,
+		"22P02": false, "23514": false, "22001": false, // the event's own data
+	} {
+		// The pool wraps a refused login in a ConnectError, the store in its own message.
+		err := fmt.Errorf("begin tx: %w", FromStore(&pgconn.PgError{Code: code}))
+		if StoreDown(err) != down {
+			t.Errorf("%s: StoreDown = %v, want %v", code, !down, down)
+		}
+		if want := map[bool]Class{true: ClassTransient, false: ClassPermanent}[down]; Of(err).Class != want {
+			t.Errorf("%s: class %s, want %s", code, Of(err).Class, want)
+		}
 	}
 }

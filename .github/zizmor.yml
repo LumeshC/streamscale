@@ -1,0 +1,4 @@
+rules:
+  # Suggests the newer "$/" path for reusable workflows; not adopted until actionlint is known to accept it.
+  self-repository:
+    disable: true

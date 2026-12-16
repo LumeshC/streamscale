@@ -10,7 +10,7 @@ const NAV = [
 ];
 const ADMIN_NAV = { to: "/operations", label: "Operations", match: (p: string) => p === "/operations" };
 
-/** App frame: brand, primary navigation and the signed-in user. */
+/** App frame: brand and, once signed in, the primary navigation and the user. */
 export function Shell({ children }: { children: ReactNode }) {
   const { location } = useRouter();
   const { status, me, logout } = useAuth();
@@ -24,13 +24,15 @@ export function Shell({ children }: { children: ReactNode }) {
             <p>Events and extraction</p>
           </div>
         </Link>
-        <nav aria-label="Primary" className="nav">
-          {(me?.role === "admin" ? [...NAV, ADMIN_NAV] : NAV).map((n) => (
-            <Link key={n.to} to={n.to} aria-current={n.match(location.path) ? "page" : undefined}>
-              {n.label}
-            </Link>
-          ))}
-        </nav>
+        {status === "authenticated" ? (
+          <nav aria-label="Primary" className="nav">
+            {(me?.role === "admin" ? [...NAV, ADMIN_NAV] : NAV).map((n) => (
+              <Link key={n.to} to={n.to} aria-current={n.match(location.path) ? "page" : undefined}>
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+        ) : null}
         <div className="who">
           {status === "authenticated" && me ? (
             <>
@@ -41,10 +43,6 @@ export function Shell({ children }: { children: ReactNode }) {
                 Sign out
               </button>
             </>
-          ) : status === "anonymous" ? (
-            <Link to={`/login?next=${encodeURIComponent(location.path)}`} className="btn">
-              Sign in
-            </Link>
           ) : null}
         </div>
       </header>

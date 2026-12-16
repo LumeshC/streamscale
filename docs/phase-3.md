@@ -1,25 +1,23 @@
 # Phase 3 — Real-time stream analytics (windowing)
 
+> **Changed in Phase 12.1.** Windows are computed from the stored events instead of one process's memory,
+> so several processors, restarts and late events all give correct totals.
+
 ## Architecture
 
 ```
-Kafka events
-    → stream-processor (validate, idempotent persist)
-        → analytics.Engine.OnEvent   ← swappable interface
-              ├── tumbling 1s   (events/sec)
-              ├── tumbling 1m   (per-minute metrics)
-              └── sliding 5m/1m (smoothed rates)
-        → Sink.PersistClosed → PostgreSQL metrics_windows
+Kafka events → stream-processor (validate, idempotent persist) → PostgreSQL events
+                     └─ every 2 s, one processor at a time:
+                        finished windows ← SQL over events → metrics_windows (upsert)
+                              ├── tumbling 1s   (events/sec)
+                              ├── tumbling 1m   (per-minute metrics)
+                              └── sliding 5m/1m (smoothed rates)
 ```
 
-The processing contract lives in `pkg/analytics`:
-
-- `Engine` — ingest event-time events, emit closed windows
-- `Sink` — persist closed windows (idempotent upsert)
-
-The current implementation is `stream-processor/internal/analytics.MemoryEngine` (pure Go).
-A future Flink job can implement the same `Engine`/`Sink` contracts (or write the same
-`metrics_windows` rows) without changing the analytics API or dashboard consumers.
+`store.Windows` (`stream-processor/internal/store/windows.go`) computes the windows and
+`analytics.Closer` calls it. The original in-memory engine (`MemoryEngine`, behind the `Engine` and
+`Sink` interfaces in `pkg/analytics`) no longer runs in the service. It is kept as the reference the
+end-to-end test compares against, and for `make bench`.
 
 ## Metrics
 
@@ -62,36 +60,33 @@ Default:
 | Concept | Choice |
 |---|---|
 | Time domain | **Event time** (`event.timestamp`) |
-| Watermark | `max_event_time_seen - allowed_lateness` |
+| Window close | When the database clock passes `window.end + allowed lateness` |
 | Lateness default | 30s (`ANALYTICS_ALLOWED_LATENESS_MS`) |
-| Late events | Dropped (counted in `LateDropCount`); do not reopen closed windows |
-| Window close | When `watermark >= window.end` |
+| Late events | Added: the finished windows they belong to are computed again |
+| Oldest event that still counts | 7 days, or one hour less than the event retention if that is shorter |
 
-Processing time is not used for assignment (avoids wall-clock skew across pods).
+Windows close by the database clock, so they also close when no new events arrive, and the processors'
+own clocks do not matter.
 
 ## State management
 
 | State | Where | Lifetime |
 |---|---|---|
-| Open windows | In-memory map in `MemoryEngine` | Until watermark closes them |
-| Closed windows | PostgreSQL `metrics_windows` | Durable, upsert by `(spec_name, start, end)` |
-| Active users | In-memory `map[user_id]struct{}` per open window | Dropped when window closes |
+| Progress (`closed_until`) | PostgreSQL `analytics_window_state`, one row | Durable; its row lock also decides which processor computes |
+| Windows | PostgreSQL `metrics_windows` | Durable, upsert by `(spec_name, start, end)` |
 
-### Idempotency interaction
-
-Analytics runs **only** when the event was newly inserted (`OutcomeInserted`).
-Duplicate Kafka redeliveries do not double-count metrics.
+- **Duplicates:** `events` holds each `event_id` once, so a redelivered event cannot count twice.
+- **Restarts and outages:** the next run continues from `closed_until`, in steps of 5 minutes.
+- **Deleted events:** a recount never lowers a stored total, and windows about as old as the event
+  retention are not computed, so deleting raw events cannot change history.
 
 ## Tradeoffs
 
 | Decision | Benefit | Cost |
 |---|---|---|
-| Go in-process engine | Simple ops, no Flink cluster | Open-window state lost on restart |
-| Event-time + watermark | Correct out-of-order handling | Late events after watermark are dropped |
-| Exact active-user sets | Precise counts | Memory grows with unique users per open window |
-| Upsert closed windows | Safe sink retries | Last writer wins (fine for single engine) |
-| Analytics after DB insert | Keeps facts durable first | If analytics fails after insert and Kafka retries as duplicate, that event may be missing from open windows (documented edge case) |
-| Interface-first design | Flink-ready later | Slight indirection |
+| Compute from stored events | Correct with any number of processors and after restarts | One more index on `events`, and reads every 2 s |
+| Database clock closes windows | No per-process watermark | After a processor backlog, windows first appear incomplete and are corrected as events arrive |
+| Exact distinct users | Precise counts | Sorting per window in PostgreSQL |
 
 ## Configuration
 

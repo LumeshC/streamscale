@@ -134,7 +134,7 @@ samples, not stored or interpolated).
 
 ## Tests
 
-- **Dashboard (Vitest + Testing Library, 24 tests):**
+- **Dashboard (Vitest + Testing Library, 24 tests in this phase):**
   - formatting and gap filling
   - API client: error envelope, proxy 502, network failure, caller abort, pagination and truncation
   - polling hook: stale data on failure, interval refresh, pause/resume on tab visibility, abort on key change

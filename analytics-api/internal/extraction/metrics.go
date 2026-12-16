@@ -207,7 +207,8 @@ func (p InstrumentedPublisher) Publish(ctx context.Context, msgs []Outgoing) err
 	return err
 }
 
-var knownTopics = map[string]bool{"extraction.jobs": true, "extraction.retry": true, "extraction.completed": true,
+var knownTopics = map[string]bool{"extraction.jobs": true, "extraction.retry": true,
+	"extraction.documents": true, "extraction.documents.retry": true, "extraction.completed": true,
 	"extraction.failed": true, "extraction.processed": true, "extraction.dlq": true, "intelligence.requests": true,
 	"intelligence.events": true, "intelligence.dlq": true}
 

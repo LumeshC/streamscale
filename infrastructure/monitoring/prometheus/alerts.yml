@@ -63,18 +63,45 @@ groups:
           description: "At least two event retention runs failed in 3 hours; the database keeps growing."
           runbook: "docs/phase-11.md#eventretentionfailing"
 
+      - alert: EventsWaitingForDatabase
+        expr: max(streamscale_events_waiting_for_store) == 1
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Event processing is paused: PostgreSQL is unavailable"
+          description: "Events wait in Kafka and are processed when the database is back. Kafka keeps them 7 days (1 day with event retention on)."
+          runbook: "docs/phase-11.md#eventswaitingfordatabase"
+
+      - alert: AnalyticsWindowsFailing
+        expr: sum(increase(streamscale_window_runs_total{outcome="error"}[10m])) > 3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Analytics windows are not being computed"
+          description: "Historical charts stop advancing; the windows are caught up once a run succeeds."
+          runbook: "docs/phase-11.md#analyticswindowsfailing"
+
   - name: extraction
     rules:
       - alert: ExtractionWorkerStalled
         expr: |
-          sum(increase(kafka_topic_partition_current_offset{topic=~"extraction.jobs|extraction.retry"}[15m])) > 0
-          and (sum(increase(streamscale_worker_messages_total[15m])) or vector(0)) == 0
+          sum(increase(kafka_topic_partition_current_offset{topic=~"extraction.jobs|extraction.retry|extraction.documents|extraction.documents.retry"}[15m])) > 0
+          and (sum(increase(streamscale_worker_messages_total{outcome!="infra_error"}[15m])) or vector(0)) == 0
         for: 10m
         labels: { severity: critical }
         annotations:
           summary: "Extraction jobs arrive but the worker handles none"
-          description: "Messages were published to extraction.jobs/retry in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
+          description: "Messages were published to the extraction job topics in 15 minutes and the worker processed none (down, no partitions assigned, or every try fails)."
           runbook: "docs/phase-11.md#extractionworkerstalled"
+
+      - alert: ExtractionWorkerRetrying
+        expr: sum(increase(streamscale_worker_messages_total{outcome="infra_error"}[15m])) > 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The extraction worker keeps retrying the same messages"
+          description: "A dependency (PostgreSQL, object store, Kafka) fails, or one message cannot be handled. Jobs on the same partition wait behind it."
+          runbook: "docs/phase-11.md#extractionworkerretrying"
 
       - alert: ExtractionFailureRateHigh
         expr: |

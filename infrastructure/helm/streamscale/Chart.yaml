@@ -1,0 +1,7 @@
+apiVersion: v2
+name: streamscale
+description: StreamScale event analytics and web extraction (Phase 12.3)
+type: application
+version: 0.12.3
+appVersion: "0.12.3"
+kubeVersion: ">=1.30.0-0"

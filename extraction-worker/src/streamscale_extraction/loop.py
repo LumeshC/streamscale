@@ -42,6 +42,13 @@ class ConsumerLoop:
         self.infra_ok = True
         self.last_infra_error = ""
 
+    def on_assign(self, _c: Any, parts: list[Any]) -> None:
+        """librdkafka keeps a partition paused when a rebalance hands it back to the same consumer,
+        but on_revoke already forgot it: resume every assigned partition. A message that is not
+        due yet pauses its partition again when it is read (seen with KEDA scaling, 2026-12-11)."""
+        if parts:
+            self.consumer.resume([tp(p.topic, p.partition) for p in parts])
+
     def on_revoke(self, _c: Any, parts: list[Any]) -> None:
         for p in parts:
             self.paused.pop((p.topic, p.partition), None)

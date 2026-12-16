@@ -3,6 +3,7 @@ package realtime
 import (
 	"time"
 
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -154,7 +155,7 @@ func NewClient(cfg Config) *redis.Client {
 	if maxRetries == 0 {
 		maxRetries = -1
 	}
-	return redis.NewClient(&redis.Options{
+	return redis.NewClient(conn.Redis(&redis.Options{
 		Addr:            cfg.Addr,
 		Password:        cfg.Password,
 		DB:              cfg.DB,
@@ -170,5 +171,5 @@ func NewClient(cfg Config) *redis.Client {
 		MaxRetryBackoff: cfg.MaxRetryBackoff,
 		// Respect the caller's context deadline (OpTimeout) for socket I/O.
 		ContextTimeoutEnabled: true,
-	})
+	}))
 }

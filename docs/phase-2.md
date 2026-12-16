@@ -22,9 +22,10 @@ stream-processor
 Rejected before persistence (sent to DLQ, consumer does not crash):
 
 - empty `event_id` / `user_id`
-- unsupported `event_type`
+- unsupported `event_type`; only the exact spelling is valid (`PURCHASE`, not `purchase`)
+- empty `region`, or one longer than 100 bytes
 - invalid / zero / absurd future `timestamp`
-- commerce events: missing product, non-negative `amount`, supported ISO 4217 `currency`
+- commerce events: missing product, an `amount` that is negative or not a decimal number (`0x10`, `1/3`), unsupported ISO 4217 `currency`
 
 ## Error classes
 
@@ -32,7 +33,7 @@ Rejected before persistence (sent to DLQ, consumer does not crash):
 |---|---|
 | `malformed` | DLQ immediately, commit offset |
 | `permanent` | DLQ immediately, commit offset |
-| `transient` | Bounded in-process retries with backoff; on exhaustion → DLQ |
+| `transient` | Bounded in-process retries with backoff. While PostgreSQL is unavailable the processor waits and does not commit (Phase 12.1, [phase-12.md](phase-12.md#database-outages)); with a working database, exhaustion → DLQ |
 
 DLQ messages carry headers: `dlq.reason`, `dlq.kind` / `dlq.failure_class`, `dlq.original_topic`, `dlq.partition`, `dlq.offset`, `dlq.attempts`, `dlq.event_id`, `dlq.error`.
 

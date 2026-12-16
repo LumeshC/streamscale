@@ -26,6 +26,8 @@ SOURCE_TYPES = CONNECTORS
 TOPICS = {
     "extraction.jobs",
     "extraction.retry",
+    "extraction.documents",
+    "extraction.documents.retry",
     "extraction.completed",
     "extraction.failed",
     "extraction.processed",
@@ -40,6 +42,7 @@ PARSE_CODES = {
     "encrypted_document",
     "connector_crash",
     "unsupported_content_type",
+    "unstorable_content",
 }
 BROWSER_CODES = {"render_timeout", "render_failed"}
 
@@ -121,7 +124,7 @@ class Metrics:
         # Known series start at 0 (a counter first seen at N shows no increase in Prometheus).
         for status in JOB_TERMINAL:
             self.jobs_completed.labels(status)
-        for topic in ("extraction.jobs", "extraction.retry"):
+        for topic in ("extraction.jobs", "extraction.retry", "extraction.documents", "extraction.documents.retry"):
             for outcome in ("processed", "delayed", "infra_error"):
                 self.messages.labels(topic, outcome)
         for reason in ("retries_exhausted", "malformed_message", "unsupported_schema_version"):

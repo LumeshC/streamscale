@@ -1,12 +1,11 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { useRouter } from "../lib/router";
 
-/** Sign-in for extraction features. Accounts are created by an admin (make create-user). */
-export function LoginPage({ next = "/extractions" }: { next?: string }) {
+/** The site's only sign-in form. Accounts are created by an admin (make create-user). */
+function LoginPage() {
   const { login, expired } = useAuth();
-  const { navigate } = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
@@ -22,7 +21,6 @@ export function LoginPage({ next = "/extractions" }: { next?: string }) {
     setBusy(true);
     try {
       await login(email.trim(), password);
-      navigate(next.startsWith("/") && !next.startsWith("//") ? next : "/extractions", { replace: true });
     } catch (err) {
       const ae = err instanceof ApiError ? err : null;
       setErrors({
@@ -33,7 +31,6 @@ export function LoginPage({ next = "/extractions" }: { next?: string }) {
               ? "Too many failed attempts. Try again in 15 minutes."
               : (ae?.userMessage ?? "Sign-in failed."),
       });
-    } finally {
       setBusy(false);
       setPassword("");
     }
@@ -45,7 +42,7 @@ export function LoginPage({ next = "/extractions" }: { next?: string }) {
         <header className="card-head">
           <div>
             <h2 id="login-title">Sign in</h2>
-            <p>Extraction is available to signed-in users. Ask an administrator for an account.</p>
+            <p>Use your StreamScale account. Ask an administrator if you need one.</p>
           </div>
         </header>
         {expired ? (
@@ -94,10 +91,21 @@ export function LoginPage({ next = "/extractions" }: { next?: string }) {
   );
 }
 
-/** Renders children for signed-in users; otherwise the sign-in form (or the API's error). */
-export function RequireAuth({ children, path }: { children: React.ReactNode; path: string }) {
+/**
+ * One sign-in for the whole site: until there is a session, every address shows the sign-in form
+ * and no page is loaded. Signing in then shows the page that was asked for. /login (old links and
+ * bookmarks) leads to its ?next= page, or to the start page.
+ */
+export function SignInGate({ children }: { children: ReactNode }) {
   const { status, checkError, recheck } = useAuth();
-  if (status === "loading") {
+  const { location, navigate } = useRouter();
+  const leaveLogin = status === "authenticated" && /^\/login\/*$/.test(location.path);
+  const next = location.search.get("next") ?? "/";
+  useEffect(() => {
+    if (leaveLogin) navigate(/^\/(?![/\\])/.test(next) && !next.startsWith("/login") ? next : "/", { replace: true });
+  }, [leaveLogin, next, navigate]);
+
+  if (status === "loading" || leaveLogin) {
     return (
       <main className="narrow" role="status" aria-live="polite">
         <span className="sr-only">Checking your session…</span>
@@ -119,7 +127,7 @@ export function RequireAuth({ children, path }: { children: React.ReactNode; pat
         </main>
       );
     }
-    return <LoginPage next={path} />;
+    return <LoginPage />;
   }
   return <>{children}</>;
 }

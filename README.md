@@ -1,4 +1,4 @@
-# StreamScale — Phases 1–9
+# StreamScale — Phases 1–12
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
 URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
@@ -6,7 +6,7 @@ URL/document extraction engine (Phase 7) with accounts and dashboard pages for i
 ```
 Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
                                       ↘ events.dlq    └→ Redis (real-time: rolling metrics, active users, sessions)
-                                      ↘ analytics.Engine (tumbling + sliding windows)
+                                      ↘ tumbling + sliding windows, computed from the stored events
                                                           ↓
               Kafka (lag only) → analytics-api (REST, :8082) ← PostgreSQL + Redis (read-only)
                                                           ↓  /api
@@ -32,14 +32,22 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 7.4 | Performance measurements, docs consistency, acceptance review |
 | 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
 | 9 | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, schema-based extraction with evidence, semantic search (pgvector); AI panels in the dashboard |
+| 10 | Duplicate and version handling, data lifecycle, reliability and admin tools ([docs/phase-10.md](docs/phase-10.md)) |
+| 11 | Optional monitoring: Prometheus, Grafana, alerts, traces ([docs/phase-11.md](docs/phase-11.md)) |
+| 12.1 | Services that are safe to run as several copies, secure connections, hardened images ([docs/phase-12.md](docs/phase-12.md)) |
+| 12.2 | CI/CD: security scans, signed images, deployment stages ([docs/phase-12.md](docs/phase-12.md#cicd)) |
+| 12.3 | Kubernetes: Helm chart, network policies, autoscaling ([docs/phase-12.md](docs/phase-12.md#kubernetes), [deployment guide](docs/guides/deployment.md)) |
+| 12.4 | Load and failure tests ([docs/phase-12.md](docs/phase-12.md#load-and-failure-tests)) |
+| 12.5 | Backups, restore drill, operations guides ([backup guide](docs/guides/backup.md), [incident guide](docs/guides/incidents.md)) |
 
-Not yet: Kubernetes, Prometheus/Grafana, autoscaling, AWS.
+Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
+points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
 
 ## Prerequisites
 
 - Docker and Docker Compose — **this is all you need to run everything**
-- Go 1.23+ — only to run Go tests or services outside Docker (`export PATH="$HOME/sdk/go/bin:$PATH"` if needed)
-- Node.js 20+ — optional; only for running the dashboard dev server without Docker
+- Go 1.23+ (it downloads the Go version named in `go.mod`) — only to run Go tests or services outside Docker (`export PATH="$HOME/sdk/go/bin:$PATH"` if needed)
+- Node.js 24 — optional; only for running the dashboard dev server without Docker
 - `curl` (optional)
 
 ## Run frontend + backend
@@ -56,7 +64,7 @@ everything healthy (about a minute on first build):
 
 | What | URL |
 |---|---|
-| **Dashboard** | http://localhost:3000 |
+| **Dashboard** | http://localhost:3000 (sign in; create the first account with `make create-user`, below) |
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
 | event-generator health | http://localhost:8080/healthz |
@@ -101,7 +109,7 @@ make dead-letters                                   # failed messages; make repl
 make grafana-password && make up-monitoring         # optional: Grafana :3001, Prometheus :9090, Alertmanager :9093, Tempo :3200 (docs/phase-11.md)
 ```
 
-Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
+Then open http://localhost:3000 and sign in: one sign-in covers every page. From there you can submit one URL
 or up to 100, follow progress (the page refreshes itself until the job finishes), open
 each URL's result, retry failed URLs, export JSON or CSV, delete a job (pending work is
 cancelled and the data permanently removed), search extracted text, and create personal
@@ -234,7 +242,7 @@ Details, limitations and measured evaluation: [docs/phase-9.md](docs/phase-9.md)
 ## Inspecting the backend directly
 
 ```bash
-make api        # /health + /metrics/overview
+make api        # /health (analytics needs a sign-in or key, see below)
 make windows    # closed windows in PostgreSQL
 make realtime   # Redis live view via the processor
 make status     # processing outcomes
@@ -242,16 +250,18 @@ make logs       # follow processor, generator and API logs
 ```
 
 ```bash
-curl -s http://127.0.0.1:8082/metrics/consumer-lag
-curl -s http://127.0.0.1:8082/metrics/latency
-curl -s "http://127.0.0.1:8082/errors?limit=5"
-curl -s "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
+# KEY: a personal API key (dashboard → API keys) or a service key
+AUTH="Authorization: Bearer $KEY"
+curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/consumer-lag
+curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/latency
+curl -s -H "$AUTH" "http://127.0.0.1:8082/errors?limit=5"
+curl -s -H "$AUTH" "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
 ```
 
 ## Phase summaries
 
 **Phase 3 — analytics.** Tumbling 1s (`eps_1s`) and 1m (`metrics_1m`), sliding 5m/1m
-(`metrics_5m_slide_1m`); event-time watermarks; engine behind `pkg/analytics.Engine`.
+(`metrics_5m_slide_1m`); event time; computed from the stored events since Phase 12.1.
 [docs/phase-3.md](docs/phase-3.md)
 
 **Phase 4 — Redis.** Rolling per-second buckets, active users, sessions, per-user rate
@@ -346,6 +356,13 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
 - `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
 - `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
+- `docs/phase-11.md` — monitoring, alerts and tracing
+- `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD,
+  Kubernetes, load and failure tests, backups
+- `docs/guides/` — [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
+  [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md),
+  [security](docs/guides/security.md), [backup and restore](docs/guides/backup.md)
+- `docs/specs/phase-12-spec.md` — Phase 12 specification and acceptance criteria
 
 ## Known limitations
 
@@ -355,6 +372,5 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - Totals and charts use closed windows, so they lag ~1–2 minutes; the live tiles come from Redis.
 - Consumer-lag history in the dashboard is session-local (the API reports point-in-time lag).
 - Latency percentiles read raw rows and are capped at 3 hours per request.
-- Open-window state is in-memory (lost on restart); late events past the watermark are dropped.
 - Redis real-time state is best-effort (can under-count during outages); single-node/Sentinel only.
 - Analytics microbenchmarks are not end-to-end throughput claims.

@@ -1,0 +1,188 @@
+# The slower checks: end-to-end suites, dependency, secret and code scans, image builds and scans.
+# Every pull request; every Monday, because new vulnerabilities appear without a change here; and
+# release.yml runs it for main.
+name: verify
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: End to end (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test-e2e, test-extraction-e2e, worker-test-integration, intelligence-test-integration]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Ubuntu 24.04 blocks the user namespaces that Chromium's own sandbox needs; the renderer
+      # keeps that sandbox on in the tests, as in production.
+      - if: matrix.suite == 'test-extraction-e2e'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make "$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
+
+  # The whole system on an empty k3s: one command deploys it, then events, extraction, network
+  # policies, a second deploy that changes nothing, backup, and a failed and repeated restore.
+  cluster:
+    name: Temporary cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RUNNER_K3S: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Chromium's own sandbox, as in the end-to-end suite above.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: infrastructure/k8s/local.sh up
+      - run: infrastructure/k8s/tests.sh smoke
+      - name: State of the cluster
+        if: ${{ failure() }}
+        run: |
+          infrastructure/k8s/local.sh status || true
+          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          for d in $(kubectl -n streamscale get deploy -o name); do
+            echo "== $d"; kubectl -n streamscale logs "$d" --tail=30 || true
+          done
+
+  dependencies:
+    name: Dependencies and secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the secret scan reads the whole history
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make scan-secrets
+      - if: ${{ !cancelled() }}
+        run: make audit-go
+      - if: ${{ !cancelled() }}
+        run: make audit-python
+      - if: ${{ !cancelled() }}
+        run: make audit-npm
+
+  # The report is judged here and kept as an artifact, not uploaded to code scanning, so this job
+  # needs no write permission.
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: go, build: autobuild }
+          - { language: python, build: none }
+          - { language: javascript-typescript, build: none }
+          - { language: actions, build: none }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build }}
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          upload: never
+          output: ${{ runner.temp }}/codeql
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: ${{ runner.temp }}/codeql/*.sarif
+          if-no-files-found: error
+          retention-days: 14
+      - name: Fail on high and critical results
+        run: |
+          for report in "$RUNNER_TEMP"/codeql/*.sarif; do
+            go run ./infrastructure/security/audit -tool codeql < "$report"
+          done
+
+  list-images:
+    name: List images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "names=$(jq -c 'map(.name)' infrastructure/images.json)" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: Image (${{ matrix.name }})
+    needs: list-images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.list-images.outputs.names) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make scan-images NAME="$NAME"
+        env:
+          NAME: ${{ matrix.name }}
+
+  # One result for branch protection; a skipped or cancelled job counts as a failure.
+  passed:
+    name: Verification passed
+    if: always()
+    needs: [e2e, cluster, dependencies, codeql, list-images, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

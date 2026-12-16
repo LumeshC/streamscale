@@ -53,3 +53,15 @@ func TestEventRetentionSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateOnly(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	c, err := Load()
+	if err != nil || c.MigrateOnly {
+		t.Fatalf("default: %v %v", c.MigrateOnly, err)
+	}
+	t.Setenv("MIGRATE_ONLY", "true")
+	if c, err = Load(); err != nil || !c.MigrateOnly {
+		t.Fatalf("MIGRATE_ONLY=true: %v %v", c.MigrateOnly, err)
+	}
+}

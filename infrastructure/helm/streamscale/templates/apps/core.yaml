@@ -1,0 +1,172 @@
+{{- include "ss.guard" . -}}
+{{- include "ss.guardSecrets" . -}}
+{{- $root := . -}}
+{{- $w := .Values.workloads -}}
+{{- /* ---------------- stream-processor ---------------- */}}
+{{- $c := dict "root" . "component" "stream-processor" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  {{- /* replicas are owned by the KEDA ScaledObject */}}
+  revisionHistoryLimit: 3
+  {{- include "ss.strategy" . | nindent 2 }}
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: stream-processor
+          image: {{ include "ss.image" (dict "root" . "name" "stream-processor") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8081}]
+          env:
+            {{- include "ss.env.common" . | nindent 12 }}
+            {{- include "ss.env.kafka" . | nindent 12 }}
+            {{- include "ss.env.db" . | nindent 12 }}
+            {{- include "ss.env.redis" . | nindent 12 }}
+            - {name: OTEL_SAMPLE_RATIO, value: {{ .Values.config.otel.eventsSampleRatio | quote }}}
+            - {name: KAFKA_TOPIC, value: events}
+            - {name: KAFKA_PARTITIONS, value: {{ .Values.kafka.partitions.events | quote }}}
+            - {name: KAFKA_DLQ_TOPIC, value: events.dlq}
+            - {name: KAFKA_DLQ_PARTITIONS, value: {{ .Values.kafka.partitions.small | quote }}}
+            - {name: KAFKA_GROUP_ID, value: streamscale-processor}
+            - {name: HTTP_ADDR, value: ":8081"}
+            - {name: ANALYTICS_ENABLED, value: "true"}
+            - {name: ANALYTICS_ALLOWED_LATENESS_MS, value: "30000"}
+            - {name: EVENTS_RETENTION_DAYS, value: {{ .Values.config.eventsRetentionDays | quote }}}
+            - {name: REDIS_POOL_SIZE, value: "20"}
+            - {name: REDIS_OP_TIMEOUT_MS, value: "300"}
+            - {name: REALTIME_USER_RATE_LIMIT, value: "50"}
+          {{- include "ss.probes" (dict "port" "http" "live" "/healthz" "ready" "/readyz") | nindent 10 }}
+          resources: {{- toYaml $w.streamProcessor.resources | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+---
+{{- $c = dict "root" . "component" "analytics-api" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  revisionHistoryLimit: 3
+  {{- include "ss.strategy" . | nindent 2 }}
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: analytics-api
+          image: {{ include "ss.image" (dict "root" . "name" "analytics-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8082}]
+          env:
+            {{- include "ss.env.common" . | nindent 12 }}
+            {{- include "ss.env.kafka" . | nindent 12 }}
+            {{- include "ss.env.db" . | nindent 12 }}
+            {{- include "ss.env.redis" . | nindent 12 }}
+            {{- include "ss.env.s3" . | nindent 12 }}
+            - {name: API_HTTP_ADDR, value: ":8082"}
+            - {name: API_DB_MAX_CONNS, value: "10"}
+            - {name: API_REQUEST_TIMEOUT_MS, value: "5000"}
+            - {name: API_KAFKA_ENABLED, value: "true"}
+            - {name: KAFKA_GROUP_ID, value: streamscale-processor}
+            - {name: KAFKA_TOPIC, value: events}
+            - {name: API_COOKIE_SECURE, value: {{ .Values.config.cookieSecure | quote }}}
+            {{- if .Values.workloads.intelligenceWorker.enabled }}
+            - {name: API_AI_EMBED_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "intelligence-worker") }}:8086"}
+            {{- end }}
+            - {name: EXTRACTION_FRESHNESS_S, value: {{ .Values.config.extraction.freshnessSeconds | quote }}}
+            - {name: EXTRACTION_CONFIG_VERSION, value: {{ .Values.config.extraction.configVersion | quote }}}
+            - {name: EXTRACTION_STALE_JOB_S, value: {{ .Values.config.extraction.staleJobSeconds | quote }}}
+            - {name: API_DLQ_RECORDER, value: "true"}
+            {{- with .Values.apiKeysSecret.name }}
+            - name: EXTRACTION_API_KEYS
+              valueFrom: {secretKeyRef: {name: {{ . }}, key: {{ $.Values.apiKeysSecret.key }}}}
+            {{- end }}
+          {{- include "ss.probes" (dict "port" "http" "live" "/health" "ready" "/health") | nindent 10 }}
+          resources: {{- toYaml $w.analyticsApi.resources | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+---
+{{- $c = dict "root" . "component" "dashboard" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  revisionHistoryLimit: 3
+  {{- include "ss.strategy" . | nindent 2 }}
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 15
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 101) | nindent 8 }}
+      containers:
+        - name: dashboard
+          image: {{ include "ss.image" (dict "root" . "name" "dashboard") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: DASHBOARD_API_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "analytics-api") }}:8082"}
+          {{- include "ss.probes" (dict "port" "http" "live" "/healthz" "ready" "/healthz") | nindent 10 }}
+          resources: {{- toYaml $w.dashboard.resources | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+{{- if $w.eventGenerator.enabled }}
+---
+{{- $c = dict "root" . "component" "event-generator" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: event-generator
+          image: {{ include "ss.image" (dict "root" . "name" "event-generator") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            {{- include "ss.env.common" . | nindent 12 }}
+            {{- include "ss.env.kafka" . | nindent 12 }}
+            - {name: KAFKA_TOPIC, value: events}
+            - {name: KAFKA_PARTITIONS, value: {{ .Values.kafka.partitions.events | quote }}}
+            - {name: EVENT_RATE, value: {{ $w.eventGenerator.rate | quote }}}
+            - {name: EVENT_COUNT, value: "0"}
+            - {name: HTTP_ADDR, value: ":8080"}
+          {{- include "ss.probes" (dict "port" "http" "live" "/healthz" "ready" "/healthz") | nindent 10 }}
+          resources: {{- toYaml $w.eventGenerator.resources | nindent 12 }}
+{{- end }}

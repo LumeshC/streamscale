@@ -12,13 +12,15 @@ import (
 )
 
 type Config struct {
-	Brokers          []string
-	Topic            string
-	Partitions       int
-	DLQTopic         string
-	DLQPartitions    int
-	GroupID          string
-	DatabaseURL      string
+	Brokers       []string
+	Topic         string
+	Partitions    int
+	DLQTopic      string
+	DLQPartitions int
+	GroupID       string
+	DatabaseURL   string
+	// MigrateOnly applies the migrations and exits: the Kubernetes migration job (Phase 12.3).
+	MigrateOnly      bool
 	HTTPAddr         string
 	MaxRetries       int
 	RetryBase        time.Duration
@@ -103,6 +105,7 @@ func Load() (Config, error) {
 		AnalyticsEnabled: envcfg.String("ANALYTICS_ENABLED", "true") != "false",
 		RedisEnabled:     envcfg.String("REDIS_ENABLED", "true") != "false",
 		Redis:            loadRedis(),
+		MigrateOnly:      envcfg.String("MIGRATE_ONLY", "false") == "true",
 	}
 	if len(c.Brokers) == 0 {
 		return Config{}, fmt.Errorf("KAFKA_BROKERS is required")

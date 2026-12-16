@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.6.0
+  version: 1.7.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
 
-    **Extraction, search and key routes** require a principal: either a signed-in
+    **All data routes** require a principal: either a signed-in
     session (`ss_session` cookie from `POST /v1/auth/login`) or `Authorization:
     Bearer <API key>` (a per-user `ssk_…` key, or a Phase 7 service key). Data is
     owned by the principal; other principals get `404`. Session-authenticated
@@ -14,8 +14,10 @@ info:
     the `ss_csrf` cookie), otherwise `403 csrf_failed`. URLs are validated at
     submission (http/https, ports 80/443, no credentials, no private, loopback,
     link-local or internal destinations) and fetched asynchronously by workers
-    through an SSRF-enforcing egress proxy. The metrics routes below are
-    unchanged and unauthenticated.
+    through an SSRF-enforcing egress proxy.
+
+    **Analytics routes** (`/metrics/*`, `/anomalies`, `/errors`) require the same
+    session or API key (since 1.7.0). Only `/health` and this document are public.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -87,6 +89,7 @@ paths:
       tags: [metrics]
       summary: Totals over a range plus the live real-time view
       operationId: getOverview
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -102,6 +105,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Overview" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -111,6 +115,7 @@ paths:
       tags: [metrics]
       summary: Event-rate time series (paginated)
       operationId: getEventSeries
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -133,6 +138,7 @@ paths:
                         type: array
                         items: { $ref: "#/components/schemas/EventPoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -143,6 +149,7 @@ paths:
       summary: Purchases and revenue time series with a range summary (paginated)
       description: Revenue is summed across currencies (no FX conversion), as stored by the processor.
       operationId: getRevenueSeries
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -166,6 +173,7 @@ paths:
                         type: array
                         items: { $ref: "#/components/schemas/RevenuePoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -175,6 +183,7 @@ paths:
       tags: [metrics]
       summary: Payment success/failure time series with a range summary (paginated)
       operationId: getPaymentSeries
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -198,6 +207,7 @@ paths:
                         type: array
                         items: { $ref: "#/components/schemas/PaymentPoint" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -208,6 +218,7 @@ paths:
       summary: Event counts by region over a range
       description: Not paginated — region cardinality is small and bounded.
       operationId: getRegionBreakdown
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -219,6 +230,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Breakdown" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -229,6 +241,7 @@ paths:
       summary: Event counts by event type over a range
       description: Every supported event type is always listed (0 when absent). Not paginated (7 types).
       operationId: getEventTypeBreakdown
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -244,6 +257,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Breakdown" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -258,6 +272,7 @@ paths:
         is measured from the earliest retained offset. Read directly from Kafka on
         each call; returns `503 unavailable` when Kafka is unreachable or not configured.
       operationId: getConsumerLag
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       responses:
         "200":
           description: Lag snapshot
@@ -266,6 +281,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConsumerLag" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -281,6 +297,7 @@ paths:
         15 minutes; maximum range 3 hours because percentiles read raw rows),
         overall and per minute.
       operationId: getLatency
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -292,6 +309,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Latency" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -305,6 +323,7 @@ paths:
         newest first, with counts by failure reason and the error rate
         (`dlq / (processed + duplicate + dlq)`) over the range. Default range: last 24 h.
       operationId: listErrors
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -323,6 +342,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorList" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -342,6 +362,7 @@ paths:
 
         Severity is `critical` when |z| ≥ 5, otherwise `warning`.
       operationId: listAnomalies
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/From"
         - $ref: "#/components/parameters/To"
@@ -368,6 +389,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AnomalyList" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
@@ -941,7 +963,8 @@ paths:
       description: |
         Sets the `ss_session` cookie (HttpOnly, SameSite=Lax) and the readable
         `ss_csrf` cookie, and returns the CSRF token. Wrong email and wrong password
-        give the same `401`. After 5 failures for an email within 15 minutes: `429`.
+        give the same `401`. After 5 failures for an email within 15 minutes: `429`
+        (`rate_limited`). When too many sign-ins run at once: `429` (`busy`); retry after a few seconds.
       operationId: login
       requestBody:
         required: true
@@ -1931,7 +1954,7 @@ components:
             code:
               type: string
               enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
-                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited,
+                     unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited, busy,
                      csrf_failed, forbidden, nothing_to_retry, retry_limit]
             message: { type: string }
             details:

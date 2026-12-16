@@ -67,7 +67,7 @@ func TestOperationalEndpoints(t *testing.T) {
 	}
 
 	// ---- Kafka: 3 partitions, 30 messages, group commits 10 of them.
-	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1")
+	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3")
 	if err != nil {
 		t.Fatalf("kafka: %v", err)
 	}
@@ -156,6 +156,15 @@ func TestOperationalEndpoints(t *testing.T) {
 		}
 		if n != 100 || len(body["data"].([]any)) < 2 {
 			t.Fatalf("per-minute buckets %v", body["data"])
+		}
+	})
+
+	t.Run("latency of a range without events is zero", func(t *testing.T) {
+		q := url.Values{"from": {base.Add(-2 * time.Hour).Format(time.RFC3339)}, "to": {base.Add(-time.Hour).Format(time.RFC3339)}}
+		code, body := getJSON(t, srv.URL, "/metrics/latency?"+q.Encode())
+		s := body["summary"].(map[string]any)
+		if code != 200 || num(s, "count") != 0 || num(s, "p99_ms") != 0 || len(body["data"].([]any)) != 0 {
+			t.Fatalf("%d %v", code, body)
 		}
 	})
 

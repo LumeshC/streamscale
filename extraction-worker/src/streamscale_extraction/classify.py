@@ -129,8 +129,27 @@ def _text_head(body: bytes, charset: str | None) -> str:
         return head.decode("utf-8", errors="replace")
 
 
-_HTML_RE = re.compile(r"^\s*(<!--.*?-->\s*)*(<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>])", re.I | re.S)
+_SPACE_RE = re.compile(r"\s*")
+_HTML_RE = re.compile(r"<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]", re.I)
 _XML_RE = re.compile(r"^\s*(<\?xml\s|<[A-Za-z_][\w:.-]*[\s>/])", re.S)
+
+
+def _looks_html(text: str) -> bool:
+    """True if an HTML start tag or doctype follows any leading whitespace and comments.
+
+    The comments are skipped by hand, in linear time: one pattern for all of them backtracks
+    exponentially on a page that repeats "--><!--", which any website could send.
+    """
+    pos = 0
+    while True:
+        space = _SPACE_RE.match(text, pos)
+        pos = space.end() if space else pos
+        if not text.startswith("<!--", pos):
+            return _HTML_RE.match(text, pos) is not None
+        end = text.find("-->", pos + 4)
+        if end < 0:
+            return False
+        pos = end + 3
 
 
 def _looks_json(text: str) -> bool:
@@ -208,7 +227,7 @@ def classify(
 
     text = _text_head(body, charset)
     by_content: str | None = None
-    if _HTML_RE.match(text):
+    if _looks_html(text):
         by_content = "html"
     elif _looks_json(text):
         by_content = "json"

@@ -128,14 +128,14 @@ Optional: `make up` is unchanged. **`make up-monitoring`** starts the stack plus
 
 | Service | Image | Where | Notes |
 |---|---|---|---|
-| Prometheus | `prom/prometheus:v2.55.1` | http://127.0.0.1:9090 | scrapes every 15 s; keeps **7 days or 2 GB**, whichever is smaller (volume `streamscale_prometheus`); rules in `infrastructure/monitoring/prometheus/alerts.yml` |
-| Alertmanager | `prom/alertmanager:v0.27.0` | http://127.0.0.1:9093 | one receiver without integrations (decision D3): alerts are only shown |
-| Grafana | `grafana/grafana-oss:11.3.1` | http://127.0.0.1:3001 | dashboards provisioned read-only; anonymous **Viewer**; admin password from `.env` |
+| Prometheus | `prom/prometheus:v3.16.0` | http://127.0.0.1:9090 | scrapes every 15 s; keeps **7 days or 2 GB**, whichever is smaller (volume `streamscale_prometheus`); rules in `infrastructure/monitoring/prometheus/alerts.yml` |
+| Alertmanager | `prom/alertmanager:v0.35.1` | http://127.0.0.1:9093 | one receiver without integrations (decision D3): alerts are only shown |
+| Grafana | `grafana/grafana-oss:13.0.2` (+ Alpine updates) | http://127.0.0.1:3001 | dashboards provisioned read-only; anonymous **Viewer**; admin password from `.env` |
 | postgres-exporter | `prometheuscommunity/postgres-exporter:v0.16.0` | internal | dev credentials of the stack |
 | redis-exporter | `oliver006/redis_exporter:v1.66.0` | internal | |
 | kafka-exporter | `danielqsj/kafka-exporter:v1.8.0` | internal | consumer-group lag per topic and partition, topic offsets, brokers |
-| OpenTelemetry Collector | `otel/opentelemetry-collector:0.114.0` | internal (OTLP :4318/:4317) | batches spans to Tempo; drops `url.full`/`url.query` attributes as a safeguard (11.3) |
-| Tempo | `grafana/tempo:2.6.1` | http://127.0.0.1:3200 | traces kept **48 h** (volume `streamscale_tempo`); Grafana data source `Tempo` (11.3) |
+| OpenTelemetry Collector | `otel/opentelemetry-collector:0.167.0` | internal (OTLP :4318/:4317) | batches spans to Tempo; drops `url.full`/`url.query` attributes as a safeguard (11.3) |
+| Tempo | `grafana/tempo:2.10.11` | http://127.0.0.1:3200 | traces kept **48 h** (volume `streamscale_tempo`); Grafana data source `Tempo` (11.3) |
 
 All UIs listen on 127.0.0.1 only. Prometheus joins the three Compose networks so it can reach
 the renderer and worker on the internal ones; it has no write or admin API enabled. Memory: about
@@ -187,7 +187,10 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | EventProcessorStalled | messages arrive on `events` but the processor reads none | 5 m | critical |
 | EventsDeadLettered | more than 10 events went to `events.dlq` in 15 min | — | warning |
 | EventRetentionFailing | at least 2 event retention runs failed in 3 h | — | warning |
-| ExtractionWorkerStalled | messages arrive on `extraction.jobs`/`retry` but the worker handled none in 15 min | 10 m | critical |
+| EventsWaitingForDatabase | event processing is paused because PostgreSQL is unavailable | 2 m | critical |
+| AnalyticsWindowsFailing | computing finished windows failed more than 3 times in 10 min | 5 m | warning |
+| ExtractionWorkerStalled | messages arrive on the extraction job topics but the worker handled none in 15 min (tries that only failed do not count) | 10 m | critical |
+| ExtractionWorkerRetrying | more than 10 failed tries in 15 min because of a dependency or one message | 5 m | warning |
 | ExtractionFailureRateHigh | > 25 % of attempts fail (at least 20 attempts in 15 min) | 15 m | warning |
 | ExtractionRetryRateHigh | retries > 30 % of attempts (at least 20 attempts) | 15 m | warning |
 | DeadLettersGrowing | new dead letters in the last hour and some are open | — | warning |
@@ -222,11 +225,22 @@ and Kafka connectivity. It resumes from its committed offsets after a restart.
 
 ### eventsdeadlettered
 `events.dlq` reasons on dashboard 2/8. `invalid_json`/`validation_failed` = bad producer input;
-`retries_exhausted` = database trouble (dashboard 6).
+other reasons = the event failed with a working database (an outage pauses processing instead).
 
 ### eventretentionfailing
 The processor's log line `event retention failed` has the cause (usually the database or a lock).
 Each run retries; until one succeeds the event tables grow. See [event-retention.md](event-retention.md).
+
+### eventswaitingfordatabase
+Bring PostgreSQL back (`docker logs docker-postgres-1 --tail 50`; a full disk also counts as unavailable).
+If it is up, read the processor's log line "database unavailable": a refused login (`28P01`, after a password
+change) or a missing database, table or permission also pauses processing. Fix `DATABASE_URL` or the role.
+Processing resumes on its own within 10 seconds and no event is lost, as long as the outage is shorter
+than Kafka keeps events.
+
+### analyticswindowsfailing
+The processor's log line `computing analytics windows failed` has the cause. Nothing is lost: the
+next successful run continues where the last one stopped.
 
 ### extractionworkerstalled
 Is the worker up (ServiceDown)? If it is, check its partitions:
@@ -234,6 +248,12 @@ Is the worker up (ServiceDown)? If it is, check its partitions:
 localhost:9092 --describe --group streamscale-extraction-worker --members`. A member with 0
 partitions (seen after Kafka was recreated empty and the topics re-created later) needs a
 restart: `docker restart docker-extraction-worker-1`. Its health check does not notice this.
+
+### extractionworkerretrying
+`docker logs docker-extraction-worker-1 | grep "worker dependency failed"` names the dependency.
+If PostgreSQL, the object store and Kafka are healthy, one message is stuck: find its source in
+the last "extraction attempt started" line and delete that job; the jobs behind it then continue.
+Content PostgreSQL refuses no longer causes this (it fails as `unstorable_content`).
 
 ### extractionfailureratehigh
 Dashboard 8 → failures by code. `http_*`/`not_found` = the sites; `upstream_*`, `egress_*` =

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
@@ -34,7 +35,8 @@ var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	ErrThrottled          = errors.New("too many failed sign-in attempts")
 	ErrUnauthenticated    = errors.New("authentication required")
-	ErrBadKeyName         = errors.New("name must be 1-100 characters")
+	ErrBusy               = errors.New("too many sign-ins at once")
+	ErrBadKeyName         = errors.New("name must be 1-100 characters without control characters")
 )
 
 // Principal is who a request acts as. ID owns extraction data.
@@ -101,11 +103,16 @@ func randomToken(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// printable reports valid UTF-8 without control characters (PostgreSQL text rejects NUL).
+func printable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
 // NormalizeEmail lower-cases and trims; returns "" if not plausibly an email.
 func NormalizeEmail(email string) string {
 	e := strings.ToLower(strings.TrimSpace(email))
 	at := strings.LastIndexByte(e, '@')
-	if at < 1 || at == len(e)-1 || utf8.RuneCountInString(e) > 254 || strings.ContainsAny(e, " \t\r\n") {
+	if at < 1 || at == len(e)-1 || utf8.RuneCountInString(e) > 254 || strings.Contains(e, " ") || !printable(e) {
 		return ""
 	}
 	return e
@@ -233,7 +240,10 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent string) 
 	if u != nil {
 		stored = u.PasswordHash
 	}
-	ok, verr := VerifyPassword(password, stored)
+	ok, verr := verifyLimited(ctx, password, stored)
+	if errors.Is(verr, ErrBusy) { // nothing was checked: not a failed attempt
+		return nil, ErrBusy
+	}
 	if u == nil || u.Disabled || !ok || verr != nil {
 		if s.Throttle != nil {
 			s.Throttle.Fail(ctx, throttleKey)
@@ -252,9 +262,7 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent string) 
 		return nil, err
 	}
 	now := s.now()
-	if len(userAgent) > 200 {
-		userAgent = userAgent[:200]
-	}
+	userAgent = httpx.CleanText(userAgent, 200)
 	sess := Session{TokenHash: hash(token), UserID: u.ID, CSRFHash: hash(csrf), CreatedAt: now,
 		ExpiresAt: now.Add(s.Settings.SessionTTL), IdleExpiresAt: now.Add(s.Settings.SessionIdle), UserAgent: userAgent}
 	if err := s.Store.CreateSession(ctx, sess); err != nil {
@@ -318,7 +326,10 @@ func (s *Service) DeleteAccount(ctx context.Context, p *Principal, password, con
 	if err != nil {
 		return nil, err
 	}
-	ok, verr := VerifyPassword(password, u.PasswordHash)
+	ok, verr := verifyLimited(ctx, password, u.PasswordHash)
+	if errors.Is(verr, ErrBusy) {
+		return nil, ErrBusy
+	}
 	if u.ID != p.UserID || !ok || verr != nil {
 		if s.Throttle != nil {
 			s.Throttle.Fail(ctx, throttleKey)
@@ -335,7 +346,7 @@ func (s *Service) DeleteAccount(ctx context.Context, p *Principal, password, con
 // NewKey creates a per-user API key and returns its plaintext once.
 func (s *Service) NewKey(ctx context.Context, userID, name string) (*APIKey, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 100 {
+	if name == "" || utf8.RuneCountInString(name) > 100 || !printable(name) {
 		return nil, "", ErrBadKeyName
 	}
 	secret, err := randomToken(32)

@@ -9,10 +9,18 @@ background, by analytics-api.
 |---|---|---|---|---|
 | `extraction.jobs` | 6 | `source_id` | analytics-api | one message per source to extract |
 | `extraction.retry` | 6 | `source_id` | worker, sweeper | delayed re-attempt; not processed before `not_before` |
+| `extraction.documents` | 6 | `source_id` | analytics-api | like `jobs`, for URLs that look like documents (Phase 12.1) |
+| `extraction.documents.retry` | 6 | `source_id` | worker, sweeper | like `retry`, for those |
 | `extraction.completed` | 3 | `source_id` | worker | one per successful **attempt** |
 | `extraction.failed` | 3 | `source_id` | worker, sweeper | one per failed **attempt** (`will_retry` says what happens next) |
 | `extraction.processed` | 3 | `source_id` | worker, sweeper | one logical **terminal** event per source (contract for Phase 9) |
 | `extraction.dlq` | 3 | original key | worker, sweeper | malformed or unknown-version messages; transient failures with attempts exhausted |
+
+**Documents.** The API sends a source to `extraction.documents` when OCR was asked for or the URL's path ends
+in `.pdf`, `.docx`, `.xlsx`, `.zip` or an image extension. It is a guess made before fetching: every
+worker can process every type. `EXTRACTION_WORKLOADS` (`web,documents` by default) selects which topics a
+worker reads. Workers with different workloads need different `EXTRACTION_CONSUMER_GROUP`s. Retries stay
+with the kind of worker that had the source.
 
 Every message is JSON with `schema_version: 1`, `message_type`, `message_id`,
 `produced_at`, `job_id`, `source_id`, `attempt` and `request_id`. Headers repeat

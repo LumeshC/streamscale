@@ -1,0 +1,80 @@
+# Started by hand for a published version: checks every image's signature, then deploys by digest.
+# There is no cluster yet, so the deploy job stops with an error after the checks. verify.yml installs
+# the chart on a temporary cluster for every pull request and before every release.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        required: true
+      version:
+        description: Published version, for example 0.12.34
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: Check signatures
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read # read the images and their signatures
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Only images signed by release.yml on main are accepted
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 0.12.34"; exit 1; }
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          : > digests.txt
+          for name in $(jq -r '.[].name' infrastructure/images.json); do
+            digest=$(docker buildx imagetools inspect "$prefix/$name:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)
+            cosign verify "$prefix/$name@$digest" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" > /dev/null
+            echo "$name $digest" >> digests.txt
+          done
+          # The values file for the chart: helm upgrade ... -f digests.json
+          infrastructure/image-values.sh "$prefix" < digests.txt > digests.json
+          cat digests.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-images
+          path: digests.json
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: ${{ inputs.environment }} # production asks for approval (repository setting)
+    steps:
+      - name: No cluster yet
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          echo "::error::The images are verified, but $TARGET has no cluster. Nothing was deployed."
+          exit 1

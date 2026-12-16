@@ -21,6 +21,8 @@ type Metrics struct {
 	endToEnd   prometheus.Histogram
 	lag        *prometheus.GaugeVec
 	lastOffset *prometheus.GaugeVec
+	// storeWaiting is 1 while an event waits for the database.
+	storeWaiting prometheus.Gauge
 
 	// For the periodic INFO summary (per-event lines are DEBUG).
 	inserted, duplicates, dlqd atomic.Int64
@@ -58,9 +60,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			[]string{"topic", "partition"}),
 		lastOffset: prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: ns, Name: "kafka_consumer_offset",
 			Help: "Offset of the last message read per partition."}, []string{"topic", "partition"}),
+		storeWaiting: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "events_waiting_for_store",
+			Help: "1 while processing is paused because PostgreSQL is unavailable."}),
 		lagByPartition: map[int]int64{},
 	}
-	reg.MustRegister(m.received, m.processed, m.failed, m.dlq, m.duration, m.endToEnd, m.lag, m.lastOffset)
+	reg.MustRegister(m.received, m.processed, m.failed, m.dlq, m.duration, m.endToEnd, m.lag, m.lastOffset, m.storeWaiting)
 	// Known series start at 0 (a counter first seen at N shows no increase).
 	for _, t := range event.AllTypes {
 		for _, o := range []string{"inserted", "duplicate"} {

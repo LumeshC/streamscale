@@ -41,6 +41,9 @@ type Options struct {
 	// MethodRoutes are the method-qualified /v1 routes (Phase 7 extraction,
 	// Phase 8 auth and search). Empty = not mounted.
 	MethodRoutes []httpx.MethodRoute
+	// Protect wraps every analytics route with the sign-in check (auth.Service.Require); only
+	// /health and /openapi.yaml stay public. nil = no check (unit tests of the handlers).
+	Protect func(http.HandlerFunc) http.HandlerFunc
 	// SkipTimeout exempts long downloads from the global request deadline.
 	SkipTimeout func(*http.Request) bool
 	// HTTPMetrics records every request by route template (Phase 11); nil = none.
@@ -60,6 +63,7 @@ type API struct {
 	openapi      []byte
 	anomaly      anomaly.Options
 	methodRoutes []httpx.MethodRoute
+	protect      func(http.HandlerFunc) http.HandlerFunc
 	skipTimeout  func(*http.Request) bool
 	httpMetrics  *obs.HTTPMetrics
 }
@@ -91,6 +95,7 @@ func New(o Options) *API {
 		defRange: o.DefaultRange, maxRange: o.MaxRange,
 		now: o.Now, openapi: o.OpenAPI, anomaly: o.Anomaly,
 		methodRoutes: o.MethodRoutes,
+		protect:      o.Protect,
 		skipTimeout:  o.SkipTimeout,
 		httpMetrics:  o.HTTPMetrics,
 	}

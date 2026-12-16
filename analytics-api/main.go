@@ -16,6 +16,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/kafkalag"
 	"github.com/LumeshC/streamscale/analytics-api/internal/live"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/logging"
 	"github.com/LumeshC/streamscale/pkg/obs"
@@ -23,6 +24,10 @@ import (
 
 func main() {
 	log := logging.New("analytics-api")
+	if err := conn.Init(); err != nil { // Phase 12.1: TLS and login for Kafka and Redis
+		log.Error("connection settings", "err", err)
+		os.Exit(2)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("config", "err", err)
@@ -72,7 +77,7 @@ func main() {
 		lag = kafkalag.New(kafkalag.Options{Brokers: cfg.KafkaBrokers, GroupID: cfg.KafkaGroupID, Topic: cfg.KafkaTopic, Timeout: cfg.KafkaTimeout})
 	}
 
-	routes, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
+	routes, protect, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
 	if err != nil {
 		log.Error("extraction setup", "err", err)
 		os.Exit(2)
@@ -89,6 +94,7 @@ func main() {
 		MaxRange:        cfg.MaxRange,
 		OpenAPI:         api.OpenAPI,
 		MethodRoutes:    routes,
+		Protect:         protect,
 		SkipTimeout:     skipTimeout,
 		HTTPMetrics:     obs.NewHTTPMetrics(reg),
 	})

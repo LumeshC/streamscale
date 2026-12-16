@@ -17,11 +17,12 @@ from opentelemetry.trace import Span, SpanKind
 
 from . import contract, metrics, normalize, sandbox, tracing
 from .classify import Classification, classify
+from .clean import clean
 from .config import Config
 from .connectors import connector_for, extract_sandboxed
 from .connectors.base import ConnectorOutput, ExtractContext, Limits
 from .db import AttemptFields, ResultFields
-from .errors import PERMANENT, TRANSIENT, ExtractionError, InfraError, LeaseLost
+from .errors import PERMANENT, TRANSIENT, ExtractionError, InfraError, LeaseLost, ResultRejected
 from .fetch import FetchedPayload, Fetcher
 from .log import redact_url, sanitize
 from .render import RendererClient, needs_render
@@ -215,16 +216,22 @@ class Worker:
             },
         )
         a = self._run(doc)
-        if a.error is not None:
-            tracing.error(span, a.error.code)
-        span.set_attribute("extraction.outcome", "failed" if a.error else "succeeded")
         mx = metrics.active()
         connector = a.classification.source_type if a.classification else None
         try:
             with mx.stage(connector, "persist") if mx else contextlib.nullcontext():
                 if a.error is None:
-                    self._persist_success(doc, msg, attempt, a)
-                else:
+                    try:
+                        self._persist_success(doc, msg, attempt, a)
+                    except (ResultRejected, ValueError) as exc:
+                        # Content that cannot be encoded, breaks the result contract or is refused
+                        # by PostgreSQL fails this source only; retrying would block the queue.
+                        reason = str(exc) if isinstance(exc, ResultRejected) else type(exc).__name__
+                        log.warning("result could not be stored", extra={"source_id": source_id, "exc_type": reason})
+                        a.error = ExtractionError(
+                            "unstorable_content", f"the extracted content could not be stored ({reason})"
+                        )
+                if a.error is not None:
                     self._persist_failure(doc, msg, attempt, a)
         except LeaseLost:
             log.warning(
@@ -232,6 +239,10 @@ class Worker:
                 extra={"source_id": source_id, "attempt": attempt},
             )
             return
+        finally:
+            if a.error is not None:
+                tracing.error(span, a.error.code)
+            span.set_attribute("extraction.outcome", "failed" if a.error else "succeeded")
         if mx is not None:
             e = a.error
             mx.attempt("failed" if e else "succeeded", e.error_class if e else None, e.code if e else None, connector)
@@ -399,6 +410,7 @@ class Worker:
                             "render_failed", f"page looked client-rendered but rendering failed ({exc.code})"
                         )
             assert a.output is not None
+            a.output.make_storable()
             connector = connector_for(a.classification.source_type)
             a.connector_name, a.connector_version = connector.name, connector.version
             a.extract_ms = int((time.monotonic() - t0) * 1000)
@@ -443,7 +455,7 @@ class Worker:
 
         sd = out.structured_data
         inline_sd = sd if sd is None or len(json.dumps(sd)) <= self.limits.inline_structured_bytes else None
-        metadata = {"http_status": p.status, "headers": p.headers, **out.metadata}
+        metadata, _ = clean({"http_status": p.status, "headers": p.headers, **out.metadata})
         snap = normalize.snapshot(out.title, text, metadata, sd, [ln.url for ln in out.links])
         nhash = normalize.snapshot_hash(snap)
 
@@ -729,7 +741,7 @@ class Worker:
             retry.update(contract.envelope(contract.TYPE_JOB, jid, sid, attempt + 1, rid))
             retry["not_before"] = contract.rfc3339(nxt)
             retry["previous_error"] = {"code": err["code"], "class": err["class"]}
-            add(t.retry, retry)
+            add(t.retry_for(msg.topic), retry)
             return out
         add(
             t.processed,

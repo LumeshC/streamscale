@@ -31,11 +31,11 @@ import (
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/netguard"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -90,7 +90,7 @@ func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, 
 	if !ok {
 		t.Fatalf("container not on network %s", netName)
 	}
-	return n.IPAddress
+	return n.IPAddress.String()
 }
 
 func dumpLogs(t *testing.T, ctx context.Context, name string, c testcontainers.Container) {
@@ -153,7 +153,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	t.Cleanup(admin.Close)
 	applyProcessorMigrations(t, ctx, admin)
 
-	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1",
+	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3",
 		network.WithNetwork([]string{"kafka"}, pub),
 		network.WithNetwork([]string{"kafka"}, backend),
 		testcontainers.WithConfigModifier(func(c *container.Config) { c.Hostname = "kafka" }),
@@ -163,7 +163,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	term(kc)
 	brokers, _ := kc.Brokers(ctx)
-	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6, contract.TopicCompleted: 3,
+	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6,
+		contract.TopicDocuments: 6, contract.TopicDocumentsRetry: 6, contract.TopicCompleted: 3,
 		contract.TopicFailed: 3, contract.TopicProcessed: 3, contract.TopicDLQ: 3,
 		intelcontract.TopicRequests: 3, intelcontract.TopicEvents: 3, intelcontract.TopicDLQ: 3}
 	if err := ktopic.EnsureMany(ctx, brokers, topics, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
@@ -172,7 +173,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 
 	obj, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:          "versity/versitygw:v1.0.13",
+			Image:          "versity/versitygw:v1.12.0",
 			Cmd:            []string{"posix", "/tmp"},
 			Env:            map[string]string{"ROOT_ACCESS_KEY": s3User, "ROOT_SECRET_KEY": s3Secret},
 			ExposedPorts:   []string{"7070/tcp"},
@@ -188,7 +189,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	term(obj)
 	objHost, _ := obj.Host(ctx)
 	objPort, _ := obj.MappedPort(ctx, "7070/tcp")
-	objEndpoint := fmt.Sprintf("%s:%d", objHost, objPort.Int())
+	objEndpoint := fmt.Sprintf("%s:%d", objHost, objPort.Num())
 	mc, err := minio.New(objEndpoint, &minio.Options{Creds: credentials.NewStaticV4(s3User, s3Secret, ""),
 		Region: "us-east-1", BucketLookup: minio.BucketLookupPath})
 	if err != nil {
@@ -198,9 +199,24 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatalf("bucket: %v", err)
 	}
 
+	// Fixed names, so a run replaces the images of the last one; `make test-extraction-e2e` removes
+	// the replaced ones by this label.
 	build := func(dockerfile, target string) testcontainers.FromDockerfile {
-		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true,
-			BuildOptionsModifier: func(o *types.ImageBuildOptions) { o.Target = target }}
+		var out bytes.Buffer
+		t.Cleanup(func() { // the error of a failed build names the command, not its reason
+			if s := out.String(); t.Failed() && s != "" && !strings.Contains(s, "Successfully built") {
+				t.Logf("building %s:\n%s", dockerfile, s[max(0, len(s)-6000):])
+			}
+		})
+		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true, BuildLogWriter: &out,
+			Repo: "streamscale-e2e", Tag: filepath.Base(filepath.Dir(dockerfile)),
+			BuildOptionsModifier: func(o *client.ImageBuildOptions) {
+				o.Target = target
+				if o.Labels == nil {
+					o.Labels = map[string]string{}
+				}
+				o.Labels["streamscale.e2e"] = "true"
+			}}
 	}
 
 	fx, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -370,7 +386,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		Settings: extraction.Settings{MaxAttempts: 3, RetryBase: time.Second, RetryMax: 2 * time.Second,
 			Freshness: time.Hour, ConfigVersion: "extraction-config/1",
 			SweepInterval: time.Second, DispatchGrace: 2 * time.Second,
-			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry, Completed: contract.TopicCompleted,
+			Topics: extraction.Topics{Jobs: contract.TopicJobs, Retry: contract.TopicRetry,
+				Documents: contract.TopicDocuments, DocumentsRetry: contract.TopicDocumentsRetry, Completed: contract.TopicCompleted,
 				Failed: contract.TopicFailed, Processed: contract.TopicProcessed, DLQ: contract.TopicDLQ}}}
 	sweepCtx, stopSweep := context.WithCancel(context.Background())
 	t.Cleanup(stopSweep)

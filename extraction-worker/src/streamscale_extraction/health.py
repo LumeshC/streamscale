@@ -12,13 +12,19 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from . import metrics
 
 
-def serve(addr: str, ready: Callable[[], tuple[bool, dict[str, str]]]) -> ThreadingHTTPServer:
+def serve(
+    addr: str,
+    ready: Callable[[], tuple[bool, dict[str, str]]],
+    alive: Callable[[], tuple[bool, str]] | None = None,
+) -> ThreadingHTTPServer:
+    """alive (optional) lets /healthz fail when the work loop stops, so the pod is restarted."""
     host, _, port = addr.rpartition(":")
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path == "/healthz":
-                self._send(200, {"status": "ok"})
+                ok, detail = alive() if alive is not None else (True, "")
+                self._send(200 if ok else 503, {"status": "ok"} if ok else {"status": "stalled", "detail": detail})
             elif self.path == "/readyz":
                 ok, checks = ready()
                 self._send(200 if ok else 503, {"status": "ready" if ok else "not_ready", "checks": checks})

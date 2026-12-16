@@ -7,7 +7,9 @@ Status: **8.1 (backend) implemented**; 8.2 (dashboard) and 8.3 (hardening) follo
 
 - **Local accounts** in PostgreSQL (`users`). Passwords are hashed with Argon2id
   (m = 19 MiB, t = 2, p = 1, random salt, PHC string) and must be at least 12
-  characters. There is no self-service sign-up: an operator creates accounts.
+  characters. At most 4 password checks run at once per API process (each needs 19 MiB);
+  a sign-in that waits longer than 2 s gets `429` (`busy`) with `Retry-After: 5` and does not count
+  as a failed attempt. There is no self-service sign-up: an operator creates accounts.
 
   ```bash
   make create-user EMAIL=you@example.com ROLE=admin   # prompts for the password
@@ -66,8 +68,13 @@ The browser calls `/api/v1/...`; nginx and Vite strip `/api`.
 | GET | `/v1/extractions/{id}/sources/{sid}/result` · `/artifacts/{name}` | unchanged |
 | GET | `/v1/search?q=` | full-text search over your results |
 
-`/health`, `/metrics/*`, `/errors`, `/anomalies` and `/openapi.yaml` are unchanged and
-unauthenticated (D2).
+`/metrics/*`, `/errors` and `/anomalies` return the same data as before but need the same
+session or API key as everything else since 2026-12-15 (API 1.7.0; this replaces decision D2).
+Only `/health` (probes) and `/openapi.yaml` are public.
+
+The dashboard has **one sign-in page** in front of every page: until there is a session, any
+address shows the sign-in form, nothing else is loaded, and signing in opens the address that was
+asked for.
 
 ## Delete (decision D3)
 
@@ -170,7 +177,7 @@ How it behaves:
 |---|---|
 | `lib/urls.test.ts` | URL policy (schemes, credentials, ports, IPv4/IPv6 private and loopback, hex IP forms, internal hostnames), batch parsing, duplicates, the 100-URL limit |
 | `api/extraction.test.ts` | CSRF header on mutations only, the 401 event, 204 handling, `/api` prefixing for download links |
-| `pages/phase8.test.tsx` | analytics stays open while extraction needs sign-in; login validation, generic failure and `?next=`; session-expiry notice; submit validation and server error mapping; job polling stops at a terminal status; error details, retry, delete confirmation; job load errors with request ID; result preview escaping and `javascript:` links not linked; article, product and CSV views; search highlighting without HTML injection, empty and validation states; key shown once, then revoked |
+| `pages/phase8.test.tsx` | every address shows only the sign-in form until signed in, and loads no data; analytics opens after sign-in and closes on sign-out or expiry; login validation, generic failure and `?next=`; session-expiry notice; submit validation and server error mapping; job polling stops at a terminal status; error details, retry, delete confirmation; job load errors with request ID; result preview escaping and `javascript:` links not linked; article, product and CSV views; search highlighting without HTML injection, empty and validation states; key shown once, then revoked |
 
 Browser check against the live stack (`make up`): sign in, rejected metadata address,
 a real job on `https://example.com/` through to its result preview, search, the keys page,
@@ -212,7 +219,7 @@ All suites were run one after another on the 2-vCPU Colima VM; every one exited 
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
-| 1 | Analytics routes unchanged and open; existing suites pass | Met | analytics-api and stream-processor e2e pass; `/` renders without sign-in (frontend test + browser). Changes to existing tests: the migration test now drops the 0006 tables when downgrading and expects 6 versions; `App.test.tsx` imports `Dashboard` from its new module (one line) |
+| 1 | Analytics routes unchanged and open; existing suites pass | Met then; since 2026-12-15 they need a sign-in, by request | analytics-api and stream-processor e2e pass; `/` renders without sign-in (frontend test + browser). Changes to existing tests: the migration test now drops the 0006 tables when downgrading and expects 6 versions; `App.test.tsx` imports `Dashboard` from its new module (one line) |
 | 2 | Phase 7 env-key clients keep working | Met, with two documented changes | Phase 7 e2e subtests pass with env keys. Without any credential the routes now return `401` instead of `503`, and `DELETE` on a job is now a real operation instead of `405` |
 | 3 | Login, logout, me, throttling, expiry, cookie flags | Met | `internal/auth` tests; e2e logout; live check (HttpOnly cookie, 200/401) |
 | 4 | CSRF on session mutations; Bearer unaffected | Met | auth unit tests; e2e submit without the token → 403; README `curl` run with a personal key |

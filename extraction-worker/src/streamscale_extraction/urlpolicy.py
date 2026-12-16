@@ -33,8 +33,7 @@ _BLOCKED_V4 = [
 _BLOCKED_V6 = [
     ipaddress.ip_network(n)
     for n in (
-        "::/128",
-        "::1/128",
+        "::/96",  # ::, ::1 and IPv4-compatible addresses
         "64:ff9b:1::/48",
         "100::/64",
         "2001::/23",

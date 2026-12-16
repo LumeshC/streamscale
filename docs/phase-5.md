@@ -9,7 +9,12 @@ Kafka → stream-processor ─┬→ PostgreSQL  metrics_windows (closed windows
                                                          analytics-api (Go, :8082, read-only)
 ```
 
-The API is **read-only**. It never writes, never runs migrations (the processor
+> Describes the analytics endpoints as built in Phase 5. Since Phases 7 and 8 the same API also has
+> the `/v1/*` extraction and account routes, which write through a separate connection pool. Since
+> 2026-12-15 the analytics endpoints need a sign-in or API key too
+> ([phase-8.md](phase-8.md#accounts-and-sign-in-decision-d1)); `/health` and `/openapi.yaml` do not.
+
+The analytics API is **read-only**. It never writes, never runs migrations (the processor
 owns the schema), and never scans the raw `events` table — every endpoint reads
 the pre-aggregated `metrics_windows` rows (and, for the live block, Redis).
 The pool sets `default_transaction_read_only=on`.
@@ -182,7 +187,8 @@ The spec also passes `openapi-spec-validator` (OpenAPI 3.0).
 
 ## Known limitations
 
-- No authentication, authorization or rate limiting on the API yet (local/internal use).
+- No per-user authorization or rate limiting on the analytics routes: every signed-in user sees
+  the same analytics. (They had no sign-in at all until 2026-12-15.)
 - Totals cover **closed** windows only (~1–2 min behind); use the `live` block for "now".
 - Revenue sums amounts across currencies (as the processor stores it).
 - Anomaly detection is on-read and stateless: no history of acknowledged anomalies, no alerting.

@@ -47,6 +47,12 @@ func readJSON(r *http.Request, v any) error {
 	return nil
 }
 
+func writeBusy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "5")
+	httpx.WriteError(w, r, httpx.NewError(http.StatusTooManyRequests, httpx.CodeBusy,
+		"too many sign-ins at once; try again in a few seconds"))
+}
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
@@ -73,6 +79,9 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "900")
 		httpx.WriteError(w, r, httpx.NewError(http.StatusTooManyRequests, httpx.CodeRateLimited,
 			"too many failed sign-in attempts; try again later"))
+		return
+	case errors.Is(err, ErrBusy):
+		writeBusy(w, r)
 		return
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteError(w, r, httpx.NewError(http.StatusUnauthorized, httpx.CodeUnauthorized,
@@ -135,6 +144,9 @@ func (h *Handler) deleteMe(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "900")
 		httpx.WriteError(w, r, httpx.NewError(http.StatusTooManyRequests, httpx.CodeRateLimited,
 			"too many failed attempts; try again later"))
+		return
+	case errors.Is(err, ErrBusy):
+		writeBusy(w, r)
 		return
 	case errors.Is(err, ErrInvalidCredentials):
 		// 403, not 401: the session is still valid; a 401 would make clients sign out.
@@ -229,6 +241,10 @@ func (h *Handler) createKey(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) revokeKey(w http.ResponseWriter, r *http.Request) {
 	p := h.requireUser(w, r)
 	if p == nil {
+		return
+	}
+	if !httpx.ValidText(r.PathValue("key_id")) {
+		httpx.WriteError(w, r, httpx.NotFound("API key not found"))
 		return
 	}
 	ok, err := h.Svc.Store.RevokeKey(r.Context(), p.UserID, r.PathValue("key_id"), time.Now().UTC())

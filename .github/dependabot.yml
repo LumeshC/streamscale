@@ -1,0 +1,77 @@
+# Weekly update proposals. The cooldown waits a week after a release, so a bad or hijacked release
+# has time to be noticed; security updates are not delayed.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      go: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # Compiling 9.24.1 takes 1.5 GB of memory (9.17.3: 0.5 GB), too much for a 4 GB Docker VM.
+      # audit-go still reports vulnerabilities in the version we use.
+      - dependency-name: github.com/redis/go-redis/v9
+        versions: [">=9.18.0"]
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      npm: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: pip
+    directories: [/extraction-worker, /extraction-renderer, /intelligence-worker]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      python: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # Must match the renderer's base image; update both together by hand.
+      - dependency-name: playwright
+  - package-ecosystem: docker
+    directories:
+      - /analytics-api
+      - /dashboard
+      - /egress-proxy
+      - /event-generator
+      - /extraction-renderer
+      - /extraction-worker
+      - /intelligence-worker
+      - /stream-processor
+      - /infrastructure/docker/postgres
+      - /infrastructure/docker/kafka
+      - /infrastructure/docker/redis
+      - /infrastructure/docker/objectstore
+      - /infrastructure/docker/grafana
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      images: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # A new PostgreSQL major version needs a data migration.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: playwright/python
+      # Major versions of the infrastructure need a tested upgrade, as Kafka 4 did.
+      - dependency-name: apache/kafka
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+      - dependency-name: grafana/grafana-oss
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker-compose
+    directory: /infrastructure/docker
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      monitoring: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # Tempo 3 replaces the single-binary storage used here.
+      - dependency-name: grafana/tempo
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
