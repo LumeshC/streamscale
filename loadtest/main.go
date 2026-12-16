@@ -7,6 +7,9 @@
 //	loadtest windows  -from T -to T                   1-minute windows equal the stored events
 //	loadtest api      -duration D -concurrency C      analytics API latency
 //	loadtest extract  -run ID -sources N -per-job K   extraction throughput and latency
+//	loadtest visits   -run ID -sites N -duration D    visits for the collector (Phase 14)
+//	loadtest visits-stored -run ID -expect N          every visit stored once and counted by the API
+//	loadtest signin   -n N                            time to sign in
 //	loadtest jobs     -ids a,b,c                      every job finished, sources stored once
 package main
 
@@ -18,7 +21,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: loadtest events|stored|windows|api|extract|jobs [flags]")
+		fmt.Fprintln(os.Stderr, "usage: loadtest events|stored|windows|api|extract|jobs|visits|visits-stored|signin [flags]")
 		os.Exit(2)
 	}
 	cmds := map[string]func([]string) (any, error){
@@ -28,6 +31,10 @@ func main() {
 		"api":     runAPI,
 		"extract": runExtract,
 		"jobs":    runJobs,
+		"visits":  runVisits,
+		"signin":  runSignin,
+
+		"visits-stored": runVisitsStored,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {

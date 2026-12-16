@@ -34,6 +34,9 @@ config:
   # Session cookie over HTTPS. Only the local cluster (plain HTTP through a port-forward) turns it off.
   cookieSecure: true
   eventsRetentionDays: 0
+  # Visitor statistics (Phase 14): days that single visits are kept (3-90), months of daily totals (4-120).
+  siteVisitsRetentionDays: 7
+  siteTotalsRetentionMonths: 13
   extraction:
     freshnessSeconds: 3600
     # Website reports (Phase 13): pages per report, the most a request may ask for, time limit.
@@ -69,6 +72,9 @@ kafka:
     events: 3
     extractionJobs: 6
     small: 3
+  # Largest size of the topics site.events and site.events.dlq, per partition. A visit takes about 340 bytes, so
+  # 1 GiB holds about 3 million. During a long database outage the oldest visits beyond this are lost.
+  visitsRetentionBytes: 1073741824
 database:
   # Secret with the full connection URL (postgres://user:password@host:5432/db?sslmode=...).
   secret: {name: streamscale-database, key: url}
@@ -124,7 +130,8 @@ scaleDownStabilizationSeconds: 300
 workloads:
   streamProcessor:
     # Kafka lag per copy before another starts; never more copies than partitions of "events".
-    autoscaling: {minReplicas: 1, maxReplicas: 3, lagThreshold: 1000}
+    # visitsLagThreshold: the same for visits of websites (topic site.events).
+    autoscaling: {minReplicas: 1, maxReplicas: 3, lagThreshold: 1000, visitsLagThreshold: 5000}
     resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
   analyticsApi:
     autoscaling: {minReplicas: 2, maxReplicas: 4, cpuUtilization: 70}
@@ -132,6 +139,25 @@ workloads:
   dashboard:
     autoscaling: {minReplicas: 2, maxReplicas: 3, cpuUtilization: 70}
     resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 128Mi}}
+  collector:
+    # Takes visits from websites (Phase 14); open to everyone, at ingress.collectorHost. Off: no visitor statistics.
+    enabled: false
+    # Addresses of the ingress controller's pods (CIDRs). Only they are believed about who the visitor is;
+    # without them all visitors would share one address, one limit and one country. Required in production.
+    trustedProxies: []
+    # Visits per second and in one go, for each address and for each website; per copy.
+    addressRps: 10
+    addressBurst: 60
+    siteRps: 200
+    siteBurst: 1000
+    # Every copy downloads the country database once a month through the egress proxy (DB-IP Country Lite, CC BY 4.0;
+    # {month} stands for 2026-12). Empty: countries are unknown.
+    countryDbUrl: "https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz"
+    # Where browsers reach it; empty: https://<ingress.collectorHost>.
+    publicUrl: ""
+    autoscaling: {minReplicas: 2, maxReplicas: 4, cpuUtilization: 70}
+    # The CPU limit keeps a flood of visits from taking the processors of the API and the dashboard.
+    resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {cpu: "1", memory: 256Mi}}
   egressProxy:
     replicas: 2
     resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 256Mi}}
@@ -180,6 +206,9 @@ ingress:
   host: streamscale.example.com
   # Existing kubernetes.io/tls Secret.
   tlsSecret: streamscale-tls
+  # The collector has a host name of its own: it is public, and the dashboard's cookie is never sent to it.
+  collectorHost: ""
+  collectorTlsSecret: ""
   annotations: {}
 
 networkPolicy:
@@ -193,6 +222,7 @@ networkPolicy:
   # Where external PostgreSQL, Kafka, Redis and S3 live (production): CIDR -> ports.
   externalBackends: []
   # - {cidr: 10.0.0.0/16, ports: [5432, 9092, 9093, 6379, 443]}
+  # The collector is public, so of these it gets only the ports named in kafka.brokers.
   # The model server the AI worker calls.
   modelServer: {cidr: "", port: 11434}
   # Address ranges the egress proxy may never reach directly (its own checks run too).

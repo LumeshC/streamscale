@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/LumeshC/streamscale/pkg/obs"
+	"github.com/LumeshC/streamscale/pkg/visit"
 	"io"
 	"log/slog"
 	"net/http"
@@ -79,6 +80,8 @@ type xenv struct {
 	objects     extraction.Objects // Phase 10.2: cleanup runs in the test
 	svc         *extraction.Service
 	pub         extraction.Publisher
+	build       func(dockerfile, target string) testcontainers.FromDockerfile
+	public      string // network of the fixture websites
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -171,7 +174,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	topics := map[string]int{contract.TopicJobs: 6, contract.TopicRetry: 6,
 		contract.TopicDocuments: 6, contract.TopicDocumentsRetry: 6, contract.TopicCompleted: 3,
 		contract.TopicFailed: 3, contract.TopicProcessed: 3, contract.TopicDLQ: 3,
-		intelcontract.TopicRequests: 3, intelcontract.TopicEvents: 3, intelcontract.TopicDLQ: 3}
+		intelcontract.TopicRequests: 3, intelcontract.TopicEvents: 3, intelcontract.TopicDLQ: 3,
+		visit.Topic: visit.Partitions}
 	if err := ktopic.EnsureMany(ctx, brokers, topics, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatalf("topics: %v", err)
 	}
@@ -436,13 +440,14 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		Topic: intelcontract.TopicRequests, Log: log}
 	routes = append(routes, aiH.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
-		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour}}).Routes()...)
-	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes,
+		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour,
+			CollectorURL: "http://collector.test:8084", VisitDays: 7}}).Routes()...)
+	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes, Protect: authSvc.RequireOperator,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+	e := &xenv{build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
 		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc, objects: objects, svc: svc, pub: pub0}
 	t.Cleanup(func() {
@@ -951,6 +956,8 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase13Subtests(t, ctx, e)
 	phase132Subtests(t, ctx, e)
 	phase133Subtests(t, ctx, e)
+	phase141Subtests(t, ctx, e)
+	phase142Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

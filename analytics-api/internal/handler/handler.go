@@ -41,7 +41,7 @@ type Options struct {
 	// MethodRoutes are the method-qualified /v1 routes (Phase 7 extraction,
 	// Phase 8 auth and search). Empty = not mounted.
 	MethodRoutes []httpx.MethodRoute
-	// Protect wraps every analytics route with the sign-in check (auth.Service.Require); only
+	// Protect wraps every analytics route with the sign-in check (auth.Service.RequireOperator); only
 	// /health and /openapi.yaml stay public. nil = no check (unit tests of the handlers).
 	Protect func(http.HandlerFunc) http.HandlerFunc
 	// SkipTimeout exempts long downloads from the global request deadline.

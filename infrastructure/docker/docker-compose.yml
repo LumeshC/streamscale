@@ -138,8 +138,14 @@ services:
         for t in extraction.jobs extraction.retry extraction.documents extraction.documents.retry; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 6 --replication-factor 1
         done
-        for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
+        for t in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq site.events site.events.dlq; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 3 --replication-factor 1
+        done
+        # Visits (Phase 14) wait here at most 3 days for PostgreSQL, unreadable ones 6 days. A day's file is closed
+        # after a day, otherwise the last file would keep them longer. At most
+        # 0.5 GB per partition, so that a flood of made-up visits cannot fill the disk.
+        for t in site.events:259200000 site.events.dlq:518400000; do
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter --topic $${t%:*} --add-config retention.ms=$${t#*:},segment.ms=86400000,retention.bytes=536870912,segment.bytes=134217728
         done
         # With event retention on, events stay in Kafka for 1 day (instead of 7), so PostgreSQL
         # always keeps an event longer than Kafka can redeliver it. Off: back to the defaults.
@@ -190,6 +196,9 @@ services:
       # Delete raw events and processing records after N days (0 = keep; otherwise >= 2).
       EVENTS_RETENTION_DAYS: ${EVENTS_RETENTION_DAYS:-0}
       EVENTS_CLEANUP_INTERVAL_S: ${EVENTS_CLEANUP_INTERVAL_S:-3600}
+      # Visits of websites (Phase 14): days of single visits (today included), months of daily totals.
+      SITE_VISITS_RETENTION_DAYS: ${SITE_VISITS_RETENTION_DAYS:-7}
+      SITE_TOTALS_RETENTION_MONTHS: ${SITE_TOTALS_RETENTION_MONTHS:-13}
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
       REDIS_POOL_SIZE: "20"
@@ -243,6 +252,9 @@ services:
       API_AI_EMBED_URL: http://intelligence-worker:8086 # Phase 9 semantic search (query embeddings)
       # Phase 10: reuse window and identity; 10.2 retention (0 = keep) and cleanup of unreferenced files.
       EXTRACTION_FRESHNESS_S: ${EXTRACTION_FRESHNESS_S:-3600}
+      # Phase 14: where websites reach the collector; part of the line an owner adds to a website.
+      COLLECTOR_PUBLIC_URL: ${COLLECTOR_PUBLIC_URL:-http://localhost:8084}
+      SITE_VISITS_RETENTION_DAYS: ${SITE_VISITS_RETENTION_DAYS:-7} # as for the stream-processor
       SITE_REPORT_PAGES: ${SITE_REPORT_PAGES:-100}
       SITE_REPORT_MAX_PAGES: ${SITE_REPORT_MAX_PAGES:-500}
       SITE_REPORT_TIMEOUT_S: ${SITE_REPORT_TIMEOUT_S:-3600}
@@ -401,6 +413,38 @@ services:
     networks: [default, ss-egress]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Phase 14: takes page views from websites (public by design; no database, no accounts).
+  # The country database is optional: make country-db.
+  collector:
+    <<: *hardened
+    mem_limit: 256m
+    logging: *default-logging
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: collector/Dockerfile
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      COLLECTOR_LISTEN_ADDR: ":8084"
+      COLLECTOR_HEALTH_ADDR: ":8085"
+      KAFKA_BROKERS: kafka:9092
+      COLLECTOR_COUNTRY_DB: /geo/country.mmdb
+      COLLECTOR_TRUSTED_PROXIES: ${COLLECTOR_TRUSTED_PROXIES:-}
+      COLLECTOR_ADDRESS_RPS: ${COLLECTOR_ADDRESS_RPS:-10}
+      COLLECTOR_SITE_RPS: ${COLLECTOR_SITE_RPS:-200}
+      LOG_LEVEL: info
+    volumes:
+      - ../../geo:/geo:ro
+    ports:
+      - "127.0.0.1:8084:8084"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8085/healthz"]
       interval: 5s
       timeout: 3s
       retries: 10

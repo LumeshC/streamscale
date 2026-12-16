@@ -1,4 +1,4 @@
-.PHONY: chart-check backup-test backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+.PHONY: country-db chart-check backup-test backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
@@ -10,7 +10,7 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wil
 
 # CI adds GOTESTFLAGS=-race.
 test-unit:
-	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./infrastructure/monitoring/ ./infrastructure/security/...
+	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/security/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists.
 COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
@@ -69,6 +69,15 @@ up:
 
 down:
 	$(COMPOSE) down -v
+
+# Phase 14: the country database of the visit collector, DB-IP Country Lite (CC BY 4.0; pages that show
+# countries link to DB-IP.com). New every month; a running collector takes the new file by itself.
+COUNTRY_DB_MONTH ?= $(shell date -u +%Y-%m)
+country-db:
+	@mkdir -p geo
+	curl -fsSL --max-time 120 -o geo/country.mmdb.gz https://download.db-ip.com/free/dbip-country-lite-$(COUNTRY_DB_MONTH).mmdb.gz
+	gunzip -c geo/country.mmdb.gz > geo/.country.tmp && go run ./collector/countrycheck geo/.country.tmp
+	mv geo/.country.tmp geo/country.mmdb && rm geo/country.mmdb.gz
 
 # ---- Phase 11.2: optional monitoring stack (Compose profile "monitoring") ----
 MONITORING_SERVICES := prometheus alertmanager grafana postgres-exporter redis-exporter kafka-exporter otel-collector tempo

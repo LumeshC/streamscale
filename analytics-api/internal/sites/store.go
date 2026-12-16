@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
+	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
 	"github.com/LumeshC/streamscale/pkg/netguard"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -33,6 +35,12 @@ type Site struct {
 	ID, URL, Host, Name string
 	CreatedAt           time.Time
 	Latest              *Report
+
+	// Visitor tracking (Phase 14).
+	Tracking  bool
+	TimeZone  string
+	LastVisit *time.Time
+	Key       string
 }
 
 // Report is a site_reports row with its page counts.
@@ -119,6 +127,7 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
 // Sites returns the owner's websites by name, or only the one with the given ID.
 func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.site_id::text, s.url, s.host, s.name, s.created_at,
+			s.tracking, s.time_zone, s.last_visit_at, s.tracking_key,
 			(SELECT r.report_id::text FROM site_reports r WHERE r.site_id = s.site_id ORDER BY r.created_at DESC LIMIT 1)
 		FROM sites s WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
 		ORDER BY lower(s.name), s.site_id`, owner, id)
@@ -129,7 +138,7 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Site, error) {
 		var s Site
 		var rep *string
-		err := r.Scan(&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &rep)
+		err := r.Scan(&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone, &s.LastVisit, &s.Key, &rep)
 		if err == nil && rep != nil {
 			ids = append(ids, *rep)
 		}
@@ -150,6 +159,47 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 		out[i].Latest = bySite[out[i].ID]
 	}
 	return out, nil
+}
+
+// SiteChange holds the settings to change; nil leaves one as it is.
+type SiteChange struct {
+	Name     *string
+	TimeZone *string
+	Tracking *bool
+	NewKey   bool
+}
+
+// ChangeSite changes the settings of a website. After NewKey, visits with the old key no longer count.
+// With a new time zone, the totals of the kept days are computed again; older totals keep their old days.
+func (p *Postgres) ChangeSite(ctx context.Context, owner, id string, c SiteChange, keptDays int) error {
+	return p.inTx(ctx, func(tx pgx.Tx) error {
+		var zone string
+		err := tx.QueryRow(ctx, `SELECT time_zone FROM sites WHERE site_id = $1 AND owner = $2 FOR UPDATE`, id, owner).Scan(&zone)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE sites SET name = COALESCE($2, name), time_zone = COALESCE($3, time_zone),
+				tracking = COALESCE($4, tracking),
+				tracking_key = CASE WHEN $5 THEN replace(gen_random_uuid()::text, '-', '') ELSE tracking_key END
+			WHERE site_id = $1`, id, c.Name, c.TimeZone, c.Tracking, c.NewKey); err != nil {
+			return err
+		}
+		if c.TimeZone == nil || *c.TimeZone == zone {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO site_days_changed (site_id, day)
+			SELECT $1, (now() AT TIME ZONE $2)::date - n FROM generate_series(0, $3::int - 2) n ORDER BY 2
+			    ON CONFLICT (site_id, day) DO UPDATE SET version = site_days_changed.version + 1, due_at = now()`,
+			id, *c.TimeZone, keptDays)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22023" { // PostgreSQL does not know the name
+			return httpx.InvalidBody(badZone)
+		}
+		return err
+	})
 }
 
 // DeleteSite deletes a website with its reports; pages being read are cancelled.

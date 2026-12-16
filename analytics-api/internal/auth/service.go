@@ -211,6 +211,18 @@ func (s *Service) Require(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// RequireOperator is Require for the demo analytics, which belong to nobody's website: admins and the service keys
+// that the operator configured. Other users get 403 (Phase 14.3).
+func (s *Service) RequireOperator(h http.HandlerFunc) http.HandlerFunc {
+	return s.Require(func(w http.ResponseWriter, r *http.Request) {
+		if p := FromContext(r.Context()); p.Role != "admin" && p.Role != "service" {
+			httpx.WriteError(w, r, httpx.NewError(http.StatusForbidden, httpx.CodeForbidden, "admin role required"))
+			return
+		}
+		h(w, r)
+	})
+}
+
 // LoginResult is a new session.
 type LoginResult struct {
 	User      *User

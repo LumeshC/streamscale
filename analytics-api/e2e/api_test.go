@@ -121,6 +121,15 @@ func applyProcessorMigrations(t *testing.T, ctx context.Context, pool *pgxpool.P
 			t.Fatalf("migration %s: %v", filepath.Base(f), err)
 		}
 	}
+	// As the processor's own Migrate records them, so that a real processor can be started on this database.
+	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INT PRIMARY KEY,
+		applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version) SELECT generate_series(1, $1::int)
+		ON CONFLICT DO NOTHING`, len(files)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Seed: 90 one-minute windows ending at now (1000 events each, a spike of 4000

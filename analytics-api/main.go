@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image has no time zone files; websites have a time zone (Phase 14)
 
 	"github.com/LumeshC/streamscale/analytics-api/api"
 	"github.com/LumeshC/streamscale/analytics-api/internal/config"

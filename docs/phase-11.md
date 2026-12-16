@@ -172,6 +172,7 @@ monitoring-dashboards`); provisioned into the **StreamScale** folder, read-only.
 | 6. Database | Server connections vs max, pool use and waits per service, query latency and errors by operation, commits, rollbacks, deadlocks, size |
 | 7. Redis | Up, memory, clients, commands, hit ratio, client latency by command and service, server time per command, errors |
 | 8. Errors and retries | Failure, retry and 5xx ratios, failures and retries by code, parse and browser failures, dead letters, HTTP errors by route, AI errors, firing alerts |
+| 9. Website visits (Phase 14) | Requests to the collector by outcome, stored and lost visits, queue, lag, age of the country database, computing daily totals, deletion |
 
 **Finding a bottleneck**: overview → which pipeline; Kafka lag per partition (consumer too
 slow?) → stage latency (fetch, parse, render, persist) and egress decisions (rate- or
@@ -201,6 +202,12 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | BrowserFailuresHigh | > 20 % of renders fail (at least 10) | 15 m | warning |
 | ApiErrorRateHigh | > 5 % of API requests are 5xx (at least 50) | 10 m | warning |
 | SiteReportsFailing | steps of website reports keep failing (more than 0.05 per second) | 10 m | warning |
+| VisitsLost | the collector lost a visit, or refused one because its queue was full | — | critical |
+| VisitsWaiting | visits wait in Kafka because PostgreSQL does not take them | 5 m | critical |
+| VisitsFlood | the collector refuses more than 20 visits a second because of its limits | 10 m | warning |
+| VisitsRefused | a visit went to `site.events.dlq` | — | warning |
+| VisitTotalsFailing | computing daily totals failed more than 10 times in 15 min | 5 m | warning |
+| CountryDatabaseOld | the country database is older than 45 days | 1 h | warning |
 | DatabaseConnectionsExhausted | server connections > 85 % of `max_connections` | 5 m | critical |
 | DatabasePoolSaturated | a service pool is full and requests wait for a connection | 5 m | warning |
 | RedisDown | Redis does not answer the exporter | 2 m | warning |
@@ -281,6 +288,34 @@ The API moves running website reports on every 2 s and has failed to for 10 minu
 `docker logs docker-analytics-api-1 2>&1 | grep 'site report'` names the report and the cause; usually
 PostgreSQL is unavailable or a migration is missing (`relation "site_reports" does not exist`). Nothing
 is lost: a step is one transaction and is repeated. A stuck report ends at its time limit (1 h).
+
+### visitslost
+Kafka did not take visits for a minute, or more than 20,000 were waiting in one collector. Check Kafka first
+(dashboards 4 and 9). These visits are gone; the websites themselves notice nothing. If Kafka was well, there were too many
+visits for the copies: raise `workloads.collector.autoscaling.maxReplicas`.
+
+### visitswaiting
+Nothing is lost for 3 days: visits wait in Kafka. Restore PostgreSQL (dashboard 6); the processor then catches up by itself.
+Days that get late visits are computed again.
+
+### visitsflood
+Dashboard 9 shows which limit: `site_limited` is one website (its owner can make a new key in *Settings*), `address_limited` few addresses.
+Find the addresses in the log of your ingress controller and block them there. Up to its limit of 200 visits a second per copy a flooded
+website still stores visits, about 4 GB a day: watch the database's disk, and lower `siteRps` if it lasts. The owner can delete
+the statistics.
+
+### visitsrefused
+A message was unreadable or a working database refused it. The processor's log says why
+(`docker logs docker-stream-processor-1 2>&1 | grep visit`); the message itself is in `site.events.dlq` for 6 days. After an
+upgrade: do collector and processor have the same version?
+
+### visittotalsfailing
+The processor's log names the cause, usually PostgreSQL. Nothing is lost: single visits are only
+deleted once their day is computed. So they also stay longer than the 7 days that were promised to website owners; fix it soon.
+
+### countrydatabaseold
+In Kubernetes every collector downloads it monthly through the egress proxy: its log says why that failed. In Compose run
+`make country-db`.
 
 ### apierrorratehigh
 HTTP errors by route (dashboard 8); API logs by `request_id`. Usually the database

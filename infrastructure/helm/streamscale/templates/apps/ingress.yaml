@@ -23,4 +23,33 @@ spec:
           - path: /
             pathType: Prefix
             backend: {service: {name: {{ include "ss.svc" $c }}, port: {number: 8080}}}
+{{- if .Values.workloads.collector.enabled }}
+{{- $c := dict "root" . "component" "collector" }}
+---
+# Visits of websites (Phase 14), at a host of their own. Nothing but the script and the place to send visits.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.collectorTlsSecret }}
+  tls: [{hosts: [{{ $.Values.ingress.collectorHost | quote }}], secretName: {{ . }}}]
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.collectorHost is required" .Values.ingress.collectorHost | quote }}
+      http:
+        paths:
+          {{- range $path := list "/s.js" "/collect" }}
+          - path: {{ $path }}
+            pathType: Exact
+            backend: {service: {name: {{ include "ss.svc" $c }}, port: {number: 8084}}}
+          {{- end }}
+{{- end }}
 {{- end }}

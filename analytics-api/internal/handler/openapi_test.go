@@ -178,7 +178,7 @@ func TestAnalyticsNeedsSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI,
-		Protect: (&auth.Service{Env: keys}).Require})
+		Protect: (&auth.Service{Env: keys}).RequireOperator})
 	h := a.Router(slog.New(slog.DiscardHandler), 0)
 	get := func(path, key string) int {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -202,7 +202,7 @@ func TestAnalyticsNeedsSignIn(t *testing.T) {
 		if anon != http.StatusUnauthorized || get(rt.Path, "wrong-key-wrong-key-12345") != http.StatusUnauthorized {
 			t.Errorf("%s answers %d without a sign-in", rt.Path, anon)
 		}
-		if c := get(rt.Path, "service-key-for-tests-1234"); c == http.StatusUnauthorized {
+		if c := get(rt.Path, "service-key-for-tests-1234"); c == http.StatusUnauthorized || c == http.StatusForbidden {
 			t.Errorf("%s refuses a valid key", rt.Path)
 		}
 	}

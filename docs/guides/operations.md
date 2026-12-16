@@ -9,8 +9,9 @@ going wrong see the [incident guide](incidents.md); for backups the [backup guid
 |---|---|---|
 | Service health | `make status` (Compose); `kubectl -n streamscale get pods` | all healthy / Ready |
 | Event lag | dashboard 4 (Grafana), `make status`, KEDA's scaler | lag near 0; it clears within seconds after bursts |
-| Windows | dashboard → Analytics; `make windows` | the last closed minute is at most ~2 minutes old |
+| Windows | dashboard → Demo analytics (admins); `make windows` | the last closed minute is at most ~2 minutes old |
 | Extraction | dashboard → Extraction; Grafana dashboard 3 | failures under 25 %, no growing dead letters |
+| Visits of websites | Grafana dashboard 9 | none lost, none waiting; the country database is under 45 days old |
 | Database | Grafana dashboard 6 | connections under 85 % of `max_connections` |
 | Backups | `ss-backup` and `ss-restore-check` Jobs; the newest folder of `BACKUP_DIR` | both succeeded in the last 24 h |
 
@@ -30,6 +31,7 @@ from kube-state-metrics).
 | weekly | copy the latest backup off the machine | [backup guide](backup.md#protecting-backups) |
 | monthly | run a restore drill on the test cluster | `infrastructure/k8s/backup.sh drill` |
 | monthly | review security exceptions (they expire after 90 days) | `infrastructure/security/exceptions.yaml` |
+| monthly (Compose only) | new country database | `make country-db`; on Kubernetes the collector does it itself |
 | after deleting much data | give the space back to the disk | `make compact-events` ([event retention](../event-retention.md#disk-space)) |
 
 ## Scaling
@@ -38,6 +40,8 @@ On Kubernetes most scaling is automatic ([phase-12](../phase-12.md#kubernetes)):
 
 - **stream-processor:** 1 to 3 copies on Kafka lag. More copies than partitions of `events` do
   nothing; to go further, add partitions (`kafka.partitions.events`) and raise `maxReplicas`.
+- **collector:** HPA on CPU. One copy took far more visits than a website is allowed to send
+  ([measured](../benchmarks/phase-14-visits.md)); the second copy is there for restarts. Limits are per copy.
 - **extraction-pages / -documents:** on Kafka lag and unfinished sources; bounded by their topics'
   partitions (6 and 3). Three page workers were the fastest on the 4-CPU test cluster
   ([load results](../benchmarks/phase-12-load.md)); beyond the CPUs available, more workers are slower.
@@ -60,6 +64,7 @@ scaled there as is).
 - **Events** grow with traffic: about 790 bytes per event in PostgreSQL with indexes (measured on the
   live Compose stack, 2026-12-14). Turn on
   [event retention](../event-retention.md) to keep N days of raw events; windows stay.
+- **Visits of websites:** 250 to 280 bytes each, kept 7 days; daily totals 13 months ([measured](../phase-14.md#storage-and-speed-measured-2026-12-16)).
 - **Extraction files** are content-addressed, so the same page fetched twice is stored once. Optional
   retention policies remove old results and raw files ([phase-10](../phase-10.md#retention-decision-d2-all-off-by-default));
   the cleanup job removes files no result references.

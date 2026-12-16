@@ -9,6 +9,7 @@
 {{- $redis := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "egress-proxy" -}}
 {{- $s3 := list "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $db = append $db "intelligence-worker" }}{{ $kafka = append $kafka "intelligence-worker" }}{{ end -}}
+{{- if $w.collector.enabled }}{{ $kafka = append $kafka "collector" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $kafka = append $kafka "event-generator" }}{{ end -}}
 {{- if .Values.backup.enabled }}{{ $db = append $db "backup" }}{{ $s3 = append $s3 "backup" }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $db = append $db "loadtest" }}{{ $kafka = append $kafka "loadtest" }}{{ end -}}
@@ -21,6 +22,11 @@
   (dict "from" "extraction-documents" "to" "extraction-renderer" "port" 8085)
 -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $edges = append $edges (dict "from" "analytics-api" "to" "intelligence-worker" "port" 8086) }}{{ end -}}
+{{- if $w.collector.enabled }}
+{{- if $w.collector.countryDbUrl }}{{ $edges = append $edges (dict "from" "collector" "to" "egress-proxy" "port" 3128) }}{{ end }}
+{{- with $np.ingressNamespace }}{{ $edges = append $edges (dict "fromNs" . "to" "collector" "port" 8084) }}{{ end }}
+{{- if .Values.testing.enabled }}{{ $edges = append $edges (dict "from" "loadtest" "to" "collector" "port" 8084) }}{{ end }}
+{{- end }}
 {{- if .Values.testing.enabled }}
 {{- $edges = append $edges (dict "from" "loadtest" "to" "analytics-api" "port" 8082) }}
 {{- $edges = append $edges (dict "from" "egress-proxy" "to" "fixtures" "port" 8080) }}
@@ -37,12 +43,13 @@
 {{- $edges = append $edges (dict "fromNs" . "to" "postgres" "port" 5432) }}
 {{- end }}
 {{- end }}
-{{- $metrics := dict "stream-processor" 8081 "analytics-api" 8082 "egress-proxy" 8083 "extraction-renderer" 8085 "extraction-pages" 8084 "extraction-documents" 8084 "intelligence-worker" 8086 -}}
+{{- $metrics := dict "stream-processor" 8081 "analytics-api" 8082 "egress-proxy" 8083 "extraction-renderer" 8085 "extraction-pages" 8084 "extraction-documents" 8084 "intelligence-worker" 8086 "collector" 8085 -}}
 {{- with $np.monitoringNamespace }}
 {{- range $comp, $port := $metrics }}{{ $edges = append $edges (dict "fromNs" $.Values.networkPolicy.monitoringNamespace "to" $comp "port" $port) }}{{ end }}
 {{- end }}
 {{- /* Components in this release, and the namespace each lives in. */}}
 {{- $comps := list "stream-processor" "analytics-api" "dashboard" "egress-proxy" "extraction-renderer" "extraction-pages" "extraction-documents" "setup" -}}
+{{- if $w.collector.enabled }}{{ $comps = append $comps "collector" }}{{ end -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $comps = append $comps "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $comps = append $comps "event-generator" }}{{ end -}}
 {{- if .Values.testing.enabled }}{{ $comps = concat $comps (list "loadtest" "fixtures") }}{{ end -}}
@@ -129,8 +136,16 @@ spec:
     {{- end }}
     {{- if $external }}
     {{- range $b := $np.externalBackends }}
+    {{- $ports := $b.ports }}
+    {{- if eq $comp "collector" }}
+    {{- /* Public, so it gets the ports of kafka.brokers and no others. */}}
+    {{- $ports = list }}
+    {{- range $p := $b.ports }}{{ if regexMatch (printf ":%d(,|$)" (int $p)) (nospace $.Values.kafka.brokers) }}{{ $ports = append $ports $p }}{{ end }}{{ end }}
+    {{- end }}
+    {{- if $ports }}
     - to: [{ipBlock: {cidr: {{ $b.cidr }}}}]
-      ports: [{{- range $i, $p := $b.ports }}{{ if $i }}, {{ end }}{protocol: TCP, port: {{ $p }}}{{- end }}]
+      ports: [{{- range $i, $p := $ports }}{{ if $i }}, {{ end }}{protocol: TCP, port: {{ $p }}}{{- end }}]
+    {{- end }}
     {{- end }}
     {{- end }}
 {{- end }}

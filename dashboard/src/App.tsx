@@ -4,9 +4,10 @@ import { Shell } from "./components/Shell";
 import { matchPath, RouterProvider, useRouter } from "./lib/router";
 import { SignInGate } from "./pages/LoginPage";
 
-// Code-split: the analytics page carries the chart library, the extraction pages
-// load separately; neither loads until it is opened.
+// Code-split: the pages with charts carry the chart library, the others load
+// separately; none loads until it is opened.
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+const VisitorsPage = lazy(() => import("./pages/VisitorsPage"));
 const pages = () => import("./pages/extractionRoutes");
 const ExtractionsPage = lazy(() => pages().then((m) => ({ default: m.ExtractionsPage })));
 const JobPage = lazy(() => pages().then((m) => ({ default: m.JobPage })));
@@ -42,9 +43,9 @@ function PageLoading() {
 export function Routes() {
   const { location } = useRouter();
   const path = location.path.replace(/\/+$/, "") || "/";
-  if (path === "/") return <AnalyticsPage />;
+  if (path === "/" || path === "/websites") return <WebsitesPage />;
+  if (path === "/demo-analytics") return <AnalyticsPage />;
   if (path === "/extractions") return <ExtractionsPage />;
-  if (path === "/websites") return <WebsitesPage />;
   if (path === "/search") return <SearchPage />;
   if (path === "/keys") return <KeysPage />;
   if (path === "/operations") return <OperationsPage />;
@@ -54,6 +55,8 @@ export function Routes() {
   if (m) return <DocumentPage documentId={m.documentId} />;
   m = matchPath("/websites/:siteId", path);
   if (m) return <WebsitePage siteId={m.siteId} />;
+  m = matchPath("/websites/:siteId/visitors", path);
+  if (m) return <VisitorsPage siteId={m.siteId} />;
   m = matchPath("/extractions/:jobId", path);
   if (m) return <JobPage jobId={m.jobId} />;
   return <NotFound />;

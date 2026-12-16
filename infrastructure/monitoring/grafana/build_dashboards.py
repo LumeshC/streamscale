@@ -112,8 +112,8 @@ def p(q: float, metric: str, by: str = "") -> str:
 def overview() -> Board:
     b = Board("streamscale-overview", "1. System overview",
               "Health, throughput, errors and backlogs of both pipelines at a glance.")
-    b.stat("Services up", 'sum(up{job!~"prometheus|alertmanager|grafana"})', thresholds=[(None, "red"), (10, "green")],
-           description="Scrape targets answering (10 = every StreamScale service and exporter).")
+    b.stat("Services up", 'sum(up{job!~"prometheus|alertmanager|grafana"})', thresholds=[(None, "red"), (11, "green")],
+           description="Scrape targets answering (11 = every StreamScale service and exporter).")
     b.stat("Events / s", "sum(rate(streamscale_events_processed_total[1m]))", "ops")
     b.stat("Event lag", 'sum(clamp_min(kafka_consumergroup_lag{consumergroup="streamscale-processor"}, 0))',
            thresholds=[(None, "green"), (10000, "orange"), (100000, "red")])
@@ -325,9 +325,37 @@ def errors() -> Board:
     return b
 
 
+def visits() -> Board:
+    b = Board("streamscale-visits", "9. Website visits",
+              "Website → collector → Kafka site.events → stream processor → PostgreSQL. Never shows a website or visitor.")
+    b.stat("Accepted / s", 'sum(rate(streamscale_collector_requests_total{outcome="accepted"}[5m]))', "ops")
+    b.stat("Stored / s", 'sum(rate(streamscale_site_visits_total{outcome="stored"}[5m]))', "ops")
+    b.stat("Lost (24 h)", "sum(increase(streamscale_collector_visits_lost_total[24h]))"
+           ' + sum(increase(streamscale_collector_requests_total{outcome="queue_full"}[24h]))', thresholds=RED)
+    b.stat("Waiting for PostgreSQL", "max(streamscale_site_visits_waiting)", thresholds=RED,
+           description="1 while visits wait in Kafka because they cannot be stored.")
+    b.stat("Lag", 'sum(clamp_min(kafka_consumergroup_lag{consumergroup="streamscale-visits"}, 0))',
+           thresholds=[(None, "green"), (10000, "orange"), (100000, "red")])
+    b.stat("Country database age", "max(time() - (streamscale_collector_country_db_built_seconds > 0))", "s",
+           thresholds=[(None, "green"), (45 * 86400, "orange")], description="Empty: none, countries are unknown.")
+    b.ts("What became of requests", [("sum by (outcome) (rate(streamscale_collector_requests_total[5m]))", "{{outcome}}")],
+         "ops", stack=True, description="address_limited and site_limited rise in a flood.")
+    b.ts("What became of visits from Kafka", [("sum by (outcome) (rate(streamscale_site_visits_total[5m]))", "{{outcome}}")],
+         "ops", stack=True)
+    b.ts("Collector queue", [("sum(streamscale_collector_queue_visits)", "visits waiting for Kafka")],
+         description="At most 20,000 per copy, for at most a minute.")
+    b.ts("Collector memory and CPU", [('sum(process_resident_memory_bytes{job="collector"}) / 1048576', "MiB"),
+                                      ('100 * sum(rate(process_cpu_seconds_total{job="collector"}[5m]))', "% of one CPU")])
+    b.ts("Computing a day", [(p(0.5, "streamscale_site_day_compute_seconds"), "p50"),
+                             (p(0.95, "streamscale_site_day_compute_seconds"), "p95")], "s")
+    b.ts("Totals and deletion", [("sum by (outcome) (increase(streamscale_site_totals_runs_total[1h]))", "runs/h {{outcome}}"),
+                                 ("sum by (kind) (increase(streamscale_site_retention_deleted_total[1h]))", "deleted/h {{kind}}")])
+    return b
+
+
 BOARDS = [("01-system-overview", overview), ("02-event-pipeline", events), ("03-extraction-pipeline", extraction),
           ("04-kafka", kafka), ("05-worker-performance", workers), ("06-database", database), ("07-redis", redis),
-          ("08-errors-and-retries", errors)]
+          ("08-errors-and-retries", errors), ("09-website-visits", visits)]
 
 
 def main() -> None:

@@ -1,3 +1,4 @@
+import { useAuth } from "../auth/AuthContext";
 import { Toolbar } from "../components/Toolbar";
 import { DashboardProvider } from "../hooks/useDashboard";
 import { ActiveUsers } from "../sections/ActiveUsers";
@@ -10,12 +11,12 @@ import { Revenue } from "../sections/Revenue";
 import { SystemOverview } from "../sections/SystemOverview";
 import { Throughput } from "../sections/Throughput";
 
-/** The Phase 6 analytics dashboard (unchanged content; open, no sign-in). */
+/** The Phase 6 analytics dashboard (unchanged content). */
 export function Dashboard() {
   return (
     <>
       <div className="topbar">
-        <p className="page-intro">Real-time event analytics</p>
+        <p className="page-intro">Demo analytics: generated test events, not visits of a website</p>
         <Toolbar />
       </div>
       <main className="grid">
@@ -34,7 +35,19 @@ export function Dashboard() {
   );
 }
 
+/** Admins only (Phase 14.3); the API refuses everybody else as well. */
 export default function AnalyticsPage() {
+  const { me } = useAuth();
+  if (me?.role !== "admin") {
+    return (
+      <main className="narrow">
+        <div className="state">
+          <strong>Demo analytics are for administrators</strong>
+          <small>The visitors of your own websites are under Websites.</small>
+        </div>
+      </main>
+    );
+  }
   return (
     <DashboardProvider>
       <Dashboard />

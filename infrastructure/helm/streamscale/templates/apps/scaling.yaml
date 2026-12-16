@@ -7,7 +7,8 @@
 {{- if gt (int $w.extractionPages.autoscaling.maxReplicas) (int $p.extractionJobs) }}{{ fail "workloads.extractionPages.autoscaling.maxReplicas exceeds the partitions of extraction.jobs" }}{{ end -}}
 {{- if gt (int $w.extractionDocuments.autoscaling.maxReplicas) (int $p.extractionJobs) }}{{ fail "workloads.extractionDocuments.autoscaling.maxReplicas exceeds the partitions of extraction.documents" }}{{ end -}}
 {{- $scaled := list
-  (dict "component" "stream-processor" "cfg" $w.streamProcessor "group" "streamscale-processor" "topics" (list "events"))
+  (dict "component" "stream-processor" "cfg" $w.streamProcessor "group" "streamscale-processor" "topics" (list "events")
+    "also" (dict "group" "streamscale-visits" "topic" "site.events" "lag" $w.streamProcessor.autoscaling.visitsLagThreshold))
   (dict "component" "extraction-pages" "cfg" $w.extractionPages "group" "streamscale-extraction-worker" "topics" (list "extraction.jobs" "extraction.retry") "pending" true)
   (dict "component" "extraction-documents" "cfg" $w.extractionDocuments "group" "streamscale-extraction-worker" "topics" (list "extraction.documents" "extraction.documents.retry"))
 -}}
@@ -39,13 +40,16 @@ spec:
           stabilizationWindowSeconds: 0
           policies: [{type: Pods, value: 2, periodSeconds: 30}]
   triggers:
-    {{- range $t := $s.topics }}
+    {{- $reads := list }}
+    {{- range $t := $s.topics }}{{ $reads = append $reads (dict "group" $s.group "topic" $t "lag" $s.cfg.autoscaling.lagThreshold) }}{{ end }}
+    {{- with $s.also }}{{ $reads = append $reads . }}{{ end }}
+    {{- range $t := $reads }}
     - type: kafka
       metadata:
         bootstrapServers: {{ $kafka | quote }}
-        consumerGroup: {{ $s.group }}
-        topic: {{ $t }}
-        lagThreshold: {{ $s.cfg.autoscaling.lagThreshold | quote }}
+        consumerGroup: {{ $t.group }}
+        topic: {{ $t.topic }}
+        lagThreshold: {{ $t.lag | quote }}
         activationLagThreshold: "0"
         # A topic nobody has read yet counts all its messages as lag (scale up from zero).
         offsetResetPolicy: earliest
@@ -84,6 +88,7 @@ spec:
   (dict "component" "dashboard" "cfg" $w.dashboard)
   (dict "component" "extraction-renderer" "cfg" $w.extractionRenderer "namespace" .Values.rendererNamespace)
 -}}
+{{- if $w.collector.enabled }}{{ $hpas = append $hpas (dict "component" "collector" "cfg" $w.collector) }}{{ end -}}
 {{- range $h := $hpas }}
 {{- $c := dict "root" $ "component" $h.component }}
 ---

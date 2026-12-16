@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -66,6 +67,8 @@ func siteFor(host string) http.HandlerFunc {
 			}
 			page(w, "Busy", links...)
 		}
+	case "visits.test": // Phase 14: pages with the line of the visit collector
+		return visits
 	case "traps.test": // redirects to where a report must not go
 		return func(w http.ResponseWriter, r *http.Request) {
 			to := map[string]string{"/a": "http://internal-db.test/", "/b": "http://169.254.169.254/latest/", "/c": "/secret/x"}[r.URL.Path]
@@ -262,4 +265,27 @@ func good(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+var trackingLine atomic.Value
+
+// visits serves a page at every address. The test sets what its head contains.
+func visits(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPut {
+		b, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+		trackingLine.Store(string(b))
+		return
+	}
+	line, _ := trackingLine.Load().(string)
+	switch r.URL.Path {
+	case "/no-referrer":
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	case "/granted":
+		line = strings.Replace(line, "<script defer", `<script defer data-consent="granted"`, 1)
+	case "/unreachable":
+		line = strings.Replace(line, "collector.test", "nowhere.test", 1)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><title>Visits</title>%s</head><body><h1>Visits</h1>
+<script>if (location.pathname !== "/") streamscale("early " + location.pathname)</script></body></html>`, line)
 }

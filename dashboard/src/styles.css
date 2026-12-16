@@ -223,7 +223,6 @@ select {
   font-size: 13px;
 }
 .btn:hover { background: var(--wash); }
-.btn:disabled { opacity: 0.55; cursor: default; }
 .btn-ghost { border-color: transparent; background: transparent; }
 
 .select {
@@ -442,12 +441,13 @@ select {
 .tooltip-row strong { font-weight: 620; font-variant-numeric: tabular-nums; }
 
 /* Ranked horizontal bars (distributions) */
-.barlist { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+/* All rows share the columns, so that the bars start at one line and have one scale. */
+.barlist { display: grid; grid-template-columns: minmax(84px, 140px) 1fr auto; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .barlist li {
   display: grid;
-  grid-template-columns: minmax(84px, 140px) 1fr auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 10px;
   border-radius: 6px;
   padding: 2px 4px;
   margin: -2px -4px;
@@ -598,10 +598,14 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
   margin-bottom: 12px;
 }
 .btn { color: var(--ink-1); text-decoration: none; }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; padding: 7px 14px; }
 .btn-danger { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
 .btn-danger-outline { color: var(--critical-text); border-color: var(--critical); }
+/* .btn:hover would take the background away and leave white text on grey. */
+.btn-primary:hover { background: color-mix(in srgb, var(--series-1) 85%, #000); }
+.btn-danger:hover { background: color-mix(in srgb, var(--critical) 85%, #000); }
+/* Every kind of button looks the same when it cannot be used, and stays readable. */
+.btn:disabled, .btn:disabled:hover { background: var(--wash); border-color: var(--border); color: var(--ink-3); cursor: not-allowed; }
 .load-more { margin-top: 12px; }
 .filters { margin-bottom: 12px; }
 .filters input[type="date"] { padding: 5px 8px; font-size: 13px; }
@@ -732,3 +736,18 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .finding-text { color: var(--ink-2); }
 .finding-from { color: var(--ink-3); font-size: 12.5px; }
 .card .actions + .confirm, .card .row + .field-error { margin-top: 10px; }
+
+/* ---- Phase 14: visitors ---- */
+.site-tabs { flex: none; margin-bottom: 12px; }
+.site-tabs:last-child { margin-bottom: 0; }
+.card .segmented { flex-wrap: wrap; }
+.card-actions { flex-shrink: 1; min-width: 0; }
+.steps { margin: 0 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 16px; font-size: 13.5px; }
+.steps code, .notice code, .muted code { font-size: 12.5px; overflow-wrap: anywhere; }
+.code-copy { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0; }
+.code-copy pre.text { flex: 1 1 280px; min-width: 0; padding: 8px 10px; font-size: 12.5px; }
+.visits-head { align-items: center; justify-content: space-between; }
+.visits-head .subhead { margin: 0; }
+.card.fill { height: 100%; }
+.values { max-height: 420px; overflow-y: auto; padding: 2px 4px; }
+.values .barlist { grid-template-columns: minmax(84px, 1.4fr) minmax(40px, 1fr) auto; }

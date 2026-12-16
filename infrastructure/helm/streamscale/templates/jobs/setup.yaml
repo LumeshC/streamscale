@@ -84,8 +84,14 @@ containers:
         for n in extraction.jobs extraction.retry extraction.documents extraction.documents.retry; do
           t --create --if-not-exists --topic "$n" --partitions {{ $p.extractionJobs }} --replication-factor 1
         done
-        for n in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq; do
+        for n in extraction.completed extraction.failed extraction.processed extraction.dlq intelligence.requests intelligence.events intelligence.dlq site.events site.events.dlq; do
           t --create --if-not-exists --topic "$n" --partitions {{ $p.small }} --replication-factor 1
+        done
+        # Visits wait at most 3 days for PostgreSQL, unreadable ones 6 days. A day's file is closed after a day,
+        # otherwise the last file would keep them longer.
+        # The size limit (per partition) keeps a flood of made-up visits from filling the disk.
+        for n in site.events:259200000 site.events.dlq:518400000; do
+          /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BROKERS" --alter --entity-type topics --entity-name "${n%:*}" --add-config "retention.ms=${n#*:},segment.ms=86400000,retention.bytes={{ int64 .Values.kafka.visitsRetentionBytes }},segment.bytes=134217728"
         done
         # Event retention on: events stay one day in Kafka (PostgreSQL keeps them longer).
         if [ "${EVENTS_RETENTION_DAYS:-0}" -ge 2 ]; then

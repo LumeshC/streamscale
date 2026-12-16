@@ -14,8 +14,13 @@ threat model (SSRF, hostile documents, browser isolation) is in
   constant time). Every job belongs to its owner; others get 404.
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
 - **One sign-in for everything:** the dashboard shows nothing before sign-in, and the analytics routes
-  (`/metrics/...`, `/errors`, `/anomalies`) need the same session or API key as the rest. Only
-  `/health` and `/openapi.yaml` are public. Every signed-in user sees the same analytics.
+  (`/metrics/...`, `/errors`, `/anomalies`) need a session or API key as well. Only
+  `/health` and `/openapi.yaml` are public. The analytics show generated demo data and are for admins and
+  service keys; users see their own websites only ([phase-14](../phase-14.md#dashboard-143)).
+
+- **The collector** ([phase-14](../phase-14.md#the-collector)) is the only service besides the dashboard that is open to everyone. It has
+  no database, no Redis, no accounts and no secrets but Kafka's login, its own host name, limits per address and website, and a CPU limit.
+  Its answers reveal nothing. Visits can be forged, because the key is public by nature.
 
 ## Secrets
 
@@ -38,7 +43,7 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - **Network policies** on Kubernetes: everything is denied unless the chart lists the connection
   (from, to, port). Only the egress proxy reaches the internet, and never private ranges; renderers
   reach only the proxy; backup pods reach only PostgreSQL and the object store; the restore check has
-  no network at all. Checked on the local cluster ([phase-12](../phase-12.md#checked-on-the-local-cluster-2026-12-11)).
+  no network at all; the public collector reaches only Kafka and the proxy. Checked on the local cluster ([phase-12](../phase-12.md#checked-on-the-local-cluster-2026-12-11)).
 
 ## Workloads
 
@@ -68,16 +73,18 @@ threat model (SSRF, hostile documents, browser isolation) is in
   default) and user deletion remove results and their files ([phase-10](../phase-10.md#data-lifecycle-102)).
 - **Backups** contain everything: accounts with password hashes, jobs, results, files. Encrypt them
   before they leave the machine or cluster, and restrict who can read them ([backup guide](backup.md#protecting-backups)).
+- Visits of websites: no IP address, browser string, cookie value or page parameter is stored, sent to Kafka or logged; visitor hashes are
+  deleted after 7 days ([what is stored](visitor-tracking.md#what-is-stored)). An ingress controller in front may log addresses.
 - Raw events are deleted after `EVENTS_RETENTION_DAYS` when set ([event retention](../event-retention.md)).
 
 ## Known gaps
 
 | Gap | Effect | Mitigation now |
 |---|---|---|
-| Analytics routes without authentication | anyone reaching the API reads aggregates | keep the API internal |
 | One database user for all services | a compromised service can read all tables | network policies; least-privilege roles are future work |
 | Parser sandbox has rlimits but no seccomp filter | a parser exploit runs as the worker user | the worker container (non-root, no internet except via the proxy) is the outer boundary |
 | `EGRESS_ALLOW_CIDRS` re-opens addresses | meant for tests only | the proxy logs it at ERROR; the production guard refuses `testing.enabled` |
+| Kafka has one login for all services | a taken-over collector could read and write other topics | network policies; access rules per service are future work |
 | Monitoring images with known vulnerabilities | local only | bound to 127.0.0.1 |
 
 ## Reporting a problem

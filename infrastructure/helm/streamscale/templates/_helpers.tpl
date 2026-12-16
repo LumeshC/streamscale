@@ -48,6 +48,14 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.infra.builtin -}}http://{{ include "ss.host" (dict "root" . "component" "objectstore") }}:7070{{- else -}}{{ required "s3.endpoint is required" .Values.s3.endpoint }}{{- end -}}
 {{- end -}}
 
+{{/* Where browsers reach the collector; empty: websites cannot be connected. */}}
+{{- define "ss.collectorUrl" -}}
+{{- with .Values.workloads.collector -}}
+{{- if and .enabled .publicUrl -}}{{ .publicUrl }}
+{{- else if .enabled -}}https://{{ required "ingress.collectorHost (or workloads.collector.publicUrl) is required" $.Values.ingress.collectorHost }}{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Restricted Pod Security: pod and container security contexts */}}
 {{- define "ss.podSecurity" -}}
 runAsNonRoot: true
@@ -144,6 +152,11 @@ readinessProbe:
 {{- if not .Values.config.cookieSecure -}}{{ fail "production needs config.cookieSecure=true (HTTPS)" }}{{- end -}}
 {{- if .Values.workloads.eventGenerator.enabled -}}{{ fail "the event generator writes synthetic events: not in production" }}{{- end -}}
 {{- if not .Values.ingress.tlsSecret -}}{{ fail "production needs ingress.tlsSecret" }}{{- end -}}
+{{- if .Values.workloads.collector.enabled -}}
+{{- if or (not .Values.ingress.collectorHost) (not .Values.ingress.collectorTlsSecret) -}}{{ fail "production needs ingress.collectorHost and ingress.collectorTlsSecret for the collector" }}{{- end -}}
+{{- if eq .Values.ingress.collectorHost .Values.ingress.host -}}{{ fail "ingress.collectorHost must not be the dashboard's host" }}{{- end -}}
+{{- if not .Values.workloads.collector.trustedProxies -}}{{ fail "production needs workloads.collector.trustedProxies: behind the ingress all visitors would share one address" }}{{- end -}}
+{{- end -}}
 {{- if .Values.testing.enabled -}}{{ fail "testing.enabled opens the egress proxy to a fixture server: test clusters only" }}{{- end -}}
 {{- end -}}
 {{- end -}}

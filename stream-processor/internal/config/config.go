@@ -8,6 +8,7 @@ import (
 
 	"github.com/LumeshC/streamscale/pkg/envcfg"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
+	"github.com/LumeshC/streamscale/pkg/visit"
 	"github.com/LumeshC/streamscale/stream-processor/internal/realtime"
 )
 
@@ -32,6 +33,11 @@ type Config struct {
 	// EventsRetentionDays deletes events and processing records after this many days (0 = keep).
 	EventsRetentionDays   int
 	EventsCleanupInterval time.Duration
+
+	// Phase 14: visits of websites.
+	VisitsTopic, VisitsDLQTopic, VisitsGroupID string
+	VisitsDays                                 int // single visits are kept this many days, today included
+	VisitsMonths                               int // daily totals are kept this many months
 }
 
 // MinEventsRetentionDays keeps stored events longer than Kafka can redeliver them (Compose
@@ -106,6 +112,9 @@ func Load() (Config, error) {
 		RedisEnabled:     envcfg.String("REDIS_ENABLED", "true") != "false",
 		Redis:            loadRedis(),
 		MigrateOnly:      envcfg.String("MIGRATE_ONLY", "false") == "true",
+		VisitsTopic:      envcfg.String("SITE_VISITS_TOPIC", visit.Topic),
+		VisitsDLQTopic:   envcfg.String("SITE_VISITS_DLQ_TOPIC", visit.DLQTopic),
+		VisitsGroupID:    envcfg.String("SITE_VISITS_GROUP_ID", "streamscale-visits"),
 	}
 	if len(c.Brokers) == 0 {
 		return Config{}, fmt.Errorf("KAFKA_BROKERS is required")
@@ -128,6 +137,18 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("EVENTS_CLEANUP_INTERVAL_S must be 60..86400")
 	}
 	c.EventsRetentionDays, c.EventsCleanupInterval = days, time.Duration(interval)*time.Second
+	if c.VisitsDays, err = strictInt("SITE_VISITS_RETENTION_DAYS", 7); err != nil {
+		return Config{}, err
+	}
+	if c.VisitsDays < 3 || c.VisitsDays > 90 {
+		return Config{}, fmt.Errorf("SITE_VISITS_RETENTION_DAYS must be 3..90")
+	}
+	if c.VisitsMonths, err = strictInt("SITE_TOTALS_RETENTION_MONTHS", 13); err != nil {
+		return Config{}, err
+	}
+	if c.VisitsMonths < 4 || c.VisitsMonths > 120 {
+		return Config{}, fmt.Errorf("SITE_TOTALS_RETENTION_MONTHS must be 4..120")
+	}
 	if c.MaxRetries < 1 {
 		c.MaxRetries = 1
 	}

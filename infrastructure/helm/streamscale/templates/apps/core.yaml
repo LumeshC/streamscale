@@ -43,6 +43,8 @@ spec:
             - {name: ANALYTICS_ENABLED, value: "true"}
             - {name: ANALYTICS_ALLOWED_LATENESS_MS, value: "30000"}
             - {name: EVENTS_RETENTION_DAYS, value: {{ .Values.config.eventsRetentionDays | quote }}}
+            - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
+            - {name: SITE_TOTALS_RETENTION_MONTHS, value: {{ .Values.config.siteTotalsRetentionMonths | quote }}}
             - {name: REDIS_POOL_SIZE, value: "20"}
             - {name: REDIS_OP_TIMEOUT_MS, value: "300"}
             - {name: REALTIME_USER_RATE_LIMIT, value: "50"}
@@ -92,6 +94,8 @@ spec:
             - {name: API_AI_EMBED_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "intelligence-worker") }}:8086"}
             {{- end }}
             - {name: EXTRACTION_FRESHNESS_S, value: {{ .Values.config.extraction.freshnessSeconds | quote }}}
+            - {name: COLLECTOR_PUBLIC_URL, value: {{ include "ss.collectorUrl" . | quote }}}
+            - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
             - {name: SITE_REPORT_PAGES, value: {{ .Values.config.extraction.reportPages | quote }}}
             - {name: SITE_REPORT_MAX_PAGES, value: {{ .Values.config.extraction.reportMaxPages | quote }}}
             - {name: SITE_REPORT_TIMEOUT_S, value: {{ .Values.config.extraction.reportTimeoutSeconds | quote }}}
@@ -137,6 +141,55 @@ spec:
           resources: {{- toYaml $w.dashboard.resources | nindent 12 }}
           volumeMounts: [{name: tmp, mountPath: /tmp}]
       volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+{{- if $w.collector.enabled }}
+---
+{{- $c = dict "root" . "component" "collector" }}
+# Open to everyone (Phase 14). It knows Kafka and nothing else: no database, no Redis, no accounts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ss.svc" $c }}
+  labels: {{- include "ss.labels" $c | nindent 4 }}
+spec:
+  revisionHistoryLimit: 3
+  {{- include "ss.strategy" . | nindent 2 }}
+  selector:
+    matchLabels: {{- include "ss.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ss.labels" $c | nindent 8 }}
+    spec:
+      {{- include "ss.podCommon" $c | nindent 6 }}
+      # 5 s of answering while the routes forget this copy (COLLECTOR_DRAIN_S), 5 s to finish requests, 8 s to empty the queue.
+      terminationGracePeriodSeconds: 30
+      securityContext: {{- include "ss.podSecurity" (dict "uid" 65534) | nindent 8 }}
+      containers:
+        - name: collector
+          image: {{ include "ss.image" (dict "root" . "name" "collector") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          ports: [{name: http, containerPort: 8084}, {name: health, containerPort: 8085}]
+          env:
+            {{- include "ss.env.common" . | nindent 12 }}
+            {{- include "ss.env.kafka" . | nindent 12 }}
+            - {name: COLLECTOR_LISTEN_ADDR, value: ":8084"}
+            - {name: COLLECTOR_HEALTH_ADDR, value: ":8085"}
+            - {name: COLLECTOR_TRUSTED_PROXIES, value: {{ join "," $w.collector.trustedProxies | quote }}}
+            - {name: COLLECTOR_DRAIN_S, value: "5"}
+            - {name: COLLECTOR_ADDRESS_RPS, value: {{ $w.collector.addressRps | quote }}}
+            - {name: COLLECTOR_ADDRESS_BURST, value: {{ $w.collector.addressBurst | quote }}}
+            - {name: COLLECTOR_SITE_RPS, value: {{ $w.collector.siteRps | quote }}}
+            - {name: COLLECTOR_SITE_BURST, value: {{ $w.collector.siteBurst | quote }}}
+            {{- with $w.collector.countryDbUrl }}
+            - {name: COLLECTOR_COUNTRY_DB, value: /geo/country.mmdb}
+            - {name: COLLECTOR_COUNTRY_DB_URL, value: {{ . | quote }}}
+            - {name: HTTPS_PROXY, value: "http://{{ include "ss.host" (dict "root" $root "component" "egress-proxy") }}:3128"}
+            {{- end }}
+          {{- include "ss.probes" (dict "port" "health" "live" "/healthz" "ready" "/healthz") | nindent 10 }}
+          resources: {{- toYaml $w.collector.resources | nindent 12 }}
+          volumeMounts: [{name: geo, mountPath: /geo}]
+      volumes: [{name: geo, emptyDir: {sizeLimit: 64Mi}}]
+{{- end }}
 {{- if $w.eventGenerator.enabled }}
 ---
 {{- $c = dict "root" . "component" "event-generator" }}
