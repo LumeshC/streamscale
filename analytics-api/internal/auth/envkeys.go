@@ -21,25 +21,28 @@ type envKey struct {
 // principal "key:<id>" (no user account).
 type EnvKeys struct{ keys []envKey }
 
-// ParseEnvKeys parses "key_id:sha256hex,key_id2:sha256hex".
+// ParseEnvKeys parses "key_id:sha256hex,key_id2:sha256hex". Errors are logged, so they name an
+// entry by its position only: with id and key mixed up, the id would be the secret.
 func ParseEnvKeys(spec string) (*EnvKeys, error) {
 	k := &EnvKeys{}
 	seen := map[string]bool{}
+	entry := 0
 	for _, part := range strings.Split(spec, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
+		entry++
 		id, hexHash, ok := strings.Cut(part, ":")
 		if !ok || !keyIDPattern.MatchString(id) {
-			return nil, fmt.Errorf("EXTRACTION_API_KEYS: entry %d: want key_id:sha256hex", len(k.keys)+1)
+			return nil, fmt.Errorf("EXTRACTION_API_KEYS: entry %d: want key_id:sha256hex", entry)
 		}
 		b, err := hex.DecodeString(strings.ToLower(hexHash))
 		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("EXTRACTION_API_KEYS: key %q: hash must be 64 hex chars (sha256 of the key)", id)
+			return nil, fmt.Errorf("EXTRACTION_API_KEYS: entry %d: hash must be 64 hex chars (sha256 of the key)", entry)
 		}
 		if seen[id] {
-			return nil, fmt.Errorf("EXTRACTION_API_KEYS: duplicate key id %q", id)
+			return nil, fmt.Errorf("EXTRACTION_API_KEYS: entry %d: key id used before", entry)
 		}
 		seen[id] = true
 		var h [32]byte

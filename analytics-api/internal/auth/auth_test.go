@@ -273,6 +273,13 @@ func TestParseEnvKeys(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
+	// Errors end up in the log: they give the position, never what was entered.
+	for _, bad := range []string{good + ",mixed-up:service", good + ",,mixed-up", good + "," + good} {
+		_, err := ParseEnvKeys(bad)
+		if err == nil || !strings.Contains(err.Error(), "entry 2") || strings.Contains(err.Error(), "mixed-up") {
+			t.Errorf("error for %q: %v", bad, err)
+		}
+	}
 	if id, ok := (&EnvKeys{}).Match("x"); ok || id != "" {
 		t.Fatal("empty key set matched")
 	}

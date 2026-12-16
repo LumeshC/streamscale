@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,5 +31,19 @@ func TestOverrides(t *testing.T) {
 	c, err := Load()
 	if err != nil || c.RequestTimeout != 1500*time.Millisecond || c.RedisEnabled {
 		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+func TestConnectionLimits(t *testing.T) {
+	for _, key := range []string{"API_DB_MAX_CONNS", "API_EXTRACTION_DB_MAX_CONNS"} {
+		for value, ok := range map[string]bool{"": true, "1": true, " 20 ": true, "1000": true,
+			"0": false, "-1": false, "1001": false, "4294967306": false, "ten": false} {
+			t.Run(key+"="+value, func(t *testing.T) {
+				t.Setenv(key, value)
+				if _, err := Load(); (err == nil) != ok || (err != nil && !strings.Contains(err.Error(), key)) {
+					t.Fatalf("accepted=%v, want %v: %v", err == nil, ok, err)
+				}
+			})
+		}
 	}
 }
