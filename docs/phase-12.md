@@ -74,7 +74,8 @@ startup.
 | `deploy.yml` | by hand, from `main` | checks the signatures of a version, then deploys. **No cluster exists, so it stops there with an error.** |
 
 Most steps are `make` targets, so they run the same way on a Mac: `make lint`, `audit`, `scan-secrets`,
-`scan-images [NAME=egress-proxy]`, `workflow-lint`. CodeQL runs only on GitHub.
+`scan-images [NAME=egress-proxy]`, `workflow-lint`. CodeQL runs only on GitHub, and
+always over all code, also for a pull request.
 
 **Publishing.** Each image is built on an amd64 and an arm64 machine and pushed without a tag. It is
 scanned, and only when all images pass are they signed and tagged `ghcr.io/lumeshc/streamscale/<name>:0.12.<run>`.
