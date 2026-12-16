@@ -20,7 +20,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 
@@ -124,10 +123,8 @@ def main() -> None:
     api.close()
     log(f"read {len(before_api)} results through the API")
 
-    # Not deleted: if the drill fails half-way, it still says how many copies each application had.
-    replicas = os.path.join(tempfile.mkdtemp(prefix="drill-"), "replicas")
     t = time.time()
-    backup_sh("_stop", replicas)
+    backup_sh("_stop")
     rec["stop_apps_s"] = round(time.time() - t, 1)
 
     t = time.time()
@@ -175,7 +172,7 @@ def main() -> None:
     log(f"restored: {len(after)} tables, {'all equal' if not diff else 'DIFFERENT: ' + ', '.join(diff)}")
 
     t = time.time()
-    backup_sh("_start", replicas)
+    backup_sh("start")
     rec["start_apps_s"] = round(time.time() - t, 1)
     rec["disaster_to_service_s"] = round(time.time() - t_disaster, 1)
 

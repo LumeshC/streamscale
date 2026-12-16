@@ -55,8 +55,13 @@ spec:
     {{- if $s.pending }}
     - type: postgresql
       metadata:
-        # Sources accepted but not finished: waiting to be sent, queued, running or due for a retry.
-        query: "SELECT count(*) FROM extraction_sources WHERE status IN ('pending_dispatch','queued','running','retry_scheduled')"
+        # Pages accepted but not finished: waiting to be sent, queued, running or due for a retry.
+        # Documents have their own workers (the rule is IsDocument in pkg/extraction/contract/route.go).
+        query: >-
+          SELECT count(*) FROM extraction_sources s JOIN extraction_jobs j USING (job_id)
+          WHERE s.status IN ('pending_dispatch','queued','running','retry_scheduled')
+          AND COALESCE(j.options->>'ocr', 'false') <> 'true'
+          AND split_part(split_part(s.normalized_url, '#', 1), '?', 1) !~* '[.](pdf|docx|xlsx|zip|png|jpe?g|tiff?|bmp|gif|webp)$'
         targetQueryValue: {{ $s.cfg.autoscaling.pendingJobsThreshold | quote }}
         activationTargetQueryValue: "0"
       authenticationRef:

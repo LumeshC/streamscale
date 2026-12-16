@@ -35,6 +35,9 @@ func TestDatabaseOutageWaitsInsteadOfDLQ(t *testing.T) {
 		"disk full":     &pgconn.PgError{Code: "53100"},
 		"timeout":       context.DeadlineExceeded,
 		"read only":     &pgconn.PgError{Code: "25006"},
+		"bad password":  &pgconn.PgError{Code: "28P01"},
+		"no database":   &pgconn.PgError{Code: "3D000"},
+		"no permission": &pgconn.PgError{Code: "42501"},
 	} {
 		st := &pingStore{memStore: newMemStore()}
 		p := outageProc(st, &memDLQ{})

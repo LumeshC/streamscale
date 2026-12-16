@@ -91,7 +91,7 @@ jobs:
       - run: npm run build
 
   config:
-    name: Monitoring and workflows
+    name: Monitoring, chart and workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -104,6 +104,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make monitoring-check
+      - run: make chart-check
+      - run: make backup-test
       - run: make workflow-lint
 
   # One result for branch protection; a skipped or cancelled job counts as a failure.

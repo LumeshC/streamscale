@@ -42,6 +42,34 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
 
+  # The whole system on an empty k3s: one command deploys it, then events, extraction, network
+  # policies, a second deploy that changes nothing, backup, and a failed and repeated restore.
+  cluster:
+    name: Temporary cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RUNNER_K3S: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Chromium's own sandbox, as in the end-to-end suite above.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: infrastructure/k8s/local.sh up
+      - run: infrastructure/k8s/tests.sh smoke
+      - name: State of the cluster
+        if: ${{ failure() }}
+        run: |
+          infrastructure/k8s/local.sh status || true
+          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          for d in $(kubectl -n streamscale get deploy -o name); do
+            echo "== $d"; kubectl -n streamscale logs "$d" --tail=30 || true
+          done
+
   dependencies:
     name: Dependencies and secrets
     runs-on: ubuntu-24.04
@@ -148,7 +176,7 @@ jobs:
   passed:
     name: Verification passed
     if: always()
-    needs: [e2e, dependencies, codeql, list-images, image]
+    needs: [e2e, cluster, dependencies, codeql, list-images, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

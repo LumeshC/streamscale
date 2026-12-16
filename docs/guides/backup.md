@@ -35,7 +35,8 @@ weeks (`keepDaily`, `keepWeekly`). Unfinished folders older than a day are remov
 
 `backup.enabled: true` (on in `values-local.yaml`) adds:
 
-- a volume `ss-backups` (kept when the release is uninstalled);
+- a volume `ss-backups` (kept when the release is uninstalled), and a setup Job that uses it once, so that
+  it exists before the first night;
 - CronJob `ss-backup`, 03:15 UTC: the database container (PostgreSQL image) dumps; the objects container
   (worker image, which has boto3) copies the bucket, writes the checksums, and prunes;
 - CronJob `ss-restore-check`, 04:45 UTC: restores the newest backup into a PostgreSQL started inside
@@ -107,7 +108,8 @@ network rules that
 4. uploads every object and checks that each is in the bucket with its size,
 
 and then starts the applications with their previous copies. If a step fails, the applications stay
-stopped. The database user needs to be able to drop and create the `public` schema and to create the
+stopped. Their earlier copies are kept in the ConfigMap `ss-stopped-applications`: fix the cause and run the same
+command again, or run `infrastructure/k8s/backup.sh start` to start them without restoring. The database user needs to be able to drop and create the `public` schema and to create the
 `vector` extension.
 
 ### Compose
@@ -154,6 +156,9 @@ new events stored 0.1 s after the start.
 | Restore: database 10 s, objects 28.7 s, with checksums and checks | 49 s |
 | Start the applications | 10.8 s |
 | **RTO: data volumes destroyed → service back** | **72 s** |
+
+A second drill on 2026-12-16 (2.91 million rows, 17,225 objects) also passed, with an RTO of **102 s**:
+the empty stores needed 15 s, the restore 65 s and the applications 14.5 s.
 
 The RTO excludes noticing the problem and deciding to restore, and it grows with the data: the
 database part with its rows, the objects part with their number. Two earlier runs of the drill

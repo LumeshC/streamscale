@@ -129,9 +129,6 @@ func runWindows(args []string) (any, error) {
 	defer db.Close(ctx)
 
 	res := windowsResult{Test: "windows", From: f.Format(time.RFC3339), To: t.Format(time.RFC3339), Minutes: int(t.Sub(f) / time.Minute)}
-	if err := db.QueryRow(ctx, `SELECT spec_name FROM metrics_windows WHERE window_kind = 'tumbling' AND window_size_ms = 60000 LIMIT 1`).Scan(&res.Spec); err != nil {
-		return nil, fmt.Errorf("no 1-minute tumbling window spec: %w", err)
-	}
 	t0 := time.Now()
 	for {
 		var closed time.Time
@@ -147,6 +144,10 @@ func runWindows(args []string) (any, error) {
 		time.Sleep(2 * time.Second)
 	}
 	res.WaitedSec = round(time.Since(t0).Seconds())
+	// After the wait: a new database has no windows before.
+	if err := db.QueryRow(ctx, `SELECT spec_name FROM metrics_windows WHERE window_kind = 'tumbling' AND window_size_ms = 60000 LIMIT 1`).Scan(&res.Spec); err != nil {
+		return nil, fmt.Errorf("no 1-minute tumbling window spec: %w", err)
+	}
 	rows, err := db.Query(ctx, `
 		WITH m AS (SELECT generate_series($1::timestamptz, $2::timestamptz - interval '1 minute', interval '1 minute') AS s),
 		e AS (SELECT date_trunc('minute', ts) AS s, count(*) AS n,

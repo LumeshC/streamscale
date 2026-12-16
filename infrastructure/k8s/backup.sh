@@ -7,6 +7,8 @@
 #   infrastructure/k8s/backup.sh restore STAMP --yes-replace-data
 #                                                          stop the applications, replace the database and
 #                                                          put back the objects of backup STAMP, start them
+#   infrastructure/k8s/backup.sh start                     start the applications that a failed restore left
+#                                                          stopped, without restoring
 #   infrastructure/k8s/backup.sh drill                     LOCAL TEST CLUSTER ONLY: back up, destroy the
 #                                                          PostgreSQL and object-store volumes, restore,
 #                                                          verify, and record the times
@@ -56,18 +58,26 @@ latest_stamp() {
 APPS=(stream-processor analytics-api dashboard extraction-pages extraction-documents egress-proxy event-generator intelligence-worker loadtest)
 SCALED=(stream-processor extraction-pages extraction-documents intelligence-worker)
 
+# How many copies each application had is kept in the cluster until they run again, so a restore that
+# failed (or whose terminal was closed) can be repeated, or the applications started, from anywhere.
+STATE=$REL-stopped-applications
+
 stop_apps() {
 	: >"$TMP/replicas"
-	local a n
-	for a in "${APPS[@]}"; do
-		n=$(k get deploy "$REL-$a" -o jsonpath='{.spec.replicas}' 2>/dev/null) || continue
-		echo "$NS $a $n" >>"$TMP/replicas"
-	done
-	n=$(kr get deploy "$REL-extraction-renderer" -o jsonpath='{.spec.replicas}' 2>/dev/null) && echo "$RNS extraction-renderer $n" >>"$TMP/replicas"
+	local ns a n saved=""
+	saved=$(k get configmap "$STATE" --ignore-not-found -o jsonpath='{.data.replicas}')
+	[ -z "$saved" ] || log "the applications were already stopped; their earlier copies are kept"
+	while read -r ns a; do
+		n=$(kubectl --context "$KCTX" -n "$ns" get deploy "$REL-$a" --ignore-not-found -o jsonpath='{.spec.replicas}')
+		[ -n "$n" ] || continue # not part of this release
+		[ "$n" != 0 ] || n=$(awk -v a="$a" '$2 == a {print $3}' <<<"$saved")
+		echo "$ns $a ${n:-0}" >>"$TMP/replicas"
+	done < <(printf "$NS %s\n" "${APPS[@]}"; echo "$RNS extraction-renderer")
+	k create configmap "$STATE" --from-file=replicas="$TMP/replicas" --dry-run=client -o yaml | k apply -f - >/dev/null
 	for a in "${SCALED[@]}"; do
 		k annotate --overwrite scaledobject "$REL-$a" autoscaling.keda.sh/paused-replicas=0 >/dev/null 2>&1 || true
 	done
-	while read -r ns a n; do kubectl --context "$KCTX" -n "$ns" scale deploy "$REL-$a" --replicas=0 >/dev/null; done <"$TMP/replicas"
+	while read -r ns a n; do kubectl --context "$KCTX" -n "$ns" scale deploy "$REL-$a" --replicas=0 >/dev/null </dev/null; done <"$TMP/replicas"
 	local i
 	for i in $(seq 100); do
 		[ -z "$(k get pods -o name | grep -E "/$REL-($(IFS='|'; echo "${APPS[*]}"))-" || true)" ] &&
@@ -79,17 +89,22 @@ stop_apps() {
 
 start_apps() {
 	local ns a n
+	k get configmap "$STATE" --ignore-not-found -o jsonpath='{.data.replicas}' >"$TMP/replicas"
+	[ -s "$TMP/replicas" ] || { log "no stopped applications are recorded in $NS/$STATE"; return 1; }
+	# A last line without a newline would be skipped by read.
+	[ -z "$(tail -c1 "$TMP/replicas")" ] || echo >>"$TMP/replicas"
 	while read -r ns a n; do
-		kubectl --context "$KCTX" -n "$ns" scale deploy "$REL-$a" --replicas="$n" >/dev/null
+		kubectl --context "$KCTX" -n "$ns" scale deploy "$REL-$a" --replicas="$n" >/dev/null </dev/null
 	done <"$TMP/replicas"
 	for a in "${SCALED[@]}"; do
 		k annotate scaledobject "$REL-$a" autoscaling.keda.sh/paused-replicas- >/dev/null 2>&1 || true
 	done
 	while read -r ns a n; do
 		[ "$n" -gt 0 ] || continue
-		kubectl --context "$KCTX" -n "$ns" rollout status deploy "$REL-$a" --timeout=10m >/dev/null
+		kubectl --context "$KCTX" -n "$ns" rollout status deploy "$REL-$a" --timeout=10m >/dev/null </dev/null
 	done <"$TMP/replicas"
-	log "applications started"
+	k delete configmap "$STATE" >/dev/null
+	log "applications started: $(tr '\n' ' ' <"$TMP/replicas")"
 }
 
 # A Job like the backup CronJob's, but restoring STAMP: the database container runs restore-db.sh,
@@ -123,19 +138,20 @@ restore)
 	stamp=${2:?usage: backup.sh restore STAMP --yes-replace-data}
 	[ "${3:-}" = --yes-replace-data ] || { echo "this replaces all data in $KCTX/$NS with backup $stamp; add --yes-replace-data" >&2; exit 2; }
 	stop_apps
-	restore_job "$stamp" "restore-$(date -u +%Y%m%d-%H%M%S)" || { log "restore failed; the applications stay stopped"; exit 1; }
+	restore_job "$stamp" "restore-$(date -u +%Y%m%d-%H%M%S)" ||
+		{ log "restore failed; the applications stay stopped. Fix the cause and run the restore again, or run: $0 start"; exit 1; }
 	start_apps
 	;;
+start) start_apps ;;
 drill)
 	[ "$KCTX" = colima-streamscale-k8s ] || { echo "the drill destroys data: local test cluster only" >&2; exit 2; }
 	python3 "$ROOT/infrastructure/k8s/drill.py" "$0" "$KCTX" "$NS" "$REL" "$RESULTS"
 	;;
-_stop) stop_apps; cp "$TMP/replicas" "$2" ;;
-_start) cp "$2" "$TMP/replicas"; start_apps ;;
+_stop) stop_apps ;;
 _backup) run_cronjob "$REL-backup" "$2"; latest_stamp "$2" ;;
 _restore) restore_job "$2" "$3" ;;
 *)
-	sed -n '2,17p' "$0"
+	sed -n '2,19p' "$0"
 	exit 2
 	;;
 esac

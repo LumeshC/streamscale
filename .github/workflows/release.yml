@@ -139,7 +139,7 @@ jobs:
         run: |
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
           names=$(jq -r '.[].name' infrastructure/images.json)
-          echo '{}' > digests.json
+          : > digests.txt
           for name in $names; do
             sources=()
             for arch in amd64 arm64; do
@@ -151,11 +151,13 @@ jobs:
             docker buildx imagetools create -t "$prefix/$name:sha-$GITHUB_SHA" "${sources[@]}"
             digest=$(docker buildx imagetools inspect "$prefix/$name:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -er .digest)
             cosign sign --yes --recursive "$prefix/$name@$digest"
-            jq --arg n "$name" --arg v "$prefix/$name@$digest" '.[$n] = $v' digests.json > next.json && mv next.json digests.json
+            echo "$name $digest" >> digests.txt
           done
-          for name in $names; do
-            docker buildx imagetools create -t "$prefix/$name:$VERSION" "$(jq -er --arg n "$name" '.[$n]' digests.json)"
-          done
+          # The values file for the chart: helm upgrade ... -f digests.json
+          infrastructure/image-values.sh "$prefix" < digests.txt > digests.json
+          while read -r name digest; do
+            docker buildx imagetools create -t "$prefix/$name:$VERSION" "$prefix/$name@$digest" < /dev/null
+          done < digests.txt
           { echo "### StreamScale $VERSION"; echo '```json'; cat digests.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

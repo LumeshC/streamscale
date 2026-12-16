@@ -10,12 +10,19 @@
 #   infrastructure/k8s/local.sh status     pods, autoscalers and jobs
 #   infrastructure/k8s/local.sh stop       stop the VM (data stays)
 #
-# Load and failure tests: infrastructure/k8s/tests.sh (Phase 12.4).
+# Load, failure and smoke tests: infrastructure/k8s/tests.sh (Phase 12.4).
+#
+# RUNNER_K3S=1 (the "Temporary cluster" job of .github/workflows/verify.yml): k3s runs on the machine itself
+# instead of in a Colima VM, with the same version and options. Throwaway Linux machines only.
 set -euo pipefail
 
 PROFILE=${K8S_PROFILE:-streamscale-k8s}
-KCTX=colima-$PROFILE
-DCTX=colima-$PROFILE
+if [ -n "${RUNNER_K3S:-}" ]; then
+	KCTX=default DCTX=default
+	export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+else
+	KCTX=colima-$PROFILE DCTX=colima-$PROFILE
+fi
 NS=${K8S_NAMESPACE:-streamscale}
 RNS=${K8S_RENDERER_NAMESPACE:-streamscale-renderer}
 RELEASE=${K8S_RELEASE:-ss}
@@ -23,12 +30,44 @@ REPO=ghcr.io/lumeshc/streamscale
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHART=$ROOT/infrastructure/helm/streamscale
 KEDA_VERSION=2.21.1
+K3S_VERSION=v1.35.0+k3s1 # for RUNNER_K3S; the version of the Colima cluster
+K3S_SHA256=959c9310a6ab893958d1c95bc5d7609de9d7884630c8832180f059369b6dc331
 
 k() { kubectl --context "$KCTX" "$@"; }
 d() { docker --context "$DCTX" "$@"; }
 
+# Runs a command as root on the cluster's machine.
+node() { if [ -n "${RUNNER_K3S:-}" ]; then sudo "$@"; else colima ssh --profile "$PROFILE" -- sudo "$@"; fi; }
+
+start_k3s() {
+	[ "$(uname -s)" = Linux ] && [ "${CI:-}" = true ] || { echo "RUNNER_K3S is for throwaway CI machines" >&2; exit 2; }
+	curl -fsSL --retry 3 -o /tmp/k3s "https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION/+/%2B}/k3s"
+	echo "$K3S_SHA256  /tmp/k3s" | sha256sum -c -
+	sudo install -m 755 /tmp/k3s /usr/local/bin/k3s
+	# The cgroup driver that k3s uses, as in the Colima VM.
+	sudo mkdir -p /etc/docker
+	{ sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}'; } |
+		jq '."exec-opts" = ["native.cgroupdriver=cgroupfs"]' | sudo tee /tmp/daemon.json >/dev/null
+	sudo mv /tmp/daemon.json /etc/docker/daemon.json
+	sudo systemctl restart docker
+	sudo modprobe br_netfilter
+	# The pinned Helm of the chart check, not the machine's.
+	local image id
+	image=$(sed -n 's/^HELM_IMAGE=//p' "$ROOT/infrastructure/helm/check.sh")
+	id=$(docker create "$image")
+	docker cp "$id:/usr/bin/helm" /tmp/helm
+	docker rm "$id" >/dev/null
+	sudo install -m 755 /tmp/helm /usr/local/bin/helm
+	sudo systemd-run --unit=k3s --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 \
+		/usr/local/bin/k3s server --docker --disable=traefik --write-kubeconfig-mode=644
+	local i
+	for i in $(seq 60); do k get nodes 2>/dev/null | grep -q ' Ready' && return; sleep 3; done
+	sudo journalctl -u k3s --no-pager | tail -50
+	return 1
+}
+
 start() {
-	if colima status --profile "$PROFILE" >/dev/null 2>&1; then echo "VM $PROFILE is running"; else
+	if [ -n "${RUNNER_K3S:-}" ]; then start_k3s; elif colima status --profile "$PROFILE" >/dev/null 2>&1; then echo "VM $PROFILE is running"; else
 		colima start --profile "$PROFILE" --kubernetes --runtime docker --cpu 4 --memory 6 --disk 40 \
 			--vm-type vz --mount-type virtiofs
 		# colima switches the default Docker context to the new VM; Compose stays the default.
@@ -99,7 +138,7 @@ secrets() {
 
 seccomp() {
 	# The renderer's Localhost seccomp profile must exist on the node before its pod starts.
-	colima ssh --profile "$PROFILE" -- sudo sh -c \
+	node sh -c \
 		'mkdir -p /var/lib/kubelet/seccomp/profiles && cat > /var/lib/kubelet/seccomp/profiles/streamscale-renderer.json' \
 		<"$ROOT/extraction-renderer/seccomp_profile.json"
 }

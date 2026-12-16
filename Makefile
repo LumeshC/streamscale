@@ -1,4 +1,4 @@
-.PHONY: backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+.PHONY: chart-check backup-test backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
@@ -209,6 +209,14 @@ scan-images:
 	test $$n -gt 0 || { echo "no image named $(NAME)"; exit 2; }; }
 
 # Syntax, shell scripts and security of the GitHub workflows.
+# The Helm chart: lint, schemas, the production guard and the release's digest file (runs in Docker).
+chart-check:
+	infrastructure/helm/check.sh
+
+# Backup retention and checksums, and restore retries against a simulated cluster. Needs Python 3.11+.
+backup-test:
+	python3 -m unittest discover -s infrastructure/helm/streamscale/tests
+
 workflow-lint:
 	docker run --rm -v $(CURDIR):/repo:ro -w /repo $(ACTIONLINT_IMAGE) -color
 	docker run --rm -v $(CURDIR)/.github:/repo/.github:ro $(PYTHON_IMAGE) sh -c \

@@ -1,6 +1,6 @@
-{{- /* Setup jobs: migrations, Kafka topics and (built-in store only) the bucket. Each name carries a
+{{- /* Setup jobs: migrations, Kafka topics, (built-in store only) the bucket and (with backups) the backup volume. Each name carries a
      hash of its pod spec: an unchanged job stays as it is on the next deploy, a changed one runs
-     again under a new name (Job specs cannot be edited). All three are safe to run again. */}}
+     again under a new name (Job specs cannot be edited). All are safe to run again. */}}
 {{- $p := .Values.kafka.partitions -}}
 {{- $jobs := list -}}
 
@@ -15,6 +15,12 @@
 {{- if .Values.infra.builtin -}}
 {{- $c = dict "root" . "component" "bucket" -}}
 {{- $spec = include "ss.job.bucket" . -}}
+{{- $jobs = append $jobs (dict "c" $c "spec" $spec) -}}
+{{- end -}}
+
+{{- if .Values.backup.enabled -}}
+{{- $c = dict "root" . "component" "backup-volume" -}}
+{{- $spec = include "ss.job.backupVolume" . -}}
 {{- $jobs = append $jobs (dict "c" $c "spec" $spec) -}}
 {{- end -}}
 
@@ -124,6 +130,21 @@ containers:
 volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 {{- end -}}
 
+
+{{- /* Many storage classes create a volume only when a pod first uses it. Without this pod the backup
+     volume would stay pending until the first night, and `helm install --wait` would time out. */}}
+{{- define "ss.job.backupVolume" -}}
+securityContext: {{- include "ss.podSecurity" (dict "uid" 10001) | nindent 2 }}
+containers:
+  - name: backup-volume
+    image: {{ include "ss.image" (dict "root" . "name" "postgres") }}
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
+    command: [bash, -c, "test -w /backups && echo 'backup volume ready'"]
+    resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+    volumeMounts: [{name: backups, mountPath: /backups}]
+volumes: [{name: backups, persistentVolumeClaim: {claimName: {{ .Release.Name }}-backups}}]
+{{- end -}}
 
 {{- define "ss.job.template" -}}
 metadata:

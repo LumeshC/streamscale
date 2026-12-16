@@ -41,9 +41,9 @@ make windows                     # newest closed window is at most ~2 minutes ol
 | **Extraction stuck** | Sources keep their lease until it expires (5 min by default), then retry. | `ExtractionWorkerStalled`: worker logs; `/healthz` fails after two silent leases and the worker is restarted. Check deadlocks and lock waits on Grafana dashboard 6. |
 | **Many failed extractions** | Retries, then dead letters. | Grafana dashboard 8 by error code: a site blocking us (403, robots), the egress proxy, the renderer. Retry or replay the dead letters when fixed. |
 | **Bad deploy** | — | `helm rollback` ([deployment guide](deployment.md#rolling-back)); Compose: run the tagged previous image. Migrations are additive, so the older version runs on the newer schema. |
-| **Data deleted or corrupted** | — | Stop the applications, keep a copy of the current state, restore the last good backup ([backup guide](backup.md#restoring)). Data written since that backup is lost (RPO 24 h). |
+| **Data deleted or corrupted** | — | Stop the applications, keep a copy of the current state, restore the last good backup ([backup guide](backup.md#restoring)). If the restore fails, run it again; `backup.sh start` starts the applications without it. Data written since that backup is lost (RPO 24 h). |
 | **Kafka data lost** | Unprocessed events in Kafka are gone. Jobs not yet dispatched are re-dispatched from PostgreSQL by the sweeper. | Recreate the topics (`ss-topics` Job, or `make up`); consumers start from the new topics. Note the time window of lost events. |
-| **A secret leaked** | — | Rotate it: change it at the service (database user, Redis, S3 key, API key), update the Secret or `.env`, restart the services that use it. For a user password, an admin disables the account. Check access logs for its use. |
+| **A secret leaked** | While PostgreSQL refuses the old password, the processor waits and events stay in Kafka (tested). | Rotate it: change it at the service (database user, Redis, S3 key, API key), update the Secret or `.env`, restart the services that use it. For a user password, an admin disables the account. Check access logs for its use. |
 
 ## Recovery objectives
 

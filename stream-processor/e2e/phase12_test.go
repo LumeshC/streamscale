@@ -318,3 +318,83 @@ func TestProcessorsSurviveDatabaseOutage(t *testing.T) {
 		t.Fatalf("%d messages in events.dlq", dlqTotal)
 	}
 }
+
+// TestProcessorWaitsForRejectedLogin: the database password is changed while events arrive (as when
+// a leaked secret is rotated). The events wait in Kafka; none goes to the DLQ.
+func TestProcessorWaitsForRejectedLogin(t *testing.T) {
+	requireDocker(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, brokers, cleanup := startInfra(t, ctx)
+	defer cleanup()
+	pool, pgID := startPG(t, ctx)
+	ensureTopics(t, ctx, brokers, quietLog())
+	// Over the container's local socket, which needs no password.
+	admin := func(sql string) string {
+		t.Helper()
+		out, err := exec.Command("docker", "exec", pgID, "psql", "-U", "streamscale", "-d", "streamscale", "-XAtqc", sql).CombinedOutput()
+		if err != nil {
+			t.Fatalf("psql: %v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	reg := prometheus.NewRegistry()
+	proc := consume.New(consume.Options{Brokers: brokers, Topic: "events", GroupID: "p12login", Store: store.New(pool),
+		DLQ: dlq.New(brokers, "events.dlq", quietLog()), Log: quietLog(), WriteTimeout: 2 * time.Second, Metrics: consume.NewMetrics(reg),
+		Retry: retry.Config{MaxAttempts: 3, BaseDelay: 50 * time.Millisecond, MaxDelay: 200 * time.Millisecond}})
+	pctx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- proc.Run(pctx) }()
+	defer func() { stop(); <-done; _ = proc.Close() }()
+
+	w := &kafka.Writer{Addr: kafka.TCP(brokers...), Topic: "events", Balancer: &kafka.Hash{}, BatchTimeout: 5 * time.Millisecond}
+	defer w.Close()
+	r := rand.New(rand.NewSource(2))
+	send := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			e := p12Event(r, time.Now().UTC())
+			e.EventID = uuid.NewString()
+			b, err := event.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.WriteMessages(ctx, kafka.Message{Key: []byte(e.UserID), Value: b}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waitStored := func(want string) {
+		t.Helper()
+		got := ""
+		for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if got = admin("SELECT count(*) FROM events"); got == want {
+				return
+			}
+		}
+		t.Fatalf("stored %s events, want %s", got, want)
+	}
+
+	send(100)
+	waitStored("100")
+	admin("ALTER ROLE streamscale PASSWORD 'rotated'")
+	admin("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND client_addr IS NOT NULL")
+	if _, err := pool.Exec(ctx, "SELECT 1"); err == nil || !strings.Contains(err.Error(), "28P01") {
+		if _, err = pool.Exec(ctx, "SELECT 1"); err == nil || !strings.Contains(err.Error(), "28P01") {
+			t.Fatalf("the old password still works: %v", err)
+		}
+	}
+	send(200)
+	time.Sleep(5 * time.Second)
+	if n := admin("SELECT count(*) FROM events"); n != "100" {
+		t.Fatalf("%s events stored with a rejected login", n)
+	}
+	admin("ALTER ROLE streamscale PASSWORD 'streamscale'")
+	waitStored("300")
+	for p, o := range kafkaEndOffsets(t, brokers, "events.dlq", 3) {
+		if o != 0 {
+			t.Fatalf("%d messages in events.dlq partition %v", o, p)
+		}
+	}
+}

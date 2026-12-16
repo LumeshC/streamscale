@@ -76,15 +76,13 @@ func (s *RedisSlots) try(ctx context.Context, domain string, limit int) (release
 		return e
 	})
 	if err != nil {
-		if ctx.Err() == nil {
-			if s.degraded.CompareAndSwap(false, true) && s.Log != nil {
-				s.Log.Warn("egress connection limit: redis unavailable, allowing one connection per domain in this proxy", "err", err)
-			}
-			// The call may have taken the slot before it timed out.
-			go func() {
-				_ = s.call(context.Background(), func(c context.Context) error { return s.Client.ZRem(c, key, member).Err() })
-			}()
+		if ctx.Err() == nil && s.degraded.CompareAndSwap(false, true) && s.Log != nil {
+			s.Log.Warn("egress connection limit: redis unavailable, allowing one connection per domain in this proxy", "err", err)
 		}
+		// The call may have taken the slot before it timed out or the client went away.
+		go func() {
+			_ = s.call(context.Background(), func(c context.Context) error { return s.Client.ZRem(c, key, member).Err() })
+		}()
 		return nil, false, err
 	}
 	if s.degraded.CompareAndSwap(true, false) && s.Log != nil {

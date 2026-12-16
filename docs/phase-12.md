@@ -16,11 +16,12 @@ blocks event writes until it is done.
 
 ## Database outages
 
-When PostgreSQL is unavailable (down, starting, out of connections or disk, timing out), the processor
-waits and tries again, at most 10 seconds apart. Offsets are not committed, so events stay in Kafka.
+When PostgreSQL is unavailable (down, starting, out of connections or disk, timing out), or refuses the
+processor (wrong password, missing database, table or permission), the processor waits and tries again, at most 10 seconds apart. Offsets are not committed, so events stay in Kafka.
 Before, valid events went to `events.dlq` after 3 quick attempts.
 
-- An event goes to the DLQ only if it is invalid, or keeps failing while the database answers.
+- An event goes to the DLQ only if it is invalid, if PostgreSQL rejects its data, or if it keeps failing for
+  another reason while the database answers.
 - `/metrics`: `streamscale_events_waiting_for_store`; alert `EventsWaitingForDatabase`.
 - **Limit:** Kafka keeps events 7 days, or 1 day with event retention on. A longer outage loses events.
 
@@ -67,8 +68,8 @@ startup.
 
 | Workflow | Runs on | Contents |
 |---|---|---|
-| `checks.yml` | every push and pull request | gofmt, `go vet`, staticcheck, ruff, mypy, type checks, unit tests of all services, monitoring checks, workflow lint |
-| `verify.yml` | pull requests, Mondays, by hand | end-to-end and integration suites, govulncheck, pip-audit, npm audit, secret scan of the history, CodeQL, build and Trivy scan of every image |
+| `checks.yml` | every push and pull request | gofmt, `go vet`, staticcheck, ruff, mypy, type checks, unit tests of all services, monitoring checks, Helm chart (lint, schemas, production guard, the release's digest file), backup and restore-retry tests, workflow lint |
+| `verify.yml` | pull requests, Mondays, by hand | end-to-end and integration suites, the whole system on a temporary k3s cluster (`local.sh up`, then `tests.sh smoke`), govulncheck, pip-audit, npm audit, secret scan of the history, CodeQL, build and Trivy scan of every image |
 | `release.yml` | `main` | both of the above, then publishing |
 | `deploy.yml` | by hand, from `main` | checks the signatures of a version, then deploys. **No cluster exists, so it stops there with an error.** |
 
@@ -145,8 +146,9 @@ pinned by commit, and Dependabot proposes updates weekly, a week after each rele
 
 These change GitHub, so each needs the owner's approval:
 
-1. Push the branch and open a pull request. This is the first real run of the workflows.
-2. Protect `main`: changes only through pull requests (no approvals needed, as there is one
+1. *Done 2026-12-15:* push the branch and open a pull request
+   ([LumeshC/streamscale#2](https://github.com/LumeshC/streamscale/pull/2)), the first real run of the workflows.
+2. *Done 2026-12-15:* protect `main`: changes only through pull requests (no approvals needed, as there is one
    maintainer); `Checks passed` and `Verification passed` required on an up-to-date branch; no force pushes or deletion;
    also for administrators.
 3. Create the environments `staging` and `production`, both only from `main`, with the owner as required
@@ -258,7 +260,8 @@ Run against the local test cluster only; they stop databases and kill pods.
 ```bash
 infrastructure/k8s/local.sh up               # the chart with values-local.yaml (testing.enabled)
 infrastructure/k8s/tests.sh load             # about 15 minutes
-infrastructure/k8s/tests.sh failure          # about 35 minutes; or name tests: failure kafka network
+infrastructure/k8s/tests.sh failure          # about 45 minutes; or name tests: failure kafka network
+infrastructure/k8s/tests.sh smoke            # about 5 minutes; CI runs it on a temporary cluster
 ```
 
 - **Tools.** [`loadtest/`](../loadtest) is a Go command that runs in the cluster (`ss-loadtest` pod). It
@@ -285,8 +288,8 @@ pages/s; 74 deadlocks in 30 minutes). The function now locks `FOR NO KEY UPDATE`
 one recompute per job at a time but does not conflict with key-share locks: 1, 3 and 6 workers then
 gave 24.2, 41.7 and 33.2 pages/s with no deadlocks. `TestRecomputeJobDoesNotDeadlock` reproduces
 the interleaving against real PostgreSQL and checks that the old lock deadlocks and the new one does
-not. This also probably explains Phase 7's "3 workers slower than 1". The live Compose stack gets the
-fix when its stream processor is rebuilt (it applies migrations at start).
+not. This also probably explains Phase 7's "3 workers slower than 1". The live Compose stack has the
+fix since 2026-12-14.
 
 ## Backups (12.5)
 
@@ -320,21 +323,24 @@ Checked:
   stray data gone, every table equal, 52 objects back.
 - Test cluster: backup 60 s (2.7 million rows, 15,203 objects); restore check 11 s.
 - **Restore drill:** both data volumes deleted, restored and verified; **RTO 72 s** from the loss to the
-  service back ([backup guide](guides/backup.md#restore-drill)). RPO 24 hours.
+  service back ([backup guide](guides/backup.md#restore-drill)). RPO 24 hours. Repeated on 2026-12-16 with more data
+  (2.9 million rows, 17,225 objects) after the restore script changed: passed, RTO 102 s.
+- A restore that fails and is repeated brings every application back with its earlier copies
+  (2026-12-16, test cluster and an empty one; before, the repeated one left those without KEDA at 0).
 
 ## Acceptance review (spec §9)
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
-| 1 | One command deploys the whole system to an empty local cluster from versioned images; a second run changes nothing | **Partly** | `local.sh up` deploys everything; a second deploy changed no object (12.3, and again on 2026-12-14 with backups). The images are built in the VM and tagged `local`: published, versioned images do not exist until the first release (needs your approval) |
+| 1 | One command deploys the whole system to an empty local cluster from versioned images; a second run changes nothing | **Partly** | `local.sh up` deployed everything to a new, empty cluster (2026-12-16; the Helm release was ready in 21 s), and a second deploy left all 86 objects unchanged. CI repeats this on a temporary cluster. The images are built in the VM and tagged `local`: published, versioned images do not exist until the first release (needs your approval) |
 | 2 | Non-root, limits and health checks; no secret in an image, the chart or the repository | **Met** | chart: restricted pod security, read-only roots, limits, probes; renderer and Kafka exceptions documented. Secret scans of the history and of every image pass. In Compose, PostgreSQL and the object store still start as root |
 | 3 | Workers scale with backlog within limits; per-site limits hold with several workers and proxies | **Met** | scaling runs on the cluster (12.3), `TestConnectionLimitAcrossProxies` |
 | 4 | Several processors produce the same windows as one | **Met** | `TestWindowsFromEvents`; load tests with 3 processors checked every window |
-| 5 | Every failure in §6 tested, with recovery and consistency | **Met** | [phase-12-failure.md](benchmarks/phase-12-failure.md): 9 tests, all events stored once, windows equal, jobs complete. Limit: the network cut cannot break connections that stay open |
+| 5 | Every failure in §6 tested, with recovery and consistency | **Met** | [phase-12-failure.md](benchmarks/phase-12-failure.md): 11 tests, all events stored once, windows equal, jobs complete; includes workers killed in mid-attempt and open connections cut |
 | 6 | Network policies shown to block | **Met** | 12.3 checks from a page worker, the renderer and another namespace |
-| 7 | CI runs every stage; fixable critical or high vulnerabilities block a release | **Partly** | the workflows exist and their steps run locally (`make lint audit scan-secrets scan-images workflow-lint`); they have never run on GitHub, because pushing needs your approval |
+| 7 | CI runs every stage; fixable critical or high vulnerabilities block a release | **Partly** | all 37 checks passed on GitHub (2026-12-15, `db8e3b4`). The Helm chart check and the temporary cluster were missing; they were added on 2026-12-16 and pass locally, but have not run on GitHub yet |
 | 8 | Load results measured, reproducible and complete | **Met** | [phase-12-load.md](benchmarks/phase-12-load.md), commands and raw JSON lines |
-| 9 | A backup restored and verified; RPO and measured RTO documented | **Met** | restore drill: RTO 72 s, RPO 24 h ([backup guide](guides/backup.md#restore-drill)) |
+| 9 | A backup restored and verified; RPO and measured RTO documented | **Met** | restore drills: RTO 72 s and 102 s, RPO 24 h ([backup guide](guides/backup.md#restore-drill)) |
 | 10 | Deployment, security, operations and incident guides; `make up` works; earlier suites pass | **Met, one check left** | [guides](guides/); every suite passes (below). `make up` was not run again: it rebuilds and restarts the live stack. The Compose file validates, and the live stack runs |
 
 Earlier test suites, 2026-12-14: Go unit tests (33 packages, uncached), staticcheck, lint, monitoring checks,
@@ -343,7 +349,7 @@ workflow lint, secret scan, worker (205), renderer (17), intelligence (84), dash
 
 ### Carried forward
 
-- The first release: push, branch protection, environments, publishing (see "Before the first release").
+- The first release: environments, publishing (see "Before the first release").
 - A real cluster for `deploy.yml`; backups copied off-site there.
 - Authentication for the analytics routes; least-privilege database roles; a syscall filter for the parsers.
 
@@ -353,6 +359,10 @@ workflow lint, secret scan, worker (205), renderer (17), intelligence (84), dash
 |---|---|
 | `TestWindowsFromEvents` | 3 concurrent processors store the same windows as the single in-memory engine; late events, deleted raw events and a 3-day stop |
 | `TestProcessorsSurviveDatabaseOutage` | 2 processors, PostgreSQL frozen for 20 s, one processor stopped: 1,200 of 1,200 events stored and counted once, none in the DLQ |
+| `TestProcessorWaitsForRejectedLogin` | the database password changes while events arrive: they wait in Kafka, all are stored once it is right again, none in the DLQ |
+| `test_restore_retry.py` | `backup.sh` against a simulated cluster: copies after a failed, a repeated and an abandoned restore |
+| `make chart-check` | chart lint and schemas, the release's digest file, and each refusal of the production guard |
+| `tests.sh smoke` | events, extraction, network policies, an unchanged second deploy, backup, failed and repeated restore |
 | `TestConnectionLimitAcrossProxies` | 3 proxies never exceed 2 connections; slots of a dead proxy expire; behaviour without Redis |
 | `TestRecomputeJobDoesNotDeadlock` | two workers finishing sources of one job: the old job lock deadlocks, migration 0014 does not |
 | worker unit tests (205) | include a stalled work loop failing `/healthz` and partitions resumed after a rebalance |

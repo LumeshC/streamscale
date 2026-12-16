@@ -26,6 +26,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- include "ss.guard" $root -}}
 {{- $digest := index $root.Values.image.digests .name | default "" -}}
 {{- if $digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}{{ fail (printf "image.digests.%s must be sha256: and 64 hex digits, without the image name (got %q)" .name $digest) }}{{- end -}}
 {{ printf "%s/%s@%s" $root.Values.image.repository .name $digest }}
 {{- else if eq $root.Values.environment "production" -}}
 {{ fail (printf "production needs image.digests.%s (images are deployed by digest)" .name) }}

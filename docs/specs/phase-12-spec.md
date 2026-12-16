@@ -1,6 +1,6 @@
 # Phase 12 — Production Readiness, Cloud and Scalability: specification
 
-Status: **decisions approved; 12.1 implemented ([phase-12.md](../phase-12.md))** · Base: `main` (`0068f6a`), branch
+Status: **decisions approved; 12.1–12.5 implemented ([phase-12.md](../phase-12.md)); no release yet** · Base: `main` (`0068f6a`), branch
 `phase-12-production-readiness`
 Implementer: Claude Code, milestone by milestone (12.1 → 12.5), each reviewed before the next.
 Services are extended, not rewritten. `make up` (Compose) stays the development setup.
@@ -9,7 +9,7 @@ Services are extended, not rewritten. `make up` (Compose) stays the development 
 
 | # | Decision | Consequence |
 |---|---|---|
-| D1 | **Local Kubernetes cluster** in its own Colima virtual machine (about 4 CPUs, 8 GB), started only when needed | The Compose stack and its data stay separate. kubectl and Helm are installed with Homebrew. The chart takes values for a cloud cluster with managed services, but nothing is tested in a real cloud, and no cloud resources are created. |
+| D1 | **Local Kubernetes cluster** in its own Colima virtual machine (4 CPUs, 6 GB; first planned with 8), started only when needed | The Compose stack and its data stay separate. kubectl and Helm are installed with Homebrew. The chart takes values for a cloud cluster with managed services, but nothing is tested in a real cloud, and no cloud resources are created. |
 | D2 | **Make the stream processor safe to run as several copies** | Finished windows are computed from the stored events, not from one process's memory. |
 | D3 | **Publish images from `main`** to `ghcr.io` after tests and scans pass: signed and versioned | The images are public, like the repository. Deployments reference images by digest. |
 | D4 | **RPO 24 hours** | Daily database backup plus a copy of the object store, pruned automatically. The RTO target is 1 hour; the measured restore time is reported. |

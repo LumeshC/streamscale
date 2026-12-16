@@ -96,8 +96,12 @@ cosign verify ghcr.io/lumeshc/streamscale/analytics-api:0.12.34 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity https://github.com/LumeshC/streamscale/.github/workflows/release.yml@refs/heads/main
 helm upgrade --install ss infrastructure/helm/streamscale -n streamscale \
-  -f my-production-values.yaml -f digests.yaml --wait --timeout 15m
+  -f my-production-values.yaml -f digests.json --wait --timeout 15m
 ```
+
+`digests.json` is a values file with the digest of every image of the version. Download it from the
+`release` run (artifact `images-<version>`) or the `deploy` run (`deploy-images`). The chart accepts only
+`sha256:…` digests, without the image name.
 
 The guard (`ss.guard`) stops a production render that uses the built-in infrastructure, images
 without digests, an insecure session cookie, the event generator, a missing TLS secret, the testing

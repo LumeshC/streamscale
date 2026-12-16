@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Checks the Helm chart without a cluster (`make chart-check`, on every push): lint, Kubernetes
+# schemas, the digest file that release.yml writes, and that the production guard refuses what it should.
+# KEDA's resources have no schema here; the cluster job of verify.yml installs them for real.
+set -euo pipefail
+
+HELM_IMAGE=alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
+KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+KUBERNETES="1.30.0 1.35.0" # the oldest supported (docs/guides/deployment.md) and a recent one
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# Inside the repository: Docker on a Mac mounts only folders below the home directory.
+mkdir -p "$ROOT/.scans"
+OUT=$(mktemp -d "$ROOT/.scans/chart.XXXXXX")
+trap 'rm -rf "$OUT"' EXIT
+
+helm() { docker run --rm --network none -v "$ROOT/infrastructure/helm/streamscale:/chart:ro" -v "$OUT:/out:ro" "$HELM_IMAGE" "$@"; }
+fail() { echo "chart-check: $*" >&2; exit 1; }
+
+# A production deployment as in docs/guides/deployment.md, with the digest file of a release.
+cat >"$OUT/production.yaml" <<'EOF'
+kafka: {brokers: "kafka.example:9094"}
+redis: {addr: "redis.example:6379"}
+s3: {endpoint: "https://s3.example"}
+ingress: {host: "streamscale.example"}
+backup: {enabled: true}
+EOF
+i=0
+jq -r '.[].name' "$ROOT/infrastructure/images.json" | while read -r name; do
+	i=$((i + 1))
+	printf '%s sha256:%064x\n' "$name" "$i"
+done >"$OUT/digests.txt"
+"$ROOT/infrastructure/image-values.sh" ghcr.io/example/streamscale <"$OUT/digests.txt" >"$OUT/digests.json"
+production=(-f /chart/values-production.yaml -f /out/production.yaml -f /out/digests.json)
+
+helm lint --strict --quiet /chart -f /chart/values-local.yaml
+helm lint --strict --quiet /chart "${production[@]}"
+helm template ss /chart -n streamscale -f /chart/values-local.yaml >"$OUT/local.out"
+helm template ss /chart -n streamscale "${production[@]}" >"$OUT/production.out"
+for version in $KUBERNETES; do
+	for f in local production; do
+		docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version "$version" \
+			-skip ScaledObject,TriggerAuthentication <"$OUT/$f.out" || fail "$f values: not valid for Kubernetes $version"
+	done
+done
+
+# Every production image is repository/name@digest with the digest of that name.
+grep -oE '^ +(- )?image: .*' "$OUT/production.out" | sed 's/.*image: //; s/"//g' | sort -u >"$OUT/images"
+[ -s "$OUT/images" ] || fail "no images in the production render"
+while read -r image; do
+	name=${image##*/}; name=${name%%@*}
+	[ "$image" = "ghcr.io/example/streamscale/$name@$(awk -v n="$name" '$1 == n {print $2}' "$OUT/digests.txt")" ] ||
+		fail "unexpected production image $image"
+done <"$OUT/images"
+echo "chart-check: $(wc -l <"$OUT/images" | tr -d ' ') production images by digest"
+
+# The production guard and the digest script refuse what they should, with the expected message.
+refused() { # expected message, helm arguments...
+	local want=$1 got; shift
+	if got=$(helm template ss /chart -n streamscale "${production[@]}" "$@" 2>&1 >/dev/null); then fail "accepted: $*"; fi
+	grep -qF -- "$want" <<<"$got" || fail "refused $* with another message: $got"
+	echo "chart-check: refused ($want)"
+}
+refused "built-in infrastructure" --set infra.builtin=true
+refused "config.cookieSecure" --set config.cookieSecure=false
+refused "event generator" --set workloads.eventGenerator.enabled=true
+refused "ingress.tlsSecret" --set ingress.tlsSecret=
+refused "test clusters only" --set testing.enabled=true
+refused "kafka.brokers is required" --set kafka.brokers=
+refused "exceeds the partitions" --set workloads.streamProcessor.autoscaling.maxReplicas=99
+refused "production needs image.digests.analytics-api" --set image.digests.analytics-api=
+refused "without the image name" --set "image.digests.analytics-api=ghcr.io/example/streamscale/analytics-api@sha256:$(printf '%064x' 1)"
+refused "without the image name" --set image.digests.analytics-api=latest
+
+bad() { # description; digest lines on stdin
+	if "$ROOT/infrastructure/image-values.sh" ghcr.io/example/streamscale >/dev/null 2>&1; then fail "image-values.sh accepted $1"; fi
+}
+sed 1d "$OUT/digests.txt" | bad "a missing image"
+sed '1s/sha256:/sha256:x/' "$OUT/digests.txt" | bad "an invalid digest"
+sed '1p' "$OUT/digests.txt" | bad "an image twice"
+echo "chart-check: ok"

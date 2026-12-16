@@ -100,6 +100,10 @@ func FromStore(err error) *Error {
 			switch pgErr.Code[:min(2, len(pgErr.Code))] {
 			case "08", "53", "57", "58":
 				return Transient("postgres_unavailable", err)
+			// Login rejected (a rotated password), database or schema missing, permission or table
+			// missing. The statements are fixed, so this is never the event's fault either.
+			case "28", "3D", "3F", "42":
+				return Transient("postgres_misconfigured", err)
 			}
 			return Permanent("postgres_"+pgErr.Code, err)
 		}
@@ -157,7 +161,7 @@ func StoreDown(err error) bool {
 			break
 		}
 		switch ce.Reason {
-		case "postgres_unavailable", "network", "context_deadline", "serialization":
+		case "postgres_unavailable", "postgres_misconfigured", "network", "context_deadline", "serialization":
 			return true
 		}
 		err = ce.Err

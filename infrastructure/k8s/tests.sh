@@ -5,7 +5,11 @@
 #   infrastructure/k8s/tests.sh setup            test user for the loadtest pod (random password, never printed)
 #   infrastructure/k8s/tests.sh load [NAME...]   events api extraction renderer           (default: all)
 #   infrastructure/k8s/tests.sh failure [NAME...] kafka postgres redis objectstore kill-worker
-#                                                 kill-processor kill-renderer network duplicates (default: all)
+#                                                 kill-processor kill-renderer network duplicates
+#                                                 kill-mid-job network-established (default: all)
+#   infrastructure/k8s/tests.sh smoke            everything once, in minutes (CI runs it on a temporary cluster):
+#                                                 events, extraction, network policies, a deploy that changes
+#                                                 nothing, backup, and a failed and repeated restore
 #
 # Results: one JSON object per test, appended to docs/benchmarks/phase-12-load.jsonl or
 # phase-12-failure.jsonl (override with RESULTS=...). Each line holds the measured values, the
@@ -14,7 +18,12 @@
 set -euo pipefail
 
 PROFILE=${K8S_PROFILE:-streamscale-k8s}
-KCTX=colima-$PROFILE
+if [ -n "${RUNNER_K3S:-}" ]; then # a temporary CI cluster, see local.sh
+	KCTX=default
+	export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+else
+	KCTX=colima-$PROFILE
+fi
 NS=${K8S_NAMESPACE:-streamscale}
 RNS=${K8S_RENDERER_NAMESPACE:-streamscale-renderer}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,6 +35,7 @@ kr() { kubectl --context "$KCTX" -n "$RNS" "$@"; }
 lt() { k exec deploy/ss-loadtest -- loadtest "$@"; }
 now() { python3 -c 'import datetime;print(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z"))'; }
 log() { echo "$(date -u +%H:%M:%S) $*" >&2; }
+node() { if [ -n "${RUNNER_K3S:-}" ]; then sudo "$@"; else colima ssh --profile "$PROFILE" -- sudo "$@"; fi; }
 psql() { k exec ss-postgres-0 -- psql -U streamscale -d streamscale -Atc "$1"; }
 
 # ---- environment and resources ----
@@ -132,6 +142,7 @@ cleanup() {
 	for so in ss-stream-processor ss-extraction-pages ss-extraction-documents; do pin "$so" -; done
 	[ -n "${RENDER_MIN:-}" ] && renderers - || true
 	generator 1
+	[ -z "${CUT:-}" ] || restore_established || true
 	[ -n "${SAMPLER:-}" ] && kill "$SAMPLER" 2>/dev/null || true
 	rm -rf "$TMP"
 }
@@ -262,6 +273,7 @@ failure_run() { # name, inject-command, restore-command, ready-command, extracti
 	local name=$1 inject=$2 restore=$3 ready=$4 ext=$5 run t_inj t_res t_ready rec_lag t0 pass
 	run=fail-$name-$(date +%s)
 	log "failure: $name"
+	echo null >"$TMP/extra"
 	sample_start
 	lt events -run "$run" -count 20000 -rate 200 >"$TMP/ev" 2>&1 &
 	local sender=$!
@@ -301,10 +313,12 @@ print(str(ok).lower())
 EOF
 )
 	if [ "$ext" != none ] && ! [ "${done_inj%/*}" -lt "${done_inj#*/}" ] 2>/dev/null; then pass=false; fi
+	# A cut that dropped nothing tested nothing.
+	if [ "$name" = network-established ] && ! grep -q '"packets_dropped": [1-9]' "$TMP/extra"; then pass=false; fi
 	record "$RESULTS" test="failure-$name" pass="$pass" injected="$t_inj" restored="$t_res" ready="$t_ready" \
 		sources_done_at_failure="\"$done_inj\"" sources_done_at_restore="\"$done_res\"" \
 		down_s="$HOLD" lag_zero_after_ready_s="$rec_lag" events=@"$TMP/ev" stored=@"$TMP/st" windows=@"$TMP/win" \
-		jobs=@"$TMP/jobs" resources=@"$TMP/res" env="$ENVJSON"
+		jobs=@"$TMP/jobs" details=@"$TMP/extra" resources=@"$TMP/res" env="$ENVJSON"
 }
 
 # "finished/total" sources of a run's extraction jobs (from the database), or "-" without extraction.
@@ -333,6 +347,66 @@ json.dump(d,sys.stdout)' >"$TMP/netpol.json"
 }
 restore_network() { k apply -f "$TMP/netpol.json" >/dev/null; }
 
+# The other kind of cut: the node silently drops every packet between the processor and page workers
+# and PostgreSQL and Kafka, also of connections that are already open (a policy cannot do that).
+# In the raw table, so before connection tracking and before service addresses are translated.
+cut_established() {
+	local app dep a b rules="iptables -w -t raw -N SS-TEST-CUT; iptables -w -t raw -I PREROUTING -j SS-TEST-CUT"
+	app=$(k get pods -l 'app.kubernetes.io/component in (stream-processor,extraction-pages)' -o jsonpath='{.items[*].status.podIP}')
+	dep="$(k get pods ss-postgres-0 ss-kafka-0 -o jsonpath='{.items[*].status.podIP}') $(k get svc ss-postgres ss-kafka -o jsonpath='{.items[*].spec.clusterIP}')"
+	for a in $app; do for b in $dep; do
+		[ "$b" != None ] || continue
+		rules="$rules; iptables -w -t raw -A SS-TEST-CUT -s $a -d $b -j DROP; iptables -w -t raw -A SS-TEST-CUT -s $b -d $a -j DROP"
+	done; done
+	CUT=1
+	node sh -ec "$rules"
+}
+restore_established() {
+	local dropped
+	dropped=$(node iptables -w -t raw -L SS-TEST-CUT -nvx | awk '$3 == "DROP" {s += $1} END {print s + 0}')
+	node sh -c 'iptables -w -t raw -D PREROUTING -j SS-TEST-CUT; iptables -w -t raw -F SS-TEST-CUT; iptables -w -t raw -X SS-TEST-CUT'
+	CUT=
+	echo "{\"packets_dropped\": $dropped}" >"$TMP/extra"
+	log "packets dropped: $dropped"
+}
+
+# Page workers killed while they are fetching: the fixture /hang/ answers the first request of a page only
+# after 25 s. The sources that were running at the kill must be attempted again and succeed once.
+failure_kill_mid_job() {
+	local run ids killed t_kill t0 pass
+	run=fail-midjob-$(date +%s)
+	log "failure: workers killed in the middle of an attempt"
+	pin ss-extraction-pages 2
+	sample_start
+	lt extract -run "$run" -sources 6 -per-job 6 -render never -no-wait -url 'http://fixtures.test/hang/%s-%d' >"$TMP/ex" || true
+	killed=
+	for _ in $(seq 60); do
+		killed=$(psql "SELECT string_agg(source_id::text, ',') FROM extraction_sources WHERE status = 'running' AND normalized_url LIKE '%/hang/$run-%'")
+		[[ "$killed" == *,* ]] && break # both workers are busy
+		sleep 1
+	done
+	t_kill=$(now); t0=$(date +%s)
+	k delete pod -l app.kubernetes.io/component=extraction-pages --grace-period=0 --force >/dev/null 2>&1
+	ids=$(python3 -c 'import json,sys;print(",".join(json.load(open(sys.argv[1]))["job_ids"]))' "$TMP/ex")
+	lt jobs -ids "$ids" >"$TMP/jobs" || true
+	psql "SELECT json_agg(json_build_object('source', s.source_id, 'status', s.status, 'attempts', s.attempts,
+		'results', (SELECT count(*) FROM extraction_results r WHERE r.source_id = s.source_id)))
+		FROM extraction_sources s WHERE s.source_id = ANY(string_to_array('$killed', ',')::uuid[])" >"$TMP/extra"
+	sample_stop >"$TMP/res"
+	pass=$(python3 - "$TMP/jobs" "$TMP/extra" <<'EOF' || echo false
+import json, sys
+jobs, killed = (json.loads(open(p).read().strip().splitlines()[-1]) for p in sys.argv[1:])
+ok = jobs["finished"] and jobs["sources_succeeded"] == jobs["sources_total"] == jobs["result_rows"] == 6 \
+    and jobs["results_with_missing_object"] == 0 and len(killed) == 2 \
+    and all(s["status"] == "succeeded" and s["attempts"] >= 2 and s["results"] == 1 for s in killed)
+print(str(bool(ok)).lower())
+EOF
+)
+	record "$RESULTS" test=failure-kill-mid-job pass="$pass" killed_at="$t_kill" running_when_killed=@"$TMP/extra" \
+		all_done_after_kill_s="$(($(date +%s) - t0))" jobs=@"$TMP/jobs" resources=@"$TMP/res" env="$ENVJSON"
+	pin ss-extraction-pages -
+}
+
 failure_dupes() {
 	local run t0 pass
 	run=fail-duplicates-$(date +%s)
@@ -357,9 +431,84 @@ failure() {
 	kill-processor) failure_run kill-processor "k delete pod -l app.kubernetes.io/component=stream-processor --grace-period=0 --force >/dev/null 2>&1" true "$(ready_deploy ss-stream-processor)" none ;;
 	kill-renderer) failure_run kill-renderer "kr delete pod -l app.kubernetes.io/component=extraction-renderer --grace-period=0 --force >/dev/null 2>&1" true "kr rollout status deploy/ss-extraction-renderer --timeout=300s >/dev/null" render ;;
 	network) failure_run network cut_network restore_network true pages ;;
+	network-established) failure_run network-established cut_established restore_established true pages ;;
 	duplicates) failure_dupes ;;
+	kill-mid-job) failure_kill_mid_job ;;
 	*) echo "unknown failure test $1" >&2; exit 2 ;;
 	esac
+}
+
+# ---- smoke test ----
+
+step() { log "smoke: $*"; }
+smoke_fail() { log "smoke FAILED: $*"; k get pods; exit 1; }
+
+# What a deploy that changes nothing must leave alone: every pod's identity and every object's version,
+# except of the objects whose status or copies the cluster itself keeps changing.
+deployed_state() {
+	local ns
+	for ns in "$NS" "$RNS"; do
+		kubectl --context "$KCTX" -n "$ns" get configmap,service,networkpolicy,serviceaccount -l app.kubernetes.io/instance=ss \
+			-o jsonpath='{range .items[*]}{.kind}/{.metadata.name} {.metadata.uid} {.metadata.resourceVersion}{"\n"}{end}'
+		kubectl --context "$KCTX" -n "$ns" get pdb,resourcequota,pvc,hpa -l app.kubernetes.io/instance=ss \
+			-o jsonpath='{range .items[*]}{.kind}/{.metadata.name} {.metadata.uid} {.metadata.generation}{"\n"}{end}'
+		kubectl --context "$KCTX" -n "$ns" get replicaset,statefulset,job,cronjob -l app.kubernetes.io/instance=ss \
+			-o jsonpath='{range .items[*]}{.kind}/{.metadata.name} {.metadata.uid} {.status.updateRevision}{"\n"}{end}' | grep -vE '^Job/ss-(backup|restore-check)-[0-9]+ '
+	done | sort
+}
+
+smoke() {
+	local run t0 dep n stamp
+	run=smoke-$(date +%s)
+	step "2,000 events are stored once and counted in the windows"
+	lt events -run "$run" -count 2000 -rate 200 >"$TMP/ev" || smoke_fail "events"
+	t0=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["started"])' "$TMP/ev")
+	lt stored -run "$run" -expect 2000 -since "$t0" || smoke_fail "not every event was stored"
+	lt windows -from "$t0" -to "$(now)" || smoke_fail "windows differ from the stored events"
+
+	step "extraction: pages, a browser-rendered page, and a PDF (its worker starts from zero copies)"
+	lt extract -run "$run" -sources 10 -per-job 10 -render never || smoke_fail "pages"
+	lt extract -run "$run-js" -sources 1 -render always -url 'http://fixtures.test/fixtures/spa.html?lt=%s-%d' || smoke_fail "rendering"
+	lt extract -run "$run-pdf" -sources 1 -render never -url 'http://fixtures.test/fixtures/sample.pdf?lt=%s-%d' || smoke_fail "document"
+	n=$(psql "SELECT count(*) FROM extraction_sources WHERE normalized_url LIKE '%lt=$run%' AND status = 'succeeded'")
+	[ "$n" = 12 ] || smoke_fail "$n of 12 sources succeeded"
+
+	step "network policies: a page worker reaches Kafka and PostgreSQL, not the API or the internet"
+	k exec deploy/ss-extraction-pages -- python -c '
+import socket, sys
+bad = []
+for host, port, want in (("ss-kafka", 9092, True), ("ss-postgres", 5432, True), ("ss-analytics-api", 8082, False), ("1.1.1.1", 443, False)):
+    try: socket.create_connection((host, port), 5).close(); ok = True
+    except OSError: ok = False
+    print(host, port, "reachable" if ok else "blocked")
+    if ok != want: bad.append(host)
+sys.exit(bool(bad))' || smoke_fail "network policies"
+
+	step "a second deploy changes nothing"
+	deployed_state >"$TMP/before"
+	"$ROOT/infrastructure/k8s/local.sh" deploy >/dev/null
+	deployed_state >"$TMP/after"
+	[ "$(wc -l <"$TMP/before")" -gt 40 ] || smoke_fail "only $(wc -l <"$TMP/before") objects found"
+	diff "$TMP/before" "$TMP/after" || smoke_fail "the second deploy changed the objects above"
+	log "$(wc -l <"$TMP/after" | tr -d ' ') objects unchanged"
+
+	step "backup, restore check, then a restore that fails and is repeated"
+	KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" now 2>&1 | tee "$TMP/backup" >&2
+	stamp=$(sed -n 's/.* backup \([0-9]*-[0-9]*Z\) finished/\1/p' "$TMP/backup")
+	[ -n "$stamp" ] || smoke_fail "no backup"
+	KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" check || smoke_fail "restore check"
+	if KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" restore 19990101-000000Z --yes-replace-data; then smoke_fail "restored a backup that does not exist"; fi
+	[ "$(k get deploy ss-analytics-api -o jsonpath='{.spec.replicas}')" = 0 ] || smoke_fail "the API runs after a failed restore"
+	KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" restore "$stamp" --yes-replace-data || smoke_fail "restore"
+	for dep in ss-analytics-api ss-dashboard ss-egress-proxy ss-stream-processor; do
+		[ "$(k get deploy "$dep" -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null || smoke_fail "$dep does not run after the restore"
+	done
+	n=$(psql "SELECT count(*) FROM extraction_sources WHERE normalized_url LIKE '%lt=$run%' AND status = 'succeeded'")
+	[ "$n" = 12 ] || smoke_fail "$n of 12 extraction results after the restore"
+	run=$run-after
+	lt events -run "$run" -count 500 -rate 200 >"$TMP/ev" || smoke_fail "events after the restore"
+	lt stored -run "$run" -expect 500 -since "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["started"])' "$TMP/ev")" || smoke_fail "events after the restore"
+	log "smoke test passed"
 }
 
 # ---- main ----
@@ -368,8 +517,9 @@ cmd=${1:-}; shift || true
 [ "$(kubectl config get-contexts -o name | grep -cx "$KCTX")" = 1 ] || { echo "no context $KCTX: start the test cluster first" >&2; exit 1; }
 case $cmd in
 setup) setup; exit 0 ;;
+smoke) trap 'rm -rf "$TMP"' EXIT; setup; smoke; exit 0 ;;
 load | failure) ;;
-*) sed -n '2,14p' "$0"; exit 2 ;;
+*) sed -n '2,18p' "$0"; exit 2 ;;
 esac
 k get secret streamscale-loadtest >/dev/null 2>&1 || setup
 RESULTS=${RESULTS:-$ROOT/docs/benchmarks/phase-12-$cmd.jsonl}
@@ -383,7 +533,7 @@ if [ "$cmd" = load ]; then
 	[ $# -gt 0 ] || set -- events api extraction renderer
 	for t in "$@"; do "load_$t"; done
 else
-	[ $# -gt 0 ] || set -- kafka postgres redis objectstore kill-worker kill-processor kill-renderer network duplicates
+	[ $# -gt 0 ] || set -- kafka postgres redis objectstore kill-worker kill-processor kill-renderer network duplicates kill-mid-job network-established
 	for t in "$@"; do failure "$t"; done
 fi
 log "results appended to $RESULTS"
