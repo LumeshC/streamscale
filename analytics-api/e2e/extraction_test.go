@@ -202,7 +202,13 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	// Fixed names, so a run replaces the images of the last one; `make test-extraction-e2e` removes
 	// the replaced ones by this label.
 	build := func(dockerfile, target string) testcontainers.FromDockerfile {
-		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true,
+		var out bytes.Buffer
+		t.Cleanup(func() { // the error of a failed build names the command, not its reason
+			if s := out.String(); t.Failed() && s != "" && !strings.Contains(s, "Successfully built") {
+				t.Logf("building %s:\n%s", dockerfile, s[max(0, len(s)-6000):])
+			}
+		})
+		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true, BuildLogWriter: &out,
 			Repo: "streamscale-e2e", Tag: filepath.Base(filepath.Dir(dockerfile)),
 			BuildOptionsModifier: func(o *client.ImageBuildOptions) {
 				o.Target = target
