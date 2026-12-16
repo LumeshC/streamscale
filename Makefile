@@ -206,9 +206,10 @@ scan-image:
 
 # Builds and scans every image of infrastructure/images.json, or one: make scan-images NAME=egress-proxy
 scan-images:
-	@python3 -c 'import json; [print(i["name"], i["context"], i["dockerfile"], i["target"]) for i in json.load(open("infrastructure/images.json")) if "$(NAME)" in ("", i["name"])]' | \
+	@mkdir -p $(SCANS); python3 -c 'import json; [print(i["name"], i["context"], i["dockerfile"], i["target"]) for i in json.load(open("infrastructure/images.json")) if "$(NAME)" in ("", i["name"])]' | \
 	{ n=0; while read -r name context file target; do n=$$((n+1)); \
-		docker build -q -t streamscale-scan-$$name -f $$file $${target:+--target $$target} $$context </dev/null && \
+		docker build -t streamscale-scan-$$name -f $$file $${target:+--target $$target} $$context </dev/null >$(SCANS)/build.log 2>&1 || \
+			{ tail -60 $(SCANS)/build.log; echo "building $$name failed"; exit 1; }; \
 		$(MAKE) --no-print-directory scan-image IMAGE=streamscale-scan-$$name </dev/null || exit 1; \
 		docker rmi streamscale-scan-$$name >/dev/null; done; \
 	test $$n -gt 0 || { echo "no image named $(NAME)"; exit 2; }; }
