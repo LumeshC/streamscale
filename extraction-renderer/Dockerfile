@@ -4,7 +4,7 @@ FROM mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a4
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # Security updates released after the pinned base image. Deployments pin the built image by digest.
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 upgrade -y && rm -rf /var/lib/apt/lists/*
 COPY extraction-renderer/requirements.txt /app/requirements.txt
 # The image has no venv module; install into its Python (this image runs only the renderer).
 RUN pip install --break-system-packages -r /app/requirements.txt

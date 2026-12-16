@@ -104,6 +104,8 @@ fail in a 4 GB Docker VM.
 **Kafka, Redis and the object store** run as our own small images (`infrastructure/docker/{kafka,redis,objectstore}`):
 the upstream image pinned by digest, plus the Alpine updates. They are scanned and published like the others.
 Versions since 2026-12-11: Kafka 4.3.2 (was 3.8.0), versitygw 1.12.0 (was 1.0.13), Redis unchanged at 7.4.12.
+Since 2026-12-16 versitygw is compiled from its released source with our Go version: the released program contains seven
+known Go vulnerabilities, and there is no newer release yet.
 The tests use `confluent-local:8.3.3` (was 7.6.1, Kafka 3.6), and the secure-connection and topic tests use
 `apache/kafka:4.3.2` directly. On 2026-12-11 `kafka-go` (writer and
 consumer group with commits) and `confluent-kafka` (idempotent producer, consumer group) were also checked by hand
