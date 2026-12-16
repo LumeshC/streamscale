@@ -1,11 +1,11 @@
-import { lazy, type ReactElement, Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { AuthProvider } from "./auth/AuthContext";
 import { Shell } from "./components/Shell";
 import { matchPath, RouterProvider, useRouter } from "./lib/router";
-import { LoginPage, RequireAuth } from "./pages/LoginPage";
+import { SignInGate } from "./pages/LoginPage";
 
 // Code-split: the analytics page carries the chart library, the extraction pages
-// are only for signed-in users; neither loads until it is opened.
+// load separately; neither loads until it is opened.
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
 const pages = () => import("./pages/extractionRoutes");
 const ExtractionsPage = lazy(() => pages().then((m) => ({ default: m.ExtractionsPage })));
@@ -36,24 +36,21 @@ function PageLoading() {
   );
 }
 
-/** Route table. Extraction pages require sign-in (decision D2); analytics stays open. */
+/** Route table. Rendered for signed-in users only: SignInGate covers every page. */
 export function Routes() {
   const { location } = useRouter();
   const path = location.path.replace(/\/+$/, "") || "/";
   if (path === "/") return <AnalyticsPage />;
-  if (path === "/login") return <LoginPage next={location.search.get("next") ?? "/extractions"} />;
-  const qs = location.search.toString();
-  const guarded = (el: ReactElement) => <RequireAuth path={location.path + (qs ? `?${qs}` : "")}>{el}</RequireAuth>;
-  if (path === "/extractions") return guarded(<ExtractionsPage />);
-  if (path === "/search") return guarded(<SearchPage />);
-  if (path === "/keys") return guarded(<KeysPage />);
-  if (path === "/operations") return guarded(<OperationsPage />);
+  if (path === "/extractions") return <ExtractionsPage />;
+  if (path === "/search") return <SearchPage />;
+  if (path === "/keys") return <KeysPage />;
+  if (path === "/operations") return <OperationsPage />;
   let m = matchPath("/extractions/:jobId/sources/:sourceId", path);
-  if (m) return guarded(<SourcePage jobId={m.jobId} sourceId={m.sourceId} />);
+  if (m) return <SourcePage jobId={m.jobId} sourceId={m.sourceId} />;
   m = matchPath("/documents/:documentId", path);
-  if (m) return guarded(<DocumentPage documentId={m.documentId} />);
+  if (m) return <DocumentPage documentId={m.documentId} />;
   m = matchPath("/extractions/:jobId", path);
-  if (m) return guarded(<JobPage jobId={m.jobId} />);
+  if (m) return <JobPage jobId={m.jobId} />;
   return <NotFound />;
 }
 
@@ -62,9 +59,11 @@ export default function App() {
     <RouterProvider>
       <AuthProvider>
         <Shell>
-          <Suspense fallback={<PageLoading />}>
-            <Routes />
-          </Suspense>
+          <SignInGate>
+            <Suspense fallback={<PageLoading />}>
+              <Routes />
+            </Suspense>
+          </SignInGate>
         </Shell>
       </AuthProvider>
     </RouterProvider>

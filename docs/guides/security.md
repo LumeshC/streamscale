@@ -13,9 +13,9 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - **Service clients** use API keys (`EXTRACTION_API_KEYS`, stored as SHA-256 hashes, compared in
   constant time). Every job belongs to its owner; others get 404.
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
-- **Not protected:** the analytics routes (`/metrics/...`) and the analytics pages of the dashboard
-  are open to anyone who reaches the API. Keep the API behind the ingress and do not expose it
-  publicly until they get authentication.
+- **One sign-in for everything:** the dashboard shows nothing before sign-in, and the analytics routes
+  (`/metrics/...`, `/errors`, `/anomalies`) need the same session or API key as the rest. Only
+  `/health` and `/openapi.yaml` are public. Every signed-in user sees the same analytics.
 
 ## Secrets
 

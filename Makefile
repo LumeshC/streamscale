@@ -147,7 +147,7 @@ redis-cli:
 
 api:
 	curl -s http://127.0.0.1:8082/health; echo
-	curl -s http://127.0.0.1:8082/metrics/overview; echo
+	@echo "analytics needs a sign-in or API key: curl -H 'Authorization: Bearer <key>' http://127.0.0.1:8082/metrics/overview"
 
 # Go + Python static checks.
 lint: worker-lint renderer-lint intelligence-lint

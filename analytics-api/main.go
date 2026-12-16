@@ -77,7 +77,7 @@ func main() {
 		lag = kafkalag.New(kafkalag.Options{Brokers: cfg.KafkaBrokers, GroupID: cfg.KafkaGroupID, Topic: cfg.KafkaTopic, Timeout: cfg.KafkaTimeout})
 	}
 
-	routes, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
+	routes, protect, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
 	if err != nil {
 		log.Error("extraction setup", "err", err)
 		os.Exit(2)
@@ -94,6 +94,7 @@ func main() {
 		MaxRange:        cfg.MaxRange,
 		OpenAPI:         api.OpenAPI,
 		MethodRoutes:    routes,
+		Protect:         protect,
 		SkipTimeout:     skipTimeout,
 		HTTPMetrics:     obs.NewHTTPMetrics(reg),
 	})

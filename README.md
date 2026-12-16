@@ -1,4 +1,4 @@
-# StreamScale — Phases 1–12 (12 in progress)
+# StreamScale — Phases 1–12
 
 Distributed real-time event processing platform with a live analytics dashboard, plus a
 URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
@@ -36,8 +36,12 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 11 | Optional monitoring: Prometheus, Grafana, alerts, traces ([docs/phase-11.md](docs/phase-11.md)) |
 | 12.1 | Services that are safe to run as several copies, secure connections, hardened images ([docs/phase-12.md](docs/phase-12.md)) |
 | 12.2 | CI/CD: security scans, signed images, deployment stages ([docs/phase-12.md](docs/phase-12.md#cicd)) |
+| 12.3 | Kubernetes: Helm chart, network policies, autoscaling ([docs/phase-12.md](docs/phase-12.md#kubernetes), [deployment guide](docs/guides/deployment.md)) |
+| 12.4 | Load and failure tests ([docs/phase-12.md](docs/phase-12.md#load-and-failure-tests)) |
+| 12.5 | Backups, restore drill, operations guides ([backup guide](docs/guides/backup.md), [incident guide](docs/guides/incidents.md)) |
 
-Not yet: Kubernetes, autoscaling, backups (Phase 12.3–12.5, [spec](docs/specs/phase-12-spec.md)).
+Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
+points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
 
 ## Prerequisites
 
@@ -60,7 +64,7 @@ everything healthy (about a minute on first build):
 
 | What | URL |
 |---|---|
-| **Dashboard** | http://localhost:3000 |
+| **Dashboard** | http://localhost:3000 (sign in; create the first account with `make create-user`, below) |
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
 | event-generator health | http://localhost:8080/healthz |
@@ -105,7 +109,7 @@ make dead-letters                                   # failed messages; make repl
 make grafana-password && make up-monitoring         # optional: Grafana :3001, Prometheus :9090, Alertmanager :9093, Tempo :3200 (docs/phase-11.md)
 ```
 
-Then open http://localhost:3000/extractions and sign in. From there you can submit one URL
+Then open http://localhost:3000 and sign in: one sign-in covers every page. From there you can submit one URL
 or up to 100, follow progress (the page refreshes itself until the job finishes), open
 each URL's result, retry failed URLs, export JSON or CSV, delete a job (pending work is
 cancelled and the data permanently removed), search extracted text, and create personal
@@ -238,7 +242,7 @@ Details, limitations and measured evaluation: [docs/phase-9.md](docs/phase-9.md)
 ## Inspecting the backend directly
 
 ```bash
-make api        # /health + /metrics/overview
+make api        # /health (analytics needs a sign-in or key, see below)
 make windows    # closed windows in PostgreSQL
 make realtime   # Redis live view via the processor
 make status     # processing outcomes
@@ -246,10 +250,12 @@ make logs       # follow processor, generator and API logs
 ```
 
 ```bash
-curl -s http://127.0.0.1:8082/metrics/consumer-lag
-curl -s http://127.0.0.1:8082/metrics/latency
-curl -s "http://127.0.0.1:8082/errors?limit=5"
-curl -s "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
+# KEY: a personal API key (dashboard → API keys) or a service key
+AUTH="Authorization: Bearer $KEY"
+curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/consumer-lag
+curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/latency
+curl -s -H "$AUTH" "http://127.0.0.1:8082/errors?limit=5"
+curl -s -H "$AUTH" "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
 ```
 
 ## Phase summaries

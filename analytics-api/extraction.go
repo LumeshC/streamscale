@@ -22,7 +22,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// setupExtraction wires the Phase 7 /v1/extractions routes. Nothing here may
+// setupExtraction wires the Phase 7 /v1/extractions routes and returns the sign-in check that
+// also guards the analytics routes. Nothing here may
 // stop the existing API from starting: Kafka, S3 and Redis are optional at
 // runtime (submissions queue as pending_dispatch; downloads return 503).
 // observability carries the Phase 11 metrics plumbing into the extraction setup.
@@ -33,19 +34,21 @@ type observability struct {
 }
 
 func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, ob observability) ([]httpx.MethodRoute,
-	func(*http.Request) bool, func(), error) {
+	func(http.HandlerFunc) http.HandlerFunc, func(*http.Request) bool, func(), error) {
 	ec := cfg.Extraction
-	if !ec.Enabled {
-		log.Info("extraction disabled (API_EXTRACTION_ENABLED=false)")
-		return nil, nil, func() {}, nil
-	}
 	envKeys, err := auth.ParseEnvKeys(ec.APIKeys)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
+	}
+	if !ec.Enabled {
+		// Accounts are part of these routes. Without them analytics stays closed to everyone but
+		// the service keys, rather than open to all.
+		log.Warn("extraction and accounts disabled (API_EXTRACTION_ENABLED=false); analytics needs a service key")
+		return nil, (&auth.Service{Env: envKeys}).Require, nil, func() {}, nil
 	}
 	ports, err := netguard.ParsePorts(ec.AllowedPorts)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	policy := netguard.Policy{AllowedPorts: ports, MaxURLLength: ec.MaxURLLength}
 
@@ -53,7 +56,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		URL: cfg.DatabaseURL, MaxConns: ec.DBMaxConns, StatementTimeout: cfg.DBStatementTimeout, ReadWrite: true, Tracer: ob.tracer,
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	store := extraction.NewPostgres(pool)
 	stops := []func(){pool.Close}
@@ -86,7 +89,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	if ec.S3AccessKey != "" && ec.S3SecretKey != "" {
 		o, err := extraction.NewS3Objects(ec.S3Endpoint, ec.S3Region, ec.S3Bucket, ec.S3AccessKey, ec.S3SecretKey, ec.S3UseTLS, ec.S3PathStyle)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		objects = o
 	} else {
@@ -171,7 +174,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	}
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	routes = append(routes, ai.Routes()...)
-	return routes, extraction.IsArtifactRequest, func() {
+	return routes, authSvc.Require, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
 		}

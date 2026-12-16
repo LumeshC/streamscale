@@ -16,6 +16,9 @@ type Route struct {
 	Handler http.HandlerFunc
 }
 
+// publicPaths need no sign-in: probes call /health, and the API description holds no data.
+var publicPaths = map[string]bool{"/health": true, "/openapi.yaml": true}
+
 // Routes lists every read-only (GET) endpoint. Extraction routes are
 // method-qualified and listed by ExtractionRoutes.
 func (a *API) Routes() []Route {
@@ -42,9 +45,13 @@ func (a *API) MethodRoutes() []httpx.MethodRoute { return a.methodRoutes }
 func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range a.Routes() {
-		mux.Handle(rt.Path, getOnly(rt.Handler))
+		h := rt.Handler
+		if a.protect != nil && !publicPaths[rt.Path] {
+			h = a.protect(h)
+		}
+		mux.Handle(rt.Path, getOnly(h))
 	}
-	// Method-qualified /v1 routes; the read-only routes above are unchanged.
+	// Method-qualified /v1 routes (each wraps its own sign-in check).
 	methods := map[string][]string{}
 	for _, rt := range a.methodRoutes {
 		mux.Handle(rt.Method+" "+rt.Path, rt.Handler)
