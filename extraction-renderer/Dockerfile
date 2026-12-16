@@ -4,7 +4,17 @@ FROM mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a4
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # Security updates released after the pinned base image. Deployments pin the built image by digest.
-RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 upgrade -y && rm -rf /var/lib/apt/lists/*
+# Some of Ubuntu's servers lag behind: right after a new security update they announce files that they do not have
+# yet. So a failed update is repeated with other servers: first Azure's mirror, then Ubuntu's archive.
+RUN for try in 1 2 3 4 5; do \
+        apt-get -o APT::Update::Error-Mode=any update && apt-get upgrade -y && break; \
+        if [ "$try" = 5 ]; then exit 1; fi; \
+        echo "package update failed (try $try)"; \
+        case "$try" in 1) from=security to=azure.archive;; *) from=azure.archive to=archive;; esac; \
+        grep -rl "//$from.ubuntu.com" /etc/apt | xargs -r sed -i "s|//$from.ubuntu.com|//$to.ubuntu.com|g"; \
+        sleep 10; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 COPY extraction-renderer/requirements.txt /app/requirements.txt
 # The image has no venv module; install into its Python (this image runs only the renderer).
 RUN pip install --break-system-packages -r /app/requirements.txt
