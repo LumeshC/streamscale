@@ -124,7 +124,8 @@ def main() -> None:
     api.close()
     log(f"read {len(before_api)} results through the API")
 
-    replicas = tempfile.mktemp()
+    # Not deleted: if the drill fails half-way, it still says how many copies each application had.
+    replicas = os.path.join(tempfile.mkdtemp(prefix="drill-"), "replicas")
     t = time.time()
     backup_sh("_stop", replicas)
     rec["stop_apps_s"] = round(time.time() - t, 1)

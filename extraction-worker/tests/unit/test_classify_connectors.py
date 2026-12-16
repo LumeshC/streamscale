@@ -285,3 +285,31 @@ def test_csv_rows_beyond_inline_go_to_artifact_and_cap() -> None:
     sd = out.structured_data
     assert sd is not None and sd["rows_inline"] == 10 and sd["row_count"] == 40 and out.partial
     assert out.structured_artifact is not None and len(out.structured_artifact.splitlines()) == 40
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<!-- a --><html><body>x</body></html>",
+        b" \n<!-- a -->\n <!-- b > -- c -->\t<!DOCTYPE  html><p>x</p>",
+        b"<!--\n<html>\n--><body class=a>x</body>",
+        b"<!----><head><title>x</title></head>",
+    ],
+)
+def test_html_is_recognized_after_comments(body: bytes) -> None:
+    assert classify(body, None, "https://example.com/").source_type == "html"
+
+
+@pytest.mark.parametrize("body", [b"<!-- <html> never closed", b"<!-- <html> --> just words"])
+def test_html_inside_a_comment_does_not_count(body: bytes) -> None:
+    with pytest.raises(ExtractionError, match="could not classify"):
+        classify(body, None, "https://example.com/")
+
+
+def test_repeated_comment_marks_do_not_hang_the_classifier() -> None:
+    # A single pattern for all leading comments took 4 times longer for every 2 repetitions.
+    body = b"<!--" + b"--><!--" * 1000 + b"x"
+    start = time.perf_counter()
+    with pytest.raises(ExtractionError, match="could not classify"):
+        classify(body, None, "https://example.com/")
+    assert time.perf_counter() - start < 1
