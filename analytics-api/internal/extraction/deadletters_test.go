@@ -1,12 +1,17 @@
 package extraction
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
+	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -36,6 +41,62 @@ func TestDeadLetterFromMessage(t *testing.T) {
 	if d.Reason != "unknown" || *d.FailureClass != "malformed" || !d.PayloadTruncated ||
 		len(d.Payload) != MaxDeadLetterPayload || d.MessageKey != nil || d.MessageTime != nil {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestDeadLetterTextIsStorable(t *testing.T) {
+	d := DeadLetterFromMessage(kafka.Message{Key: []byte(strings.Repeat("k", 199) + "é"), Headers: []kafka.Header{
+		{Key: "dlq.error", Value: []byte("a\x00b\xff")}, {Key: "h\x00", Value: []byte("\x00")}}})
+	if len(*d.MessageKey) != 199 || !httpx.ValidText(*d.Error) {
+		t.Fatalf("%q %q", *d.MessageKey, *d.Error)
+	}
+	for k, v := range d.Headers {
+		if !httpx.ValidText(k) || !httpx.ValidText(v) {
+			t.Errorf("header %q=%q", k, v)
+		}
+	}
+}
+
+type recStore struct {
+	errs []error // returned in order, then nil
+	got  []DeadLetter
+}
+
+func (s *recStore) RecordDeadLetter(_ context.Context, dl DeadLetter) error {
+	s.got = append(s.got, dl)
+	if len(s.errs) == 0 {
+		return nil
+	}
+	err := s.errs[0]
+	s.errs = s.errs[1:]
+	return err
+}
+
+// A record PostgreSQL refuses must not stop the recording of later ones (2026-12-15 review);
+// an outage must still be waited out with the full record.
+func TestRecorderStoresRefusedRecordsInMinimalForm(t *testing.T) {
+	dl := DeadLetter{Topic: "t", Partition: 1, Offset: 9, Reason: "x", Payload: []byte("p\x00"),
+		Headers: map[string]string{"a": "b"}}
+	waits := 0
+	backoff := func(int) bool { waits++; return true }
+	run := func(errs ...error) (DeadLetter, *recStore) {
+		waits = 0
+		st := &recStore{errs: errs}
+		r := &DLQRecorder{Store: st, Log: slog.New(slog.DiscardHandler)}
+		got, ok := r.store(context.Background(), dl, backoff)
+		if !ok {
+			t.Fatal("gave up")
+		}
+		return got, st
+	}
+	got, st := run(&pgconn.PgError{Code: "22P05"})
+	if len(st.got) != 2 || waits != 0 || got.Offset != 9 || string(got.Payload) != "p\x00" || len(got.Headers) != 0 ||
+		got.Error == nil {
+		t.Fatalf("refused: %d tries, %d waits, %+v", len(st.got), waits, got)
+	}
+	got, st = run(errors.New("connection refused"), &pgconn.PgError{Code: "57P01"})
+	if len(st.got) != 3 || waits != 2 || got.Headers["a"] != "b" {
+		t.Fatalf("outage: %d tries, %d waits, %+v", len(st.got), waits, got)
 	}
 }
 

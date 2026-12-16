@@ -235,7 +235,7 @@ tests:
           - exp_labels: { severity: critical }
             exp_annotations:
               summary: "Extraction jobs arrive but the worker handles none"
-              description: "Messages were published to the extraction job topics in 15 minutes and the worker processed none (down, or a consumer with no partitions assigned)."
+              description: "Messages were published to the extraction job topics in 15 minutes and the worker processed none (down, no partitions assigned, or every try fails)."
               runbook: "docs/phase-11.md#extractionworkerstalled"
 
   - name: a working worker does not alert
@@ -249,6 +249,53 @@ tests:
       - eval_time: 30m
         alertname: ExtractionWorkerStalled
         exp_alerts: []
+
+  - name: a worker that only retries is stalled, not working
+    interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="extraction.jobs", partition="0"}'
+        values: "0+1x40"
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="processed"}'
+        values: "5x40"
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="infra_error"}'
+        values: "0+4x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ExtractionWorkerStalled
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Extraction jobs arrive but the worker handles none"
+              description: "Messages were published to the extraction job topics in 15 minutes and the worker processed none (down, no partitions assigned, or every try fails)."
+              runbook: "docs/phase-11.md#extractionworkerstalled"
+      - eval_time: 30m
+        alertname: ExtractionWorkerRetrying
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The extraction worker keeps retrying the same messages"
+              description: "A dependency (PostgreSQL, object store, Kafka) fails, or one message cannot be handled. Jobs on the same partition wait behind it."
+              runbook: "docs/phase-11.md#extractionworkerretrying"
+
+  - name: one message stuck while other partitions work; a short outage stays quiet
+    interval: 1m
+    input_series:
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="processed"}'
+        values: "0+1x80"
+      - series: 'streamscale_worker_messages_total{job="extraction-worker", topic="extraction.jobs", outcome="infra_error"}'
+        values: "0x5 4 8x30 8+4x40"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ExtractionWorkerRetrying
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ExtractionWorkerRetrying
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The extraction worker keeps retrying the same messages"
+              description: "A dependency (PostgreSQL, object store, Kafka) fails, or one message cannot be handled. Jobs on the same partition wait behind it."
+              runbook: "docs/phase-11.md#extractionworkerretrying"
 
   - name: event retention failing repeatedly
     interval: 1m

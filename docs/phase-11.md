@@ -189,7 +189,8 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | EventRetentionFailing | at least 2 event retention runs failed in 3 h | — | warning |
 | EventsWaitingForDatabase | event processing is paused because PostgreSQL is unavailable | 2 m | critical |
 | AnalyticsWindowsFailing | computing finished windows failed more than 3 times in 10 min | 5 m | warning |
-| ExtractionWorkerStalled | messages arrive on the extraction job topics but the worker handled none in 15 min | 10 m | critical |
+| ExtractionWorkerStalled | messages arrive on the extraction job topics but the worker handled none in 15 min (tries that only failed do not count) | 10 m | critical |
+| ExtractionWorkerRetrying | more than 10 failed tries in 15 min because of a dependency or one message | 5 m | warning |
 | ExtractionFailureRateHigh | > 25 % of attempts fail (at least 20 attempts in 15 min) | 15 m | warning |
 | ExtractionRetryRateHigh | retries > 30 % of attempts (at least 20 attempts) | 15 m | warning |
 | DeadLettersGrowing | new dead letters in the last hour and some are open | — | warning |
@@ -232,6 +233,8 @@ Each run retries; until one succeeds the event tables grow. See [event-retention
 
 ### eventswaitingfordatabase
 Bring PostgreSQL back (`docker logs docker-postgres-1 --tail 50`; a full disk also counts as unavailable).
+If it is up, read the processor's log line "database unavailable": a refused login (`28P01`, after a password
+change) or a missing database, table or permission also pauses processing. Fix `DATABASE_URL` or the role.
 Processing resumes on its own within 10 seconds and no event is lost, as long as the outage is shorter
 than Kafka keeps events.
 
@@ -245,6 +248,12 @@ Is the worker up (ServiceDown)? If it is, check its partitions:
 localhost:9092 --describe --group streamscale-extraction-worker --members`. A member with 0
 partitions (seen after Kafka was recreated empty and the topics re-created later) needs a
 restart: `docker restart docker-extraction-worker-1`. Its health check does not notice this.
+
+### extractionworkerretrying
+`docker logs docker-extraction-worker-1 | grep "worker dependency failed"` names the dependency.
+If PostgreSQL, the object store and Kafka are healthy, one message is stuck: find its source in
+the last "extraction attempt started" line and delete that job; the jobs behind it then continue.
+Content PostgreSQL refuses no longer causes this (it fails as `unstorable_content`).
 
 ### extractionfailureratehigh
 Dashboard 8 → failures by code. `http_*`/`not_found` = the sites; `upstream_*`, `egress_*` =

@@ -57,6 +57,16 @@ func main() {
 		w.Header().Set("Content-Type", ct)
 		_, _ = w.Write(b)
 	})
+	// Content PostgreSQL cannot store as it is: NUL, NaN, a lone surrogate.
+	mux.HandleFunc("/unstorable/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".csv") {
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte("id,name\n1,a\x00b\n2,c\n3,d\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name": "a\u0000b", "v": NaN, "w": 1e999, "s": "\ud800"}`))
+	})
 	mux.HandleFunc("/private/", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "<html><body>robots.txt disallows this page</body></html>")
 	})

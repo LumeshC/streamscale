@@ -200,46 +200,41 @@ func (p *Postgres) MinuteWindows(ctx context.Context, from, to time.Time) ([]Win
 const latencyExpr = `GREATEST(EXTRACT(EPOCH FROM (ingested_at - ts)) * 1000, 0)::float8`
 
 // Latency uses events_ingested_at_idx (migration 0004) to touch only rows
-// ingested in the range.
+// ingested in the range. One scan gives both the series and the exact totals (the row of the
+// empty grouping set): two queries read and sorted the range twice and timed out at the
+// dashboard's 1 h range when the machine was busy (2026-12-15).
 func (p *Postgres) Latency(ctx context.Context, from, to time.Time) (LatencyStats, []LatencyPoint, error) {
-	var s LatencyStats
-	var pct []float64
-	err := p.pool.QueryRow(ctx, `
-		SELECT COUNT(*),
+	rows, err := p.pool.Query(ctx, `
+		SELECT m, GROUPING(m) = 1 AS total, COUNT(*),
 		       COALESCE(percentile_cont(ARRAY[0.5, 0.95, 0.99]) WITHIN GROUP (ORDER BY lat), ARRAY[0, 0, 0]::float8[]),
 		       COALESCE(MAX(lat), 0)
-		FROM (SELECT `+latencyExpr+` AS lat FROM events WHERE ingested_at >= $1 AND ingested_at < $2) l`,
-		from, to).Scan(&s.Count, &pct, &s.Max)
+		FROM (SELECT date_trunc('minute', ingested_at) AS m, `+latencyExpr+` AS lat
+		      FROM events WHERE ingested_at >= $1 AND ingested_at < $2) l
+		GROUP BY GROUPING SETS ((m), ())
+		ORDER BY total, m`, from, to)
 	if err != nil {
 		return LatencyStats{}, nil, wrap("latency", err)
 	}
-	s.P50, s.P95, s.P99 = pct[0], pct[1], pct[2]
-
-	rows, err := p.pool.Query(ctx, `
-		SELECT date_trunc('minute', ingested_at) AS m,
-		       COUNT(*),
-		       percentile_cont(ARRAY[0.5, 0.95, 0.99]) WITHIN GROUP (ORDER BY lat),
-		       MAX(lat)
-		FROM (SELECT ingested_at, `+latencyExpr+` AS lat FROM events WHERE ingested_at >= $1 AND ingested_at < $2) l
-		GROUP BY 1
-		ORDER BY 1`, from, to)
-	if err != nil {
-		return LatencyStats{}, nil, wrap("latency series", err)
-	}
 	defer rows.Close()
+	var s LatencyStats
 	var out []LatencyPoint
 	for rows.Next() {
-		var lp LatencyPoint
-		var pp []float64
-		if err := rows.Scan(&lp.Minute, &lp.Count, &pp, &lp.Max); err != nil {
-			return LatencyStats{}, nil, wrap("latency series", err)
+		var minute *time.Time
+		var total bool
+		var st LatencyStats
+		var pct []float64
+		if err := rows.Scan(&minute, &total, &st.Count, &pct, &st.Max); err != nil {
+			return LatencyStats{}, nil, wrap("latency", err)
 		}
-		lp.Minute = lp.Minute.UTC()
-		lp.P50, lp.P95, lp.P99 = pp[0], pp[1], pp[2]
-		out = append(out, lp)
+		st.P50, st.P95, st.P99 = pct[0], pct[1], pct[2]
+		if total {
+			s = st
+		} else {
+			out = append(out, LatencyPoint{Minute: minute.UTC(), LatencyStats: st})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return LatencyStats{}, nil, wrap("latency series", err)
+		return LatencyStats{}, nil, wrap("latency", err)
 	}
 	return s, out, nil
 }

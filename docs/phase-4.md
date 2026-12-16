@@ -19,8 +19,10 @@ Per message, the processor does:
 2. `store.Process` in PostgreSQL (idempotent insert, retried; failure → DLQ).
 3. **If the event was newly inserted**: `realtime.Tracker.Observe` → one Lua
    script in Redis (≤ `REDIS_OP_TIMEOUT_MS`, never fails the message).
-4. Phase 3 analytics engine (closed windows → PostgreSQL).
-5. Commit the Kafka offset.
+4. Commit the Kafka offset.
+
+The Phase 3 windows are not part of this path: since Phase 12.1 they are computed from the stored
+events, by one processor at a time ([phase-12.md](phase-12.md#several-stream-processors)).
 
 Code: `stream-processor/internal/realtime/` (`keys.go`, `apply.lua`, `store.go`,
 `tracker.go`, `breaker.go`, `http.go`).
@@ -103,7 +105,7 @@ What stays correct while Redis is down:
 |---|---|
 | Event persistence | Unaffected. |
 | Kafka offsets | Committed normally — a Redis failure never causes redelivery or DLQ. |
-| Phase 3 closed windows | Unaffected (in-process engine + PostgreSQL). |
+| Phase 3 closed windows | Unaffected (computed from the events in PostgreSQL). |
 | `/readyz` | Stays `200`; reports `"checks": {"redis": "degraded: …"}`. Redis is optional, so it must not pull pods out of rotation. |
 | `/v1/realtime*` | `503 {"status":"degraded"}`. No fallback to PostgreSQL — callers wanting authoritative numbers read `metrics_windows`. |
 | Logs | One `WARN` on circuit open and one `INFO` on close — not one log per event. |
@@ -138,9 +140,8 @@ best-effort projection that may under-count but does not over-count.**
    - Events older than bucket retention (replays/backfills) are not written to
      buckets; future-stamped events (> 1 min) are not bucketed and active-user
      scores are clamped to now.
-6. **Redis vs. closed windows.** The rolling view includes events not yet past the
-   watermark and has no allowed-lateness logic, so it can differ slightly from the
-   eventually closed `metrics_windows` row. The closed window is authoritative.
+6. **Redis vs. closed windows.** The rolling view includes events whose window is not
+   closed yet, so it can differ slightly from the eventually closed `metrics_windows` row. The closed window is authoritative.
 7. **Revenue** is summed in integer cents regardless of currency, matching the
    Phase 3 window revenue semantics.
 

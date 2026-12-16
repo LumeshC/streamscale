@@ -37,6 +37,8 @@ export class ApiError extends Error {
         return "Your session token is out of date. Reload the page and try again.";
       case "rate_limited":
         return "Too many requests. Wait a moment and try again.";
+      case "busy":
+        return "Too many sign-ins right now. Try again in a few seconds.";
       case "not_found":
         return "Not found. It may have been deleted.";
       case "nothing_to_retry":

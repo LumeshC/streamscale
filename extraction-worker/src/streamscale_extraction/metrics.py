@@ -42,6 +42,7 @@ PARSE_CODES = {
     "encrypted_document",
     "connector_crash",
     "unsupported_content_type",
+    "unstorable_content",
 }
 BROWSER_CODES = {"render_timeout", "render_failed"}
 

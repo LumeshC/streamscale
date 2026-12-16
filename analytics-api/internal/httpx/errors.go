@@ -24,6 +24,7 @@ const (
 	CodeUnsupportedMediaType = "unsupported_media_type"
 	CodeIdempotencyConflict  = "idempotency_conflict"
 	CodeRateLimited          = "rate_limited"
+	CodeBusy                 = "busy" // too much of this work at once; try again in seconds
 
 	// Phase 8.
 	CodeCSRFFailed     = "csrf_failed"

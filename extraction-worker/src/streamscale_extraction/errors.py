@@ -88,5 +88,13 @@ class InfraError(Exception):
         self.cause = cause
 
 
+class ResultRejected(Exception):
+    """PostgreSQL is up but refuses this result's data. Retrying cannot help: the source fails
+    (unstorable_content) instead of blocking the queue as a dependency outage would."""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(type(cause).__name__)  # the type only: the message can quote page content
+
+
 class LeaseLost(Exception):
     """Another worker (or the sweeper) took over this source; drop our result."""

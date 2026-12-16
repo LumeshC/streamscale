@@ -159,6 +159,15 @@ func TestOperationalEndpoints(t *testing.T) {
 		}
 	})
 
+	t.Run("latency of a range without events is zero", func(t *testing.T) {
+		q := url.Values{"from": {base.Add(-2 * time.Hour).Format(time.RFC3339)}, "to": {base.Add(-time.Hour).Format(time.RFC3339)}}
+		code, body := getJSON(t, srv.URL, "/metrics/latency?"+q.Encode())
+		s := body["summary"].(map[string]any)
+		if code != 200 || num(s, "count") != 0 || num(s, "p99_ms") != 0 || len(body["data"].([]any)) != 0 {
+			t.Fatalf("%d %v", code, body)
+		}
+	})
+
 	t.Run("errors list, reasons, rate and keyset paging", func(t *testing.T) {
 		code, body := getJSON(t, srv.URL, "/errors?limit=2")
 		tot := body["totals"].(map[string]any)

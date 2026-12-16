@@ -15,9 +15,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/segmentio/kafka-go"
 )
 
@@ -69,16 +71,14 @@ type DeadLetter struct {
 func DeadLetterFromMessage(m kafka.Message) DeadLetter {
 	h := make(map[string]string, len(m.Headers))
 	for _, kv := range m.Headers {
-		h[kv.Key] = string(kv.Value)
+		h[httpx.CleanText(kv.Key, 200)] = httpx.CleanText(string(kv.Value), MaxDeadLetterPayload)
 	}
 	opt := func(k string, max int) *string {
 		v := strings.TrimSpace(h[k])
 		if v == "" {
 			return nil
 		}
-		if len(v) > max {
-			v = v[:max]
-		}
+		v = httpx.CleanText(v, max)
 		return &v
 	}
 	id := func(k string) *string {
@@ -102,10 +102,7 @@ func DeadLetterFromMessage(m kafka.Message) DeadLetter {
 		dl.Attempts = &n
 	}
 	if len(m.Key) > 0 {
-		k := string(m.Key)
-		if len(k) > 200 {
-			k = k[:200]
-		}
+		k := httpx.CleanText(string(m.Key), 200)
 		dl.MessageKey = &k
 	}
 	if !m.Time.IsZero() {
@@ -134,8 +131,45 @@ type DLQRecorder struct {
 	Metrics *Metrics // Phase 11; nil = not recorded
 }
 
-// Run consumes until ctx ends. A message is committed only after it was stored; storage
-// failures are retried with a back-off (never skipped).
+// refusesData reports that PostgreSQL rejected the values themselves (class 22 data exception,
+// class 54 limit, check or not-null violation): storing them again can never work.
+func refusesData(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (strings.HasPrefix(pe.Code, "22") || strings.HasPrefix(pe.Code, "54") ||
+		pe.Code == "23514" || pe.Code == "23502")
+}
+
+// minimal keeps only what is always storable: where the message is and its payload bytes.
+func (d DeadLetter) minimal() DeadLetter {
+	note := "some fields of this message could not be stored; see the message in its topic"
+	return DeadLetter{Topic: d.Topic, Partition: d.Partition, Offset: d.Offset, Reason: "unknown", Error: &note,
+		Payload: d.Payload, PayloadTruncated: d.PayloadTruncated, Headers: map[string]string{}}
+}
+
+// store records dl and returns what was stored. Outages are retried with a back-off (never
+// skipped). A record PostgreSQL refuses is stored in its minimal form, so that one odd message
+// cannot stop the recording of every later one. False: ctx ended.
+func (r *DLQRecorder) store(ctx context.Context, dl DeadLetter, backoff func(int) bool) (DeadLetter, bool) {
+	reduced := false
+	for n := 0; ; n++ {
+		err := r.Store.RecordDeadLetter(ctx, dl)
+		if err == nil {
+			return dl, true
+		}
+		if refusesData(err) && !reduced {
+			r.Log.Error("dlq recorder: record refused; storing its minimal form", "topic", dl.Topic,
+				"partition", dl.Partition, "offset", dl.Offset, "err", err)
+			dl, reduced = dl.minimal(), true
+			continue
+		}
+		r.Log.Warn("dlq recorder: store failed; retrying", "topic", dl.Topic, "offset", dl.Offset, "err", err)
+		if !backoff(n) {
+			return dl, false
+		}
+	}
+}
+
+// Run consumes until ctx ends. A message is committed only after it was stored.
 func (r *DLQRecorder) Run(ctx context.Context) {
 	rd := kafka.NewReader(kafka.ReaderConfig{
 		Dialer: conn.KafkaDialer(), Brokers: r.Brokers, GroupID: r.GroupID, GroupTopics: r.Topics,
@@ -166,16 +200,9 @@ func (r *DLQRecorder) Run(ctx context.Context) {
 			continue
 		}
 		fails = 0
-		dl := DeadLetterFromMessage(m)
-		for n := 0; ; n++ {
-			err := r.Store.RecordDeadLetter(ctx, dl)
-			if err == nil {
-				break
-			}
-			r.Log.Warn("dlq recorder: store failed; retrying", "topic", m.Topic, "offset", m.Offset, "err", err)
-			if !backoff(n) {
-				return
-			}
+		dl, ok := r.store(ctx, DeadLetterFromMessage(m), backoff)
+		if !ok {
+			return
 		}
 		r.Metrics.recorded(dl)
 		r.Log.Info("dead letter recorded", "topic", m.Topic, "partition", m.Partition, "offset", m.Offset,

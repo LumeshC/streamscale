@@ -22,9 +22,10 @@ stream-processor
 Rejected before persistence (sent to DLQ, consumer does not crash):
 
 - empty `event_id` / `user_id`
-- unsupported `event_type`
+- unsupported `event_type`; only the exact spelling is valid (`PURCHASE`, not `purchase`)
+- empty `region`, or one longer than 100 bytes
 - invalid / zero / absurd future `timestamp`
-- commerce events: missing product, non-negative `amount`, supported ISO 4217 `currency`
+- commerce events: missing product, an `amount` that is negative or not a decimal number (`0x10`, `1/3`), unsupported ISO 4217 `currency`
 
 ## Error classes
 

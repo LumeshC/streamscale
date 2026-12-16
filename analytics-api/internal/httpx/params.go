@@ -37,6 +37,8 @@ func ParseQuery(r *http.Request, allowed ...string) *Query {
 			q.add(k, "unknown parameter; allowed: "+strings.Join(allowed, ", "))
 		case len(q.values[k]) > 1:
 			q.add(k, "must not be repeated")
+		case !ValidText(q.values[k][0]):
+			q.add(k, "must be valid UTF-8 text without NUL characters")
 		}
 	}
 	return q

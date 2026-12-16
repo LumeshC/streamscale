@@ -1,12 +1,14 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -75,6 +77,31 @@ func VerifyPassword(password, encoded string) (bool, error) {
 	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+// Each check needs argonMemoryKiB, so unlimited parallel sign-ins exhaust the process: 100 at
+// once killed the API at its 512 MB limit (2026-12-15 review). The limit is per process, as
+// memory is; a check waits at most verifyWait for its turn.
+const maxParallelVerify = 4
+
+var (
+	verifySlots = make(chan struct{}, maxParallelVerify)
+	verifyWait  = 2 * time.Second
+)
+
+// verifyLimited is VerifyPassword with the limit; ErrBusy when no turn came in time.
+func verifyLimited(ctx context.Context, password, encoded string) (bool, error) {
+	t := time.NewTimer(verifyWait)
+	defer t.Stop()
+	select {
+	case verifySlots <- struct{}{}:
+	case <-t.C:
+		return false, ErrBusy
+	case <-ctx.Done():
+		return false, ErrBusy
+	}
+	defer func() { <-verifySlots }()
+	return VerifyPassword(password, encoded)
 }
 
 // dummyHash is verified when the email is unknown, so a login for a missing

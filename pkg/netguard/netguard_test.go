@@ -15,7 +15,7 @@ func TestIsBlockedAddr(t *testing.T) {
 		"::", "::1", "::ffff:127.0.0.1", "::ffff:10.1.2.3", "::ffff:169.254.169.254",
 		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1", "100::1", "2001::1",
 		"2001:db8::1", "2002:7f00:1::1", "2002:0808:0808::1", "fc00::1", "fd00:ec2::254",
-		"fe80::1", "fec0::1", "ff02::1",
+		"fe80::1", "fec0::1", "ff02::1", "::7f00:1", "::a9fe:a9fe",
 	}
 	for _, s := range blocked {
 		if !IsBlockedAddr(netip.MustParseAddr(s)) {

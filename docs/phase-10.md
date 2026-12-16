@@ -178,7 +178,9 @@ documents, versions, the retention settings and this API process's last cleanup 
   in `dead_letters` (migration `0010_reliability.sql`): topic, partition, offset (unique: a
   re-delivered message is stored once), reason, failure class, error, attempts, job and source,
   key, headers and payload (≤ 64 KiB; longer payloads are cut and flagged). A message is
-  committed only after it is stored; storage failures are retried, never skipped. On a new
+  committed only after it is stored; storage failures are retried, never skipped. Text
+  PostgreSQL cannot hold is replaced; a record it still refuses is stored in a minimal form
+  (position and payload), so one odd message cannot stop the recording. On a new
   consumer group the recorder starts from the oldest DLQ message still in Kafka.
 - Dead letters **go with their job**: deleting a job or a user removes them, so a deleted
   user's URLs do not linger in the admin view.

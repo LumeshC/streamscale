@@ -14,20 +14,26 @@ from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as DET
 
 from ..classify import Classification, has_next_page
+from ..clean import clean
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
 from ..urlpolicy import same_origin
 from .base import ConnectorOutput, ExtractContext, Link, decode_text, json_depth_ok, schema_summary
 
 
-def _load_json(body: bytes, charset: str | None, ctx: ExtractContext) -> Any:
+def _load_json(body: bytes, charset: str | None, ctx: ExtractContext, out: ConnectorOutput) -> Any:
     text = decode_text(body, charset)
     if not json_depth_ok(text, ctx.limits.json_max_depth):
         raise ExtractionError("parse_error", f"JSON nesting exceeds depth {ctx.limits.json_max_depth}")
     try:
-        return json.loads(text)
+        doc = json.loads(text)
     except ValueError as exc:
         raise ExtractionError("parse_error", "invalid JSON document") from exc
+    # Cleaned here, not only before saving, so the structured artifact is valid JSON too.
+    doc, changed = clean(doc)
+    if changed:
+        out.warn_cleaned()
+    return doc
 
 
 def _inline_or_artifact(out: ConnectorOutput, key: str, value: Any, ctx: ExtractContext) -> None:
@@ -51,8 +57,9 @@ class JsonConnector:
         return c.source_type in self.source_types
 
     def extract(self, payload: FetchedPayload, c: Classification, ctx: ExtractContext) -> ConnectorOutput:
-        doc = _load_json(payload.body, c.charset, ctx)
-        out = ConnectorOutput(structured_data={"schema_summary": schema_summary(doc)})
+        out = ConnectorOutput()
+        doc = _load_json(payload.body, c.charset, ctx, out)
+        out.structured_data = {"schema_summary": schema_summary(doc)}
         _inline_or_artifact(out, "document", doc, ctx)
         return out
 
@@ -99,7 +106,7 @@ class RestApiConnector:
     def extract(self, payload: FetchedPayload, c: Classification, ctx: ExtractContext) -> ConnectorOutput:
         out = ConnectorOutput()
         pages: list[dict[str, Any]] = []
-        doc = _load_json(payload.body, c.charset, ctx)
+        doc = _load_json(payload.body, c.charset, ctx, out)
         url, link_header = payload.final_url, payload.link_header
         seen = {url}
         records = 0
@@ -128,7 +135,7 @@ class RestApiConnector:
                 out.warn("api_page_failed", f"page {len(pages) + 1} failed ({exc.code})")
                 out.partial = True
                 break
-            doc = _load_json(page.body, None, ctx)
+            doc = _load_json(page.body, None, ctx, out)
             url, link_header = page.final_url, page.link_header
         out.structured_data = {
             "page_count": len(pages),
@@ -275,7 +282,7 @@ class CsvConnector:
         return c.source_type in self.source_types
 
     def extract(self, payload: FetchedPayload, c: Classification, ctx: ExtractContext) -> ConnectorOutput:
-        text = decode_text(payload.body, c.charset)
+        text, cleaned = clean(decode_text(payload.body, c.charset))
         sample = text[:16384]
         sniffer = csv.Sniffer()
         try:
@@ -289,6 +296,8 @@ class CsvConnector:
         csv.field_size_limit(1 << 20)
         reader = csv.reader(io.StringIO(text), dialect)
         out = ConnectorOutput()
+        if cleaned:
+            out.warn_cleaned()
         header: list[str] | None = None
         inline: list[list[str]] = []
         jsonl = io.StringIO()
