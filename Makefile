@@ -1,6 +1,6 @@
 .PHONY: chart-check backup-test backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
-	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
+	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
 	staticcheck audit audit-go audit-python audit-npm scan-secrets scan-image scan-images workflow-lint \
 	compact-events grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
@@ -55,6 +55,13 @@ test-extraction-perf: postgres-image
 	go test ./analytics-api/e2e -run 'TestExtractionPerf' -count=1 -timeout 45m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
+# Duration of a 100-page website report and its effect on a user's job (docs/benchmarks/phase-13-reports.md).
+test-report-perf: postgres-image
+	@$(COLIMA_ENV); \
+	SITE_REPORT_PERF=1 SITE_REPORT_PERF_OUT=$(CURDIR)/docs/benchmarks/phase-13-reports.json \
+	go test ./analytics-api/e2e -run 'TestSiteReportPerf' -count=1 -timeout 45m -v; status=$$?; \
+	$(E2E_PRUNE); exit $$status
+
 test: test-unit test-e2e
 
 up:
@@ -88,16 +95,14 @@ monitoring-dashboards:
 	python3 infrastructure/monitoring/grafana/build_dashboards.py
 
 # Prometheus config and rules, rule unit tests, Alertmanager config, dashboard/rule metric checks,
-# and that the committed dashboards match the generator.
+# and that the dashboards match the generator.
 monitoring-check:
 	$(PROMTOOL) check config prometheus.yml
 	$(PROMTOOL) test rules alerts_test.yml
 	docker run --rm --entrypoint amtool -v $(CURDIR)/infrastructure/monitoring/alertmanager:/a prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36 check-config /a/alertmanager.yml
 	docker run --rm -v $(CURDIR)/infrastructure/monitoring/otel-collector:/c otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83 validate --config=/c/config.yml
 	go test ./infrastructure/monitoring/ -count=1
-	@python3 infrastructure/monitoring/grafana/build_dashboards.py >/dev/null && \
-	git diff --quiet -- infrastructure/monitoring/grafana/dashboards || \
-	(echo "dashboards differ from build_dashboards.py output (run make monitoring-dashboards and commit)" && exit 1)
+	python3 infrastructure/monitoring/grafana/build_dashboards.py --check
 
 logs:
 	$(COMPOSE) logs -f stream-processor event-generator analytics-api

@@ -53,8 +53,10 @@ restore-check)
 	d=${2:-$(latest)}
 	[ -n "$d" ] || { echo "no backup in $root" >&2; exit 1; }
 	echo "restore-check: $d"
+	# On disk (the image's own anonymous volume, removed with the container) and with a memory limit: the
+	# database does not fit into the Docker VM's memory, and the live stack shares it.
 	docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 70:70 \
-		--tmpfs /scratch:size=8g,uid=70,gid=70 -e SCRATCH=/scratch \
+		--memory 768m --memory-swap 768m --oom-score-adj 900 -e SCRATCH=/var/lib/postgresql/data \
 		-v "$scripts:/scripts:ro" -v "$d:/backup:ro" --entrypoint bash "$pg_image" /scripts/restore-local.sh /backup
 	;;
 prune)

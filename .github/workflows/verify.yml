@@ -98,6 +98,9 @@ jobs:
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Without this, pull requests report only on changed lines, and main fails after the merge.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     permissions:
       contents: read
     strategy:

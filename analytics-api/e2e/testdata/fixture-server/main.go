@@ -220,12 +220,20 @@ func main() {
 		if r.URL.Path != "/hits" && r.URL.Path != "/fetches" {
 			hits.Add(1)
 		}
-		log.Printf("%s %s", r.Method, r.URL.Path)
+		log.Printf("%s %s%s", r.Method, r.Host, r.URL.Path)
+		if site := siteFor(r.Host); site != nil {
+			evoMu.Lock()
+			evoCount[r.Host+r.URL.RequestURI()]++
+			evoMu.Unlock()
+			site(w, r)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 	addr := ":80"
 	if a := os.Getenv("FIXTURE_ADDR"); a != "" { // Kubernetes runs it as non-root on a high port
 		addr = a
 	}
+	go serveTLS(h)
 	log.Fatal(http.ListenAndServe(addr, h))
 }

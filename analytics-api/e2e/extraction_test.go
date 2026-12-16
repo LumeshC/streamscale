@@ -27,6 +27,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/handler"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/analytics-api/internal/sites"
 	"github.com/LumeshC/streamscale/pkg/extraction/contract"
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
@@ -108,6 +109,10 @@ func dumpLogs(t *testing.T, ctx context.Context, name string, c testcontainers.C
 	}
 	t.Logf("---- %s logs ----\n%s", name, strings.Join(lines, "\n"))
 }
+
+// productionLimits makes setupExtraction use the limits and timings of the Compose stack instead of
+// fast ones. For measurements only.
+var productionLimits bool
 
 func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	t.Helper()
@@ -219,12 +224,14 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 			}}
 	}
 
+	siteCA, siteCerts := siteCertificates(t)
 	fx, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
+			Files:          siteCerts,
 			FromDockerfile: build("analytics-api/e2e/testdata/fixture-server/Dockerfile", ""),
 			ExposedPorts:   []string{"80/tcp"},
 			Networks:       []string{pub.Name},
-			NetworkAliases: map[string][]string{pub.Name: {fixHost}},
+			NetworkAliases: map[string][]string{pub.Name: append([]string{fixHost}, siteHosts...)},
 			WaitingFor:     wait.ForHTTP("/robots.txt").WithPort("80/tcp"),
 		},
 		Started: true,
@@ -241,15 +248,21 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	fixIP := containerIP(t, ctx, fx, pub.Name)
 	pgIP := containerIP(t, ctx, pg, pub.Name)
 
+	pxEnv := map[string]string{
+		"EGRESS_ALLOW_CIDRS": fixIP, // exact /32: the fixture server only (TEST ONLY)
+		"REDIS_ENABLED":      "false", "EGRESS_DOMAIN_RPS": "100", "EGRESS_DOMAIN_BURST": "200",
+		"EGRESS_REQUEST_TIMEOUT_MS": "30000",
+		"EGRESS_DOMAIN_LIMITS":      "busy.test=4/1", // Phase 13.3: a website StreamScale may ask only slowly
+	}
+	if productionLimits {
+		pxEnv["EGRESS_DOMAIN_RPS"], pxEnv["EGRESS_DOMAIN_BURST"] = "5", "20"
+		pxEnv["EGRESS_DOMAIN_CONCURRENCY"], pxEnv["EGRESS_DOMAIN_WAIT_MS"] = "2", "5000"
+	}
 	px, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("egress-proxy/Dockerfile", ""),
 			ExposedPorts:   []string{"8083/tcp"},
-			Env: map[string]string{
-				"EGRESS_ALLOW_CIDRS": fixIP, // exact /32: the fixture server only (TEST ONLY)
-				"REDIS_ENABLED":      "false", "EGRESS_DOMAIN_RPS": "100", "EGRESS_DOMAIN_BURST": "200",
-				"EGRESS_REQUEST_TIMEOUT_MS": "30000",
-			},
+			Env:            pxEnv,
 			Networks:       []string{pub.Name, egress.Name},
 			NetworkAliases: map[string][]string{pub.Name: {"egress-proxy"}, egress.Name: {"egress-proxy"}},
 			WaitingFor:     wait.ForHTTP("/healthz").WithPort("8083/tcp"),
@@ -294,6 +307,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	workerReq := testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("extraction-worker/Dockerfile", "runtime"),
+			Files:          []testcontainers.ContainerFile{siteCA}, // the worker trusts the fixture websites
 			Env: map[string]string{
 				"KAFKA_BROKERS":                 "kafka:9092",
 				"DATABASE_URL":                  "postgresql://streamscale:streamscale@postgres:5432/streamscale",
@@ -317,6 +331,11 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 			WaitingFor:     wait.ForLog("partitions assigned").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
+	}
+	if productionLimits {
+		for _, k := range []string{"RETRY_BASE_S", "RETRY_MAX_S", "FETCH_TIMEOUT_S", "LEASE_S"} {
+			delete(workerReq.Env, "EXTRACTION_"+k) // the worker's own defaults, as in Compose
+		}
 	}
 	// startWorker adds a worker replica (same image, same consumer group).
 	startWorker := func() testcontainers.Container {
@@ -395,6 +414,15 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	// Phase 10.3: record DLQ messages as the API does.
 	go (&extraction.DLQRecorder{Brokers: brokers, GroupID: "e2e-dlq-recorder",
 		Topics: []string{contract.TopicDLQ, intelcontract.TopicDLQ}, Store: extraction.NewPostgres(rw), Log: log}).Run(sweepCtx)
+	// Phase 13: two runners, as with two API processes.
+	siteStore, runners, interval := sites.NewPostgres(rw), 2, 200*time.Millisecond
+	if productionLimits {
+		runners, interval = 1, 2*time.Second
+	}
+	for range runners {
+		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: netguard.DefaultPolicy(), Interval: interval,
+			Log: log}).Run(sweepCtx)
+	}
 	authSvc := &auth.Service{Store: auth.NewPostgres(rw), Env: envKeys, Log: log,
 		Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
 		Settings: auth.Settings{CookieSecure: false, SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}
@@ -407,6 +435,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	aiH := &intelligence.Handler{Store: intelligence.NewPostgres(rw), Publisher: aiPub{pub0}, Auth: authSvc,
 		Topic: intelcontract.TopicRequests, Log: log}
 	routes = append(routes, aiH.Routes()...)
+	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
+		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour}}).Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
@@ -591,6 +621,7 @@ func TestExtractionPipeline(t *testing.T) {
 			fx + "/fixtures/dtd.docx":                          {"failed", "docx", "archive_unsafe"},
 			fx + "/status/404":                                 {"failed", "", "not_found"},
 			fx + "/private/secret.html":                        {"failed", "", "robots_disallowed"},
+			fx + "/redirect?to=/private/secret.html":           {"failed", "", "robots_disallowed"},
 			fx + "/loop":                                       {"failed", "", "redirect_loop"},
 			fx + "/huge":                                       {"failed", "", "response_too_large"},
 			fx + "/gzip-bomb":                                  {"failed", "", "response_too_large"},
@@ -917,6 +948,9 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase102Subtests(t, ctx, e)
 	phase113Subtests(t, ctx, e)
 	phase103Subtests(t, ctx, e)
+	phase13Subtests(t, ctx, e)
+	phase132Subtests(t, ctx, e)
+	phase133Subtests(t, ctx, e)
 
 	t.Run("worker has no direct network path", func(t *testing.T) {
 		for _, target := range []string{e.fixIP + ":80", "1.1.1.1:443"} {

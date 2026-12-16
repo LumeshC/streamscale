@@ -10,7 +10,7 @@ import urllib.request
 import pytest
 from prometheus_client import CollectorRegistry
 
-from streamscale_extraction import metrics
+from streamscale_extraction import contract, metrics
 from streamscale_extraction.health import serve
 from streamscale_extraction.loop import ConsumerLoop
 from streamscale_extraction.metrics import Metrics
@@ -108,6 +108,18 @@ def test_failures_retries_and_dlq(site: Site, harness: Harness, mx: Metrics) -> 
     )
     assert value(mx, "streamscale_extraction_dlq_total", reason="retries_exhausted") == 1
     assert value(mx, "streamscale_extraction_jobs_completed_total", status="failed") == 1
+    assert_label_policy(mx)
+
+
+def test_site_report_pages_are_counted_apart(site: Site, harness: Harness, mx: Metrics) -> None:
+    site.add(URL, status=404)
+    doc = job_message(URL, api_key_id=contract.SITE_REPORT_CREDENTIAL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    assert value(mx, "streamscale_site_report_page_attempts_total", outcome="failed", error_code="not_found") == 1
+    text = mx.text().decode()
+    assert 'streamscale_extraction_attempts_total{error_class="permanent"' not in text
+    assert value(mx, "streamscale_extraction_jobs_completed_total", status="failed") == 0
     assert_label_policy(mx)
 
 

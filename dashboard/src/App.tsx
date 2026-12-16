@@ -15,6 +15,8 @@ const SearchPage = lazy(() => pages().then((m) => ({ default: m.SearchPage })));
 const SourcePage = lazy(() => pages().then((m) => ({ default: m.SourcePage })));
 const DocumentPage = lazy(() => pages().then((m) => ({ default: m.DocumentPage })));
 const OperationsPage = lazy(() => pages().then((m) => ({ default: m.OperationsPage })));
+const WebsitesPage = lazy(() => pages().then((m) => ({ default: m.WebsitesPage })));
+const WebsitePage = lazy(() => pages().then((m) => ({ default: m.WebsitePage })));
 
 function NotFound() {
   return (
@@ -42,6 +44,7 @@ export function Routes() {
   const path = location.path.replace(/\/+$/, "") || "/";
   if (path === "/") return <AnalyticsPage />;
   if (path === "/extractions") return <ExtractionsPage />;
+  if (path === "/websites") return <WebsitesPage />;
   if (path === "/search") return <SearchPage />;
   if (path === "/keys") return <KeysPage />;
   if (path === "/operations") return <OperationsPage />;
@@ -49,6 +52,8 @@ export function Routes() {
   if (m) return <SourcePage jobId={m.jobId} sourceId={m.sourceId} />;
   m = matchPath("/documents/:documentId", path);
   if (m) return <DocumentPage documentId={m.documentId} />;
+  m = matchPath("/websites/:siteId", path);
+  if (m) return <WebsitePage siteId={m.siteId} />;
   m = matchPath("/extractions/:jobId", path);
   if (m) return <JobPage jobId={m.jobId} />;
   return <NotFound />;

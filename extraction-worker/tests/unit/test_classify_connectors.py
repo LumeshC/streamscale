@@ -248,6 +248,17 @@ def test_xml_rss_feed() -> None:
     assert out.title == "Fixture Feed" and len(out.links) == 2
 
 
+@pytest.mark.parametrize("root,entry", [("urlset", "url"), ("sitemapindex", "sitemap")])
+def test_xml_sitemap_links(root: str, entry: str) -> None:
+    ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    locs = ["https://s.example/a", " https://s.example/b?x=1&amp;y=2 ", "javascript:alert(1)", ""]
+    entries = "".join(f"<{entry}><loc>{u}</loc><lastmod>2026-01-01</lastmod></{entry}>" for u in locs)
+    body = f'<?xml version="1.0"?><{root} xmlns="{ns}">{entries}</{root}>'.encode()
+    url = "https://s.example/sitemap.xml"
+    out = connector_for("xml").extract(payload(body, "application/xml"), classify(body, "application/xml", url), ctx())
+    assert [ln.url for ln in out.links] == ["https://s.example/a", "https://s.example/b?x=1&y=2"]
+
+
 @pytest.mark.parametrize("name", ["billion-laughs.xml", "xxe.xml"])
 def test_xml_bombs_and_xxe_rejected(name: str) -> None:
     body = fixture_bytes(name)

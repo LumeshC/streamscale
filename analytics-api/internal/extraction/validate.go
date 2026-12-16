@@ -128,7 +128,7 @@ func ParseSubmission(r *http.Request, policy netguard.Policy, maxURLs int) (*Sub
 			raw = strings.TrimSpace(raw)
 			norm, err := policy.NormalizeURL(raw)
 			if err != nil {
-				errs = append(errs, httpx.FieldError{Field: field, Reason: urlReason(netguard.ReasonOf(err))})
+				errs = append(errs, httpx.FieldError{Field: field, Reason: URLReason(netguard.ReasonOf(err))})
 				continue
 			}
 			if j, dup := seen[norm]; dup {
@@ -177,7 +177,8 @@ func jsonReason(err error) string {
 	return "invalid JSON"
 }
 
-func urlReason(reason string) string {
+// URLReason explains why an address was rejected, without repeating it.
+func URLReason(reason string) string {
 	switch reason {
 	case netguard.ReasonTooLong:
 		return "URL is too long"

@@ -359,6 +359,7 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 - `docs/phase-11.md` — monitoring, alerts and tracing
 - `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD,
   Kubernetes, load and failure tests, backups
+- `docs/phase-13.md` — website reports ([user guide](docs/guides/website-reports.md)); `docs/specs/phase-13-spec.md` — specification
 - `docs/guides/` — [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
   [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md),
   [security](docs/guides/security.md), [backup and restore](docs/guides/backup.md)

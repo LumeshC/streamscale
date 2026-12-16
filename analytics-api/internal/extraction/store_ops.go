@@ -45,7 +45,7 @@ func (p *Postgres) ResultSummaries(ctx context.Context, owner, jobID string) ([]
 		FROM extraction_sources s
 		JOIN extraction_jobs j ON j.job_id = s.job_id
 		LEFT JOIN extraction_results r ON r.source_id = s.source_id
-		WHERE s.job_id = $1 AND j.owner = $2 AND j.status <> 'deleting'
+		WHERE s.job_id = $1 AND j.owner = $2 AND j.status <> 'deleting' AND j.purpose = 'user'
 		ORDER BY s.position`, jobID, owner)
 	if err != nil {
 		return nil, err
@@ -87,7 +87,7 @@ func (p *Postgres) Retry(ctx context.Context, owner, jobID string, sourceIDs []s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	job, err := scanJob(tx.QueryRow(ctx, `SELECT `+jobColumns+` FROM extraction_jobs
-		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting' FOR UPDATE`, jobID, owner))
+		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting' AND purpose = 'user' FOR UPDATE`, jobID, owner))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -158,7 +158,7 @@ func (p *Postgres) RequestDelete(ctx context.Context, owner, jobID string, at ti
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var status string
-	err = tx.QueryRow(ctx, `SELECT status FROM extraction_jobs WHERE job_id = $1 AND owner = $2 FOR UPDATE`,
+	err = tx.QueryRow(ctx, `SELECT status FROM extraction_jobs WHERE job_id = $1 AND owner = $2 AND purpose = 'user' FOR UPDATE`,
 		jobID, owner).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -359,7 +359,7 @@ func (p *Postgres) Search(ctx context.Context, owner string, q SearchQuery) ([]S
 		JOIN extraction_jobs j ON j.job_id = r.job_id
 		JOIN extraction_sources s ON s.source_id = r.source_id,
 		     websearch_to_tsquery('simple', $2) AS query
-		WHERE j.owner = $1 AND j.status <> 'deleting' AND r.search_tsv @@ query`
+		WHERE j.owner = $1 AND j.status <> 'deleting' AND j.purpose = 'user' AND r.search_tsv @@ query`
 	args := []any{owner, q.Text}
 	if q.SourceType != "" {
 		args = append(args, q.SourceType)

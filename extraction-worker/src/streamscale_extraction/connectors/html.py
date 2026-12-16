@@ -13,7 +13,7 @@ from lxml import etree
 from ..classify import Classification
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
-from . import profiles
+from . import audit, profiles
 from .base import ConnectorOutput, ExtractContext, Link, decode_text
 
 _DROP_TAGS = ("script", "style", "noscript", "template", "svg", "iframe", "object", "embed", "nav", "canvas")
@@ -159,6 +159,9 @@ class HtmlConnector:
         out.links = list(links.values())[: ctx.limits.max_links]
         ctx.check_deadline()
 
+        if ctx.audit:
+            meta["audit"] = audit.page_facts(doc, base, payload.final_url)
+            meta["audit"]["canonical"] = meta.get("canonical")
         md = profiles.microdata(doc)  # before scripts/nav are dropped below
         body = doc.find("body")
         root = body if body is not None else doc

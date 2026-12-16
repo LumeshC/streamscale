@@ -5,6 +5,7 @@ import { Link, useRouter } from "../lib/router";
 const NAV = [
   { to: "/", label: "Analytics", match: (p: string) => p === "/" },
   { to: "/extractions", label: "Extractions", match: (p: string) => p.startsWith("/extractions") },
+  { to: "/websites", label: "Websites", match: (p: string) => p.startsWith("/websites") },
   { to: "/search", label: "Search", match: (p: string) => p === "/search" },
   { to: "/keys", label: "API keys", match: (p: string) => p === "/keys" },
 ];

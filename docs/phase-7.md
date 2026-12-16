@@ -45,7 +45,7 @@ Shared code:
 3. **Claim** with `UPDATE … WHERE attempts = n-1 AND status IN (pending_dispatch, queued, retry_scheduled)` (or an expired lease). This sets the lease. A worker re-claiming its own live lease after an infrastructure error does **not** consume an attempt.
    - If the claim fails and the source already holds this attempt's outcome, the message is a redelivery after a crash: re-publish the outcome with the same deterministic `message_id`s, then commit.
    - Any other failed claim is stale: skip and commit.
-4. Check robots.txt, fetch through the proxy (manual redirects, each hop re-validated), classify, then extract.
+4. Check robots.txt, fetch through the proxy (manual redirects, each hop re-validated and, since Phase 13, checked against robots.txt), classify, then extract.
 5. Store artifacts under deterministic keys, so retries overwrite rather than duplicate: `extraction/v1/{job}/{source}/attempt-{n}/{raw,result.json,text.txt,structured.json}`.
 6. Persist in **one transaction**, guarded by `lease_owner` and `attempts`. If the guard matches no row (`lease_lost`), the transaction rolls back.
 7. Produce the outcome messages (acks=all), then commit the offset.

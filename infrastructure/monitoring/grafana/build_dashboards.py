@@ -9,6 +9,7 @@ every query uses metrics that exist (infrastructure/monitoring/monitoring_test.g
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -200,6 +201,14 @@ def extraction() -> Board:
                                  ("sum(rate(streamscale_cleanup_objects_deleted_total[1h]))", "objects cleaned")])
     b.ts("AI runs", [("sum by (feature, status) (rate(streamscale_ai_runs_total[15m])) * 60", "{{feature}} {{status}}")],
          description="Per minute.")
+    b.row("Website reports")
+    b.ts("Reports started and ended (1 h)", [("sum(increase(streamscale_site_reports_started_total[1h]))", "started"),
+                                            ("sum by (reason) (increase(streamscale_site_reports_ended_total[1h]))", "{{reason}}")])
+    b.ts("Report duration (6 h)", [(p(q, "streamscale_site_report_duration_seconds").replace("[5m]", "[6h]"), name)
+                                   for q, name in ((0.5, "median"), (0.95, "p95"))], "s")
+    b.ts("Report pages read", [("sum by (outcome) (rate(streamscale_site_report_page_attempts_total[5m])) * 60", "{{outcome}}")],
+         description="Per minute. Failures are mostly broken links of the websites themselves.")
+    b.ts("Report steps", [("sum by (outcome) (rate(streamscale_site_report_steps_total[5m]))", "{{outcome}}")], "ops")
     return b
 
 
@@ -322,10 +331,17 @@ BOARDS = [("01-system-overview", overview), ("02-event-pipeline", events), ("03-
 
 
 def main() -> None:
+    boards = {f"{name}.json": json.dumps(build().json(), indent=2, sort_keys=True) + "\n" for name, build in BOARDS}
+    if sys.argv[1:] == ["--check"]:
+        there = {p.name: p.read_text() for p in OUT.glob("*.json")}
+        stale = sorted(n for n in boards.keys() | there.keys() if boards.get(n) != there.get(n))
+        if stale:
+            sys.exit(f"dashboards differ from this script: {', '.join(stale)} (run make monitoring-dashboards)")
+        return
     OUT.mkdir(exist_ok=True)
-    for name, build in BOARDS:
-        (OUT / f"{name}.json").write_text(json.dumps(build().json(), indent=2, sort_keys=True) + "\n")
-    print(f"wrote {len(BOARDS)} dashboards to {OUT}")
+    for name, text in boards.items():
+        (OUT / name).write_text(text)
+    print(f"wrote {len(boards)} dashboards to {OUT}")
 
 
 if __name__ == "__main__":

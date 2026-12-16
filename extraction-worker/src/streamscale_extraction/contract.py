@@ -19,6 +19,9 @@ TYPE_JOB = "extraction.job"
 TYPE_ATTEMPT_SUCCEEDED = "extraction.attempt_succeeded"
 TYPE_ATTEMPT_FAILED = "extraction.attempt_failed"
 TYPE_SOURCE_PROCESSED = "extraction.source_processed"
+# api_key_id of the jobs a website report creates. Must equal SiteReportCredential in
+# pkg/extraction/contract/contract.go (no API key can have an ID with a colon).
+SITE_REPORT_CREDENTIAL = "internal:site-report"
 SCHEMA_BASE = "https://schemas.streamscale.dev/extraction/v1/"
 
 # Must equal messageNamespace in pkg/extraction/contract/contract.go.
@@ -30,6 +33,11 @@ _SCHEMA_FOR = {
     TYPE_ATTEMPT_FAILED: "attempt_failed",
     TYPE_SOURCE_PROCESSED: "source_processed",
 }
+
+
+def is_site_report(job: dict[str, Any]) -> bool:
+    """Whether a job message belongs to a website report (Phase 13)."""
+    return job.get("api_key_id") == SITE_REPORT_CREDENTIAL
 
 
 def message_id(source_id: str, attempt: int, message_type: str) -> str:

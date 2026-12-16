@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,6 +99,12 @@ type Extraction struct {
 	Freshness     time.Duration
 	ConfigVersion string
 
+	// Phase 13: website reports.
+	ReportPages    int
+	ReportMaxPages int
+	ReportTimeout  time.Duration
+	ReportInterval time.Duration
+
 	// Phase 10.2: retention (0 = keep, decision D2) and cleanup of unreferenced objects.
 	RetentionRawDays     int
 	RetentionResultsDays int
@@ -121,7 +128,7 @@ func Load() (Config, error) {
 		HTTPAddr:           envcfg.String("API_HTTP_ADDR", ":8082"),
 		OpsAddr:            envcfg.String("API_OPS_ADDR", ":8092"),
 		DatabaseURL:        envcfg.String("DATABASE_URL", "postgres://streamscale:streamscale@localhost:5432/streamscale?sslmode=disable"),
-		DBMaxConns:         int32(envcfg.Int("API_DB_MAX_CONNS", 10)),
+		DBMaxConns:         conns("API_DB_MAX_CONNS", 10),
 		DBStatementTimeout: ms("API_DB_STATEMENT_TIMEOUT_MS", 10*time.Second),
 		RedisEnabled:       envcfg.String("REDIS_ENABLED", "true") != "false",
 		RedisAddr:          envcfg.String("REDIS_ADDR", "localhost:6379"),
@@ -142,7 +149,7 @@ func Load() (Config, error) {
 	c.Extraction = Extraction{
 		Enabled:         envcfg.String("API_EXTRACTION_ENABLED", "true") != "false",
 		APIKeys:         envcfg.String("EXTRACTION_API_KEYS", ""),
-		DBMaxConns:      int32(envcfg.Int("API_EXTRACTION_DB_MAX_CONNS", 5)),
+		DBMaxConns:      conns("API_EXTRACTION_DB_MAX_CONNS", 5),
 		SubmitPerMinute: envcfg.Int("EXTRACTION_SUBMIT_RATE_PER_MIN", 60),
 		MaxURLsPerJob:   envcfg.Int("EXTRACTION_MAX_URLS_PER_JOB", 100),
 		MaxURLLength:    envcfg.Int("EXTRACTION_MAX_URL_LENGTH", 2048),
@@ -176,6 +183,11 @@ func Load() (Config, error) {
 		Freshness:      time.Duration(envcfg.Int("EXTRACTION_FRESHNESS_S", 3600)) * time.Second,
 		ConfigVersion:  envcfg.String("EXTRACTION_CONFIG_VERSION", "extraction-config/1"),
 
+		ReportPages:    envcfg.Int("SITE_REPORT_PAGES", 100),
+		ReportMaxPages: envcfg.Int("SITE_REPORT_MAX_PAGES", 500),
+		ReportTimeout:  time.Duration(envcfg.Int("SITE_REPORT_TIMEOUT_S", 3600)) * time.Second,
+		ReportInterval: ms("SITE_REPORT_INTERVAL_MS", 2*time.Second),
+
 		RetentionRawDays:     envcfg.Int("RETENTION_RAW_DAYS", 0),
 		RetentionResultsDays: envcfg.Int("RETENTION_RESULTS_DAYS", 0),
 		RetentionVersions:    envcfg.Int("RETENTION_VERSIONS_KEEP", 0),
@@ -204,7 +216,7 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
 	if c.DBMaxConns < 1 {
-		return Config{}, fmt.Errorf("API_DB_MAX_CONNS must be >= 1")
+		return Config{}, fmt.Errorf("API_DB_MAX_CONNS must be 1..%d", maxConns)
 	}
 	if c.RequestTimeout <= 0 || c.RedisTimeout <= 0 || c.DBStatementTimeout <= 0 {
 		return Config{}, fmt.Errorf("timeouts must be positive")
@@ -221,6 +233,19 @@ func Load() (Config, error) {
 	return c, nil
 }
 
+// maxConns is far above what one API process needs or PostgreSQL allows by default.
+const maxConns = 1000
+
+// conns reads a connection pool size. Anything but a number from 1 to maxConns gives 0, which
+// the validation rejects, so a typing error neither wraps around nor goes unnoticed.
+func conns(key string, def int) int32 {
+	n, err := strconv.ParseInt(strings.TrimSpace(envcfg.String(key, strconv.Itoa(def))), 10, 32)
+	if err != nil || n < 1 || n > maxConns {
+		return 0
+	}
+	return int32(n)
+}
+
 func ms(key string, def time.Duration) time.Duration {
 	return time.Duration(envcfg.Int(key, int(def/time.Millisecond))) * time.Millisecond
 }
@@ -231,7 +256,7 @@ func (e *Extraction) validate() error {
 	}
 	switch {
 	case e.DBMaxConns < 1:
-		return fmt.Errorf("API_EXTRACTION_DB_MAX_CONNS must be >= 1")
+		return fmt.Errorf("API_EXTRACTION_DB_MAX_CONNS must be 1..%d", maxConns)
 	case e.MaxURLsPerJob < 1 || e.MaxURLsPerJob > 1000:
 		return fmt.Errorf("EXTRACTION_MAX_URLS_PER_JOB must be 1..1000")
 	case e.MaxURLLength < 32 || e.MaxURLLength > 2048:
@@ -240,6 +265,14 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("EXTRACTION_MAX_ATTEMPTS must be 1..10")
 	case e.Freshness < 0 || e.Freshness > 30*24*time.Hour:
 		return fmt.Errorf("EXTRACTION_FRESHNESS_S must be 0..2592000 (0 = always fetch)")
+	case e.ReportMaxPages < 1 || e.ReportMaxPages > 1000:
+		return fmt.Errorf("SITE_REPORT_MAX_PAGES must be 1..1000")
+	case e.ReportPages < 1 || e.ReportPages > e.ReportMaxPages:
+		return fmt.Errorf("SITE_REPORT_PAGES must be 1..SITE_REPORT_MAX_PAGES")
+	case e.ReportTimeout < time.Minute || e.ReportTimeout > 24*time.Hour:
+		return fmt.Errorf("SITE_REPORT_TIMEOUT_S must be 60..86400")
+	case e.ReportInterval < 100*time.Millisecond || e.ReportInterval > time.Minute:
+		return fmt.Errorf("SITE_REPORT_INTERVAL_MS must be 100..60000")
 	case e.RetentionRawDays < 0 || e.RetentionResultsDays < 0 || e.RetentionVersions < 0:
 		return fmt.Errorf("RETENTION_RAW_DAYS, RETENTION_RESULTS_DAYS and RETENTION_VERSIONS_KEEP must be >= 0 (0 = keep)")
 	case e.CleanupInterval < time.Minute || e.CleanupInterval > 7*24*time.Hour:

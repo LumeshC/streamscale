@@ -156,8 +156,8 @@ func (h *Handler) deleteJob(w http.ResponseWriter, r *http.Request) {
 		"message": "pending work was cancelled; the job's data and stored files are being permanently deleted"})
 }
 
-// csvSafe neutralizes spreadsheet formula injection (cells starting = + - @ tab CR).
-func csvSafe(s string) string {
+// CSVSafe neutralizes spreadsheet formula injection (cells starting = + - @ tab CR).
+func CSVSafe(s string) string {
 	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
 		return "'" + s
 	}
@@ -207,9 +207,9 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 		_ = cw.Write([]string{"url", "status", "source_type", "content_type", "title", "text_length", "error_code",
 			"error_message"})
 		for _, ss := range sums {
-			_ = cw.Write([]string{csvSafe(ss.SubmittedURL), ss.Status, deref(ss.SourceType), deref(ss.ContentType),
-				csvSafe(deref(ss.Title)), fmt.Sprint(ss.TextLength), deref(ss.LastErrorCode),
-				csvSafe(deref(ss.LastErrorMessage))})
+			_ = cw.Write([]string{CSVSafe(ss.SubmittedURL), ss.Status, deref(ss.SourceType), deref(ss.ContentType),
+				CSVSafe(deref(ss.Title)), fmt.Sprint(ss.TextLength), deref(ss.LastErrorCode),
+				CSVSafe(deref(ss.LastErrorMessage))})
 		}
 		cw.Flush()
 		return
