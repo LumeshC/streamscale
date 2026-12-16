@@ -174,7 +174,7 @@ took 2–3 s instead of 0.25 s. Conditions and raw numbers: [benchmarks/phase-13
 
 ## Acceptance review (spec §5)
 
-Reviewed 2026-12-16. Every check ran locally, with fixture websites; the changes have not run in CI or on the live stack yet.
+Reviewed 2026-12-16. Every check ran locally, with fixture websites. Live on the Compose stack since the same day (a report of an unreachable address was tried there); not yet run in CI.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
