@@ -107,6 +107,27 @@ def test_exhausted_transient_goes_to_dlq(site: Site, harness: Harness) -> None:
     assert harness.producer.docs("extraction.processed")[0]["final_status"] == "failed"
 
 
+def test_site_report_page_is_never_a_dead_letter(site: Site, harness: Harness) -> None:
+    site.add(URL, status=502)
+    doc = job_message(URL, attempt=2, max_attempts=2, api_key_id=contract.SITE_REPORT_CREDENTIAL)
+    setup_source(harness, doc, status="retry_scheduled", attempts=1)
+    harness.worker.handle(incoming(doc, topic="extraction.retry"))
+    assert harness.db.sources[doc["source_id"]]["status"] == "failed"
+    assert harness.producer.topics() == ["extraction.failed", "extraction.processed"]
+
+
+def test_site_report_page_names_the_sitemaps(site: Site, harness: Harness) -> None:
+    robots = "User-agent: *\nAllow: /\nSitemap: https://site.example/maps/all.xml\n"
+    site.add("https://site.example/robots.txt", robots)
+    site.add(URL, fixture_bytes("article.html"), headers={"content-type": "text/html"})
+    for credential, want in (("k", None), (contract.SITE_REPORT_CREDENTIAL, ["https://site.example/maps/all.xml"])):
+        doc = job_message(URL, api_key_id=credential)
+        setup_source(harness, doc)
+        harness.worker.handle(incoming(doc))
+        key = next(k for k in harness.store.objects if doc["source_id"] in k and k.endswith("result.json"))
+        assert json.loads(harness.store.objects[key][0])["metadata"].get("sitemaps") == want
+
+
 @pytest.mark.parametrize("status,code", [(404, "not_found"), (403, "access_denied")])
 def test_permanent_failure_no_retry_no_dlq(site: Site, harness: Harness, status: int, code: str) -> None:
     site.add(URL, status=status)
@@ -126,6 +147,17 @@ def test_robots_disallow_is_permanent(site: Site, harness: Harness) -> None:
     harness.worker.handle(incoming(doc))
     assert harness.db.sources[doc["source_id"]]["last_error_code"] == "robots_disallowed"
     assert URL not in site.hits
+
+
+def test_robots_counts_for_redirects(site: Site, harness: Harness) -> None:
+    site.add("https://other.example/robots.txt", "User-agent: *\nDisallow: /private\n")
+    site.add(URL, status=302, headers={"location": "https://other.example/private/page"})
+    site.add("https://other.example/private/page", "never fetched")
+    doc = job_message(URL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    assert harness.db.sources[doc["source_id"]]["last_error_code"] == "robots_disallowed"
+    assert URL in site.hits and "https://other.example/private/page" not in site.hits
 
 
 def test_mislabeled_pdf_extracted_in_sandbox(site: Site, harness: Harness) -> None:

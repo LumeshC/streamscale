@@ -143,6 +143,16 @@ groups:
           summary: "{{ $value | humanizePercentage }} of renders fail"
           runbook: "docs/phase-11.md#browserfailureshigh"
 
+      # Steps run every 2 s while a report has something to do; a single failure is simply repeated.
+      - alert: SiteReportsFailing
+        expr: sum(rate(streamscale_site_report_steps_total{outcome="error"}[5m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Website reports are not making progress"
+          description: "Their steps have kept failing for 10 minutes; a report that is stuck ends at its time limit with what it has read."
+          runbook: "docs/phase-11.md#sitereportsfailing"
+
       - alert: ApiErrorRateHigh
         expr: |
           sum(rate(streamscale_http_requests_total{code=~"5.."}[10m])) / sum(rate(streamscale_http_requests_total[10m])) > 0.05

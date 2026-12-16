@@ -20,6 +20,7 @@ from .classify import Classification, classify
 from .clean import clean
 from .config import Config
 from .connectors import connector_for, extract_sandboxed
+from .connectors.audit import has_noindex
 from .connectors.base import ConnectorOutput, ExtractContext, Limits
 from .db import AttemptFields, ResultFields
 from .errors import PERMANENT, TRANSIENT, ExtractionError, InfraError, LeaseLost, ResultRejected
@@ -107,6 +108,7 @@ class Attempt:
     connector_version: str | None = None
     error: ExtractionError | None = None
     extract_ms: int = 0
+    html_bytes: int = 0  # body size as fetched (rendering replaces the payload)
     warnings: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -245,7 +247,12 @@ class Worker:
             span.set_attribute("extraction.outcome", "failed" if a.error else "succeeded")
         if mx is not None:
             e = a.error
-            mx.attempt("failed" if e else "succeeded", e.error_class if e else None, e.code if e else None, connector)
+            if contract.is_site_report(doc):
+                mx.report_page("failed" if e else "succeeded", e.code if e else None)
+            else:
+                mx.attempt(
+                    "failed" if e else "succeeded", e.error_class if e else None, e.code if e else None, connector
+                )
             if a.payload is not None:
                 mx.bytes.labels(metrics.bounded(connector, metrics.SOURCE_TYPES)).observe(len(a.payload.body))
                 mx.duration.labels(metrics.bounded(connector, metrics.CONNECTORS), "fetch").observe(
@@ -320,8 +327,9 @@ class Worker:
     # ---------- the attempt ----------
 
     def _fetch_checked(self, url: str) -> FetchedPayload:
+        """robots.txt counts for every address on the way, redirects included."""
         self.robots.check(url)
-        return self.fetcher.fetch(url)
+        return self.fetcher.fetch(url, on_redirect=self.robots.check)
 
     def _extract(self, source_type: str, payload: FetchedPayload, c: Classification, ctx: ExtractContext) -> Any:
         if source_type in IN_PROCESS_TYPES or not self.cfg.sandbox:
@@ -351,6 +359,8 @@ class Worker:
             body=body,
             redirect_chain=static.redirect_chain + r.redirect_chain,
             fetch_ms=static.fetch_ms,
+            audit_headers=static.audit_headers,
+            tls_expires_at=static.tls_expires_at,
         )
         a.classification = Classification(
             "html_rendered", "text/html", static.declared_content_type, "utf-8", list(a.classification.warnings)
@@ -383,7 +393,9 @@ class Worker:
                 options=dict(doc.get("options") or {}),
                 limits=self.limits,
                 ocr_enabled=self.cfg.ocr_enabled,
+                audit=contract.is_site_report(doc),
             )
+            a.html_bytes = len(a.payload.body)
             t0 = time.monotonic()
             mode = doc["render_mode"]
             if a.classification.source_type == "html" and mode == "always":
@@ -456,6 +468,17 @@ class Worker:
         sd = out.structured_data
         inline_sd = sd if sd is None or len(json.dumps(sd)) <= self.limits.inline_structured_bytes else None
         metadata, _ = clean({"http_status": p.status, "headers": p.headers, **out.metadata})
+        if contract.is_site_report(doc):
+            metadata["sitemaps"] = clean(self.robots.sitemaps(doc["normalized_url"]))[0]
+            metadata["audit"] = {
+                **metadata.get("audit", {}),
+                "headers": clean(p.audit_headers)[0],
+                "noindex": bool(metadata.get("audit", {}).get("noindex"))
+                or has_noindex(p.audit_headers.get("x-robots-tag")),
+                "tls_expires_at": p.tls_expires_at,
+                "redirects": len(p.redirect_chain),
+                "bytes": a.html_bytes,  # as sent by the server, not as rendered
+            }
         snap = normalize.snapshot(out.title, text, metadata, sd, [ln.url for ln in out.links])
         nhash = normalize.snapshot_hash(snap)
 
@@ -556,7 +579,7 @@ class Worker:
         status = self.db.persist_success(
             doc["source_id"], attempt, self.cfg.worker_id, fields, self._attempt_fields(msg, a, "succeeded")
         )
-        if (mx := metrics.active()) is not None:
+        if (mx := metrics.active()) is not None and not contract.is_site_report(doc):
             mx.job_status(status)
         log.info(
             "extraction attempt succeeded",
@@ -610,8 +633,9 @@ class Worker:
             final_url=a.payload.final_url if a.payload else None,
         )
         if (mx := metrics.active()) is not None:
-            mx.job_status(status)
-            if retry_at is not None:
+            if not contract.is_site_report(doc):
+                mx.job_status(status)
+            if retry_at is not None and not contract.is_site_report(doc):
                 mx.retries.labels(metrics.error_code(e.code)).inc()
         log.info(
             "extraction attempt failed",
@@ -754,6 +778,8 @@ class Worker:
                 "job_status": st["job_status"],
             },
         )
-        if err["class"] == TRANSIENT:  # retries exhausted → DLQ (permanent failures are normal outcomes)
+        # Retries exhausted → DLQ. Permanent failures are normal outcomes, and so is every failure of a
+        # website report's page: the report shows it, and there is nothing to replay.
+        if err["class"] == TRANSIENT and not contract.is_site_report(doc):
             out.append(self._dlq(msg, "retries_exhausted", TRANSIENT, attempt, err["code"], jid, sid))
         return out

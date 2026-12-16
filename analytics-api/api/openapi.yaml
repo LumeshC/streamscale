@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.7.0
+  version: 1.8.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -58,6 +58,7 @@ tags:
   - name: auth
   - name: ai
   - name: documents
+  - name: sites
 
 paths:
   /health:
@@ -841,6 +842,307 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
+  /v1/sites:
+    get:
+      tags: [sites]
+      summary: Your websites with their latest report (Phase 13)
+      operationId: listSites
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      responses:
+        "200":
+          description: Websites by name
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/Site" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [sites]
+      summary: Add a website
+      description: |
+        Any public website can be added. Adding it does not fetch anything yet. A website is
+        identified by its host without `www.`; each can be added once (`409 site_exists`).
+      operationId: createSite
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url, authorized]
+              properties:
+                url: { type: string, maxLength: 2048, description: "Start page. Without a scheme, https is used." }
+                name: { type: string, maxLength: 100, description: "Default: the host." }
+                authorized: { type: boolean, description: "Must be true: you confirm that you may have this website scanned." }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}:
+    get:
+      tags: [sites]
+      summary: One website
+      operationId: getSite
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Website
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sites]
+      summary: Remove a website with all its reports
+      description: |
+        A running report is stopped.
+      operationId: deleteSite
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/reports:
+    get:
+      tags: [sites]
+      summary: A website's reports, newest first
+      description: |
+        The 10 most recent reports are kept.
+      operationId: listSiteReports
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Reports
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteReport" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [sites]
+      summary: Start a report
+      description: |
+        Reads the website page by page, starting at its start page and following its own links and
+        sitemaps. `robots.txt`, the per-website request limits and the block on private addresses
+        apply. One report per website (`409 report_running`) and three per user
+        (`409 report_limit`) can run at once. A report counts as one submission for the rate limit.
+      operationId: createSiteReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                page_limit: { type: integer, minimum: 1, maximum: 500, default: 100, description: "Pages to read (limits are configurable)." }
+      responses:
+        "202":
+          description: Started; poll the report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}:
+    get:
+      tags: [sites]
+      summary: One report with its progress
+      operationId: getSiteReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/pages:
+    get:
+      tags: [sites]
+      summary: The addresses of a report
+      description: |
+        In the order they were found.
+      operationId: listSiteReportPages
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: kind, in: query, schema: { type: string, enum: [page, file, sitemap], default: page } }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, reading, read, redirect, external, failed, not_read] }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Addresses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/SiteReportPage" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/findings:
+    get:
+      tags: [sites]
+      summary: What the checks of a report found
+      description: |
+        Empty until the report has ended. Ordered by check (the order of `summary.checks`).
+        The checks and their meaning: docs/phase-13.md.
+      operationId: listSiteReportFindings
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: check, in: query, schema: { type: string }, description: "One check, e.g. `broken_page`." }
+        - { name: severity, in: query, schema: { type: string, enum: [problem, warning, info] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/SiteReportFinding" } }
+                  page: { $ref: "#/components/schemas/Page" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/compare:
+    get:
+      tags: [sites]
+      summary: What changed since the previous report
+      description: |
+        Compares an ended report with the last completed one before it; cancelled and failed reports are
+        passed over. `previous` is null if there is none, or if the website has moved to another host.
+
+        Two reports need not have read the same pages. A finding is `resolved` only if this report looked
+        at the place again, and `new` only if the previous report had looked there too; otherwise it is
+        `not_checked_again` or `first_checked`. `409 report_running` until the report has ended.
+      operationId: compareSiteReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The comparison
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteReportComparison" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/download:
+    get:
+      tags: [sites]
+      summary: Export an ended report
+      description: |
+        JSON contains the report, its findings and its pages. CSV contains one table. Cells that a
+        spreadsheet would run as a formula are neutralized. `409 report_running` until the report has ended.
+      operationId: downloadSiteReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+        - { name: table, in: query, schema: { type: string, enum: [findings, pages], default: findings }, description: "CSV only." }
+      responses:
+        "200":
+          description: File (attachment)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  report: { $ref: "#/components/schemas/SiteReport" }
+                  findings: { type: array, items: { $ref: "#/components/schemas/SiteReportFinding" } }
+                  pages: { type: array, items: { $ref: "#/components/schemas/SiteReportPage" } }
+            text/csv: { schema: { type: string } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/cancel:
+    post:
+      tags: [sites]
+      summary: Stop a running report
+      description: |
+        What was read so far stays. A report that has already ended is returned unchanged.
+      operationId: cancelSiteReport
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   /v1/documents:
     get:
       tags: [documents]
@@ -1545,7 +1847,8 @@ components:
     Conflict:
       description: |
         `idempotency_conflict` (Idempotency-Key reused with a different body),
-        `nothing_to_retry` or `retry_limit` (retry).
+        `nothing_to_retry` or `retry_limit` (retry); for websites `site_exists`, `site_limit`,
+        `report_running` or `report_limit`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -1596,6 +1899,153 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    Site:
+      type: object
+      properties:
+        site_id: { type: string, format: uuid }
+        url: { type: string }
+        host: { type: string, description: "Without www." }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        latest_report: { allOf: [{ $ref: "#/components/schemas/SiteReport" }], nullable: true }
+        page_limit:
+          type: object
+          description: Pages a report reads by default, and the most that can be asked for.
+          properties: { default: { type: integer }, max: { type: integer } }
+    SiteReport:
+      type: object
+      properties:
+        report_id: { type: string, format: uuid }
+        site_id: { type: string, format: uuid }
+        status: { type: string, enum: [running, completed, cancelled, failed] }
+        end_reason:
+          type: string
+          nullable: true
+          enum: [all_pages_read, page_limit, time_limit, cancelled, start_page_failed, null]
+        host: { type: string, description: "The scanned host; differs from the website's if the start page redirects." }
+        page_limit: { type: integer }
+        truncated:
+          type: boolean
+          description: |
+            Some addresses were left out: more than 5,000 in total, more than 20 that differ only in
+            their parameters, or more than 10 sitemaps.
+        pages:
+          type: object
+          description: Number of page addresses by state (`files` counts linked files, which are not read).
+          properties:
+            found: { type: integer }
+            read: { type: integer }
+            redirected: { type: integer }
+            external: { type: integer }
+            failed: { type: integer }
+            not_read: { type: integer }
+            waiting: { type: integer }
+            files: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
+        summary: { allOf: [{ $ref: "#/components/schemas/SiteReportSummary" }], nullable: true, description: "Null while running." }
+    SiteReportSummary:
+      type: object
+      properties:
+        checked_pages: { type: integer, description: "Pages that were read and judged by their content." }
+        severities:
+          type: object
+          description: Number of findings by severity.
+          properties: { problem: { type: integer }, warning: { type: integer }, info: { type: integer } }
+        checks:
+          type: array
+          description: Checks that found something.
+          items:
+            type: object
+            properties:
+              check: { type: string }
+              group: { type: string, enum: [links, search, accessibility, mobile, security] }
+              severity: { type: string, enum: [problem, warning, info] }
+              title: { type: string }
+              count: { type: integer }
+        response_ms: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Time StreamScale needed to fetch a page (with redirects), not the load time in a browser." }
+        page_bytes: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Size of the HTML." }
+        external_links: { type: integer, description: "Links to other websites; they are not checked." }
+    SiteReportStats:
+      type: object
+      properties:
+        median: { type: integer }
+        p95: { type: integer }
+        max: { type: integer }
+        max_url: { type: string }
+    SiteReportFinding:
+      type: object
+      properties:
+        check: { type: string }
+        group: { type: string, enum: [links, search, accessibility, mobile, security] }
+        severity: { type: string, enum: [problem, warning, info] }
+        title: { type: string }
+        url: { type: string, nullable: true, description: "Null: concerns the whole website." }
+        details: { type: object, description: "Depends on the check, e.g. `http_status`, `linked_from` (up to 10 pages) and `links_in`." }
+    SiteReportChanges:
+      type: object
+      properties:
+        count: { type: integer }
+        findings:
+          type: array
+          description: The first 200, problems first.
+          items:
+            type: object
+            properties:
+              check: { type: string }
+              group: { type: string }
+              severity: { type: string, enum: [problem, warning, info] }
+              title: { type: string }
+              url: { type: string, nullable: true }
+    SiteReportPageChanges:
+      type: object
+      nullable: true
+      description: Null if one of the reports did not see the whole website, so that nothing can be said.
+      properties:
+        count: { type: integer }
+        urls: { type: array, items: { type: string }, description: The first 200. }
+    SiteReportComparison:
+      type: object
+      properties:
+        report_id: { type: string, format: uuid }
+        previous:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/SiteReport" }]
+        findings:
+          type: object
+          description: Missing if there is no previous report.
+          properties:
+            new: { $ref: "#/components/schemas/SiteReportChanges" }
+            first_checked: { $ref: "#/components/schemas/SiteReportChanges" }
+            resolved: { $ref: "#/components/schemas/SiteReportChanges" }
+            not_checked_again: { $ref: "#/components/schemas/SiteReportChanges" }
+        unchanged: { type: integer, description: Findings that both reports have. }
+        added_pages: { $ref: "#/components/schemas/SiteReportPageChanges" }
+        removed_pages: { $ref: "#/components/schemas/SiteReportPageChanges" }
+    SiteReportPage:
+      type: object
+      properties:
+        url: { type: string }
+        kind: { type: string, enum: [page, file, sitemap] }
+        status:
+          type: string
+          enum: [pending, reading, read, redirect, external, failed, not_read]
+          description: |
+            `redirect`: leads to another page of the website, listed on its own. `external`: leads to
+            another website. `not_read`: forbidden by robots.txt, a file, or the report ended first.
+        depth: { type: integer, nullable: true, description: "Clicks from the start page; null if only a sitemap lists it." }
+        http_status: { type: integer, nullable: true }
+        final_url: { type: string, nullable: true }
+        content_type: { type: string, nullable: true }
+        title: { type: string, nullable: true }
+        fetch_ms: { type: integer, nullable: true }
+        bytes: { type: integer, nullable: true }
+        error_code: { type: string, nullable: true }
+        read_at: { type: string, format: date-time, nullable: true }
+        redirects: { type: integer, nullable: true, description: "Redirects followed." }
+        links_in: { type: integer, description: "Pages of the website that link here." }
+        facts: { type: object, nullable: true, description: "What the checks looked at (title, description, headings, images, headers, ...)." }
     User:
       type: object
       properties:

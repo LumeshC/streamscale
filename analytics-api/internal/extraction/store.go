@@ -41,6 +41,10 @@ type Job struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	CompletedAt    *time.Time
+
+	// Phase 13: ReportID marks a job that reads pages for a website report. Only InsertJob uses it;
+	// every query of this package leaves such jobs out of what users see.
+	ReportID string
 }
 
 // Source is an extraction_sources row (plus whether a result exists).
@@ -202,18 +206,33 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source, fre
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	existing, created, err := InsertJob(ctx, tx, job, sources, freshness)
+	if err != nil || !created {
+		return existing, false, err
+	}
+	return nil, true, tx.Commit(ctx)
+}
 
-	// A user deletion locks the user row FOR UPDATE: a submission either commits first (and
-	// is deleted with the account) or sees the account gone.
-	if uid, ok := strings.CutPrefix(job.Owner, "user:"); ok {
-		var one int
-		err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE user_id = $1 FOR KEY SHARE`, uid).Scan(&one)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, ErrOwnerGone
-		}
-		if err != nil {
-			return nil, false, err
-		}
+// LockOwner keeps the owner's account from being deleted until tx ends. A user deletion locks the
+// user row FOR UPDATE: whatever tx creates either commits first (and is deleted with the account)
+// or sees the account gone (ErrOwnerGone). Take it before any other lock.
+func LockOwner(ctx context.Context, tx pgx.Tx, owner string) error {
+	uid, ok := strings.CutPrefix(owner, "user:")
+	if !ok {
+		return nil // a service key
+	}
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM users WHERE user_id = $1 FOR KEY SHARE`, uid).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrOwnerGone
+	}
+	return err
+}
+
+// InsertJob is CreateJob inside the caller's transaction, which the caller commits.
+func InsertJob(ctx context.Context, tx pgx.Tx, job Job, sources []Source, freshness time.Duration) (*Job, bool, error) {
+	if err := LockOwner(ctx, tx, job.Owner); err != nil {
+		return nil, false, err
 	}
 
 	opts, _ := json.Marshal(job.Options)
@@ -233,13 +252,17 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source, fre
 		}
 		ai = b
 	}
+	purpose, reportID := "user", any(nil)
+	if job.ReportID != "" {
+		purpose, reportID = "site_report", job.ReportID
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO extraction_jobs (job_id, owner, api_key_id, idempotency_key, request_hash, status, profile,
-			render_mode, options, source_count, request_id, created_at, updated_at, ai_options)
-		VALUES ($1, $11, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $10, $12)
+			render_mode, options, source_count, request_id, created_at, updated_at, ai_options, purpose, report_id)
+		VALUES ($1, $11, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $10, $12, $13, $14)
 		ON CONFLICT (owner, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
 		job.ID, job.APIKeyID, idem, job.RequestHash, job.Profile, job.RenderMode, opts,
-		len(sources), reqID, job.CreatedAt, job.Owner, ai)
+		len(sources), reqID, job.CreatedAt, job.Owner, ai, purpose, reportID)
 	if err != nil {
 		return nil, false, fmt.Errorf("insert job: %w", err)
 	}
@@ -305,9 +328,6 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job, sources []Source, fre
 			return nil, false, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, false, err
-	}
 	return nil, true, nil
 }
 
@@ -347,7 +367,7 @@ func scanSource(row pgx.Row) (Source, error) {
 
 func (p *Postgres) GetJob(ctx context.Context, owner, jobID string) (*Job, []Source, error) {
 	j, err := scanJob(p.pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM extraction_jobs
-		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting'`, jobID, owner))
+		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting' AND purpose = 'user'`, jobID, owner))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -379,7 +399,7 @@ type JobFilter struct {
 }
 
 func (p *Postgres) ListJobs(ctx context.Context, owner string, f JobFilter, after *JobCursor, limit int) ([]Job, error) {
-	q := `SELECT ` + jobColumns + ` FROM extraction_jobs WHERE owner = $1 AND status <> 'deleting'`
+	q := `SELECT ` + jobColumns + ` FROM extraction_jobs WHERE owner = $1 AND status <> 'deleting' AND purpose = 'user'`
 	args := []any{owner}
 	if f.Status != "" {
 		args = append(args, f.Status)
@@ -424,7 +444,7 @@ func (p *Postgres) GetResult(ctx context.Context, owner, jobID, sourceID string)
 			r.result_object_key, r.text_object_key, r.structured_object_key, r.connector_name,
 			r.connector_version, r.extracted_at, r.raw_expired_at
 		FROM extraction_results r JOIN extraction_jobs j ON j.job_id = r.job_id
-		WHERE r.source_id = $1 AND r.job_id = $2 AND j.owner = $3 AND j.status <> 'deleting'`,
+		WHERE r.source_id = $1 AND r.job_id = $2 AND j.owner = $3 AND j.status <> 'deleting' AND j.purpose = 'user'`,
 		sourceID, jobID, owner).Scan(
 		&r.SourceID, &r.JobID, &r.Attempt, &r.SchemaVersion, &r.Status, &r.SourceType, &r.ContentType,
 		&r.Profile, &r.Title, &r.TextExcerpt, &r.TextLength, &structured, &r.Metadata, &r.Warnings,

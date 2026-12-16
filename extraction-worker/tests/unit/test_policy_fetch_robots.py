@@ -138,6 +138,21 @@ def test_redirect_hops_are_revalidated(site: Site, location: str, code: str) -> 
     assert len(site.hits) == 1  # the blocked hop was never requested
 
 
+def test_redirects_can_be_refused_before_they_are_requested(site: Site) -> None:
+    site.add("https://a.example/start", status=302, headers={"location": "/secret"})
+    site.add("https://a.example/secret", body=b"x")
+    asked: list[str] = []
+
+    def refuse(url: str) -> None:
+        asked.append(url)
+        raise ExtractionError("robots_disallowed", "no")
+
+    with pytest.raises(ExtractionError) as ei:
+        site.fetcher().fetch("https://a.example/start", on_redirect=refuse)
+    assert ei.value.code == "robots_disallowed" and asked == ["https://a.example/secret"]
+    assert "https://a.example/secret" not in site.hits
+
+
 def test_redirect_loop_and_limit(site: Site) -> None:
     site.add("https://a.example/1", status=302, headers={"location": "/2"})
     site.add("https://a.example/2", status=302, headers={"location": "/1"})
@@ -251,6 +266,17 @@ def test_robots_missing_allows_and_5xx_is_transient(site: Site) -> None:
     with pytest.raises(ExtractionError) as ei:
         Robots(site.fetcher(), MemoryCache()).check("https://down.example/page")
     assert ei.value.code == "robots_unavailable" and ei.value.retryable
+
+
+def test_robots_refused_by_our_own_limit_keeps_its_code() -> None:
+    class Busy:
+        def fetch(self, url: str, **_: object) -> None:
+            raise ExtractionError("egress_rate_limited", "x", retry_after_s=2.0)
+
+    cache = MemoryCache()
+    with pytest.raises(ExtractionError) as ei:
+        Robots(Busy(), cache).check("https://busy.example/page")  # type: ignore[arg-type]
+    assert ei.value.code == "egress_rate_limited" and ei.value.retryable and ei.value.retry_after_s == 2.0
 
 
 def test_robots_unknown_host_is_permanent() -> None:

@@ -13,6 +13,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
+	"github.com/LumeshC/streamscale/analytics-api/internal/sites"
 	"github.com/LumeshC/streamscale/pkg/conn"
 	intelcontract "github.com/LumeshC/streamscale/pkg/intelligence/contract"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
@@ -129,7 +130,12 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	}
 	sweepCtx, cancelSweep := context.WithCancel(ctx)
 	go svc.RunSweeper(sweepCtx, store) // dispatch/lease recovery needs Kafka; job purge does not
-	go func() {                        // expired sessions
+	siteStore, siteMetrics := sites.NewPostgres(pool), sites.NewMetrics(ob.reg)
+	if pub != nil { // Phase 13: without Kafka nothing can be read, so reports wait
+		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval, Log: log,
+			Metrics: siteMetrics}).Run(sweepCtx)
+	}
+	go func() { // expired sessions
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
 		for {
@@ -174,6 +180,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	}
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	routes = append(routes, ai.Routes()...)
+	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: limiter, Policy: policy, Metrics: siteMetrics,
+		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout}}).Routes()...)
 	return routes, authSvc.Require, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()

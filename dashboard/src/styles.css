@@ -716,3 +716,19 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .hunk-skip { color: var(--ink-3); font-style: italic; justify-content: center; }
 .compare ins { text-decoration: none; background: color-mix(in srgb, var(--good) 14%, transparent); }
 .compare del { background: color-mix(in srgb, var(--serious) 14%, transparent); }
+
+/* ---- Phase 13: website reports ---- */
+.expander { border-top: 1px solid var(--border); }
+.expander-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px;
+  background: none; border: 0; font: inherit; font-size: 13.5px; color: var(--ink-1); text-align: left; cursor: pointer;
+}
+.expander-head:hover { background: var(--wash); }
+.expander-mark { flex: none; width: 1ch; color: var(--ink-3); }
+.expander-title { flex: 1; min-width: 0; }
+.expander-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.expander-body { padding: 4px 4px 14px 24px; }
+.check-group + .check-group { margin-top: 18px; }
+.finding-text { color: var(--ink-2); }
+.finding-from { color: var(--ink-3); font-size: 12.5px; }
+.card .actions + .confirm, .card .row + .field-error { margin-top: 10px; }

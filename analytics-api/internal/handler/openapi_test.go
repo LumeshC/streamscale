@@ -18,6 +18,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
+	"github.com/LumeshC/streamscale/analytics-api/internal/sites"
 )
 
 type specDoc struct {
@@ -65,6 +66,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	authSvc := &auth.Service{}
 	mroutes := append((&extraction.Handler{Auth: authSvc}).Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	mroutes = append(mroutes, (&intelligence.Handler{Auth: authSvc}).Routes()...)
+	mroutes = append(mroutes, (&sites.Handler{Auth: authSvc}).Routes()...)
 	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, Now: func() time.Time { return now }, OpenAPI: api.OpenAPI,
 		MethodRoutes: mroutes})
 	var routes, specPaths []string

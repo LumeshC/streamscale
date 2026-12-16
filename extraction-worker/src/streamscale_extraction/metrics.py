@@ -77,6 +77,14 @@ class Metrics:
             ["outcome", "error_class", "error_code"],
             registry=r,
         )
+        # Pages of a website report (Phase 13). Finding broken pages is its purpose, so they are not
+        # extraction failures: the failure and retry alerts must not see them.
+        self.report_pages = Counter(
+            f"{NS}_site_report_page_attempts_total",
+            "Attempts to read a page for a website report, by outcome and error code.",
+            ["outcome", "error_code"],
+            registry=r,
+        )
         self.retries = Counter(
             f"{NS}_extraction_retries_total", "Retries scheduled, by error code.", ["error_code"], registry=r
         )
@@ -152,6 +160,9 @@ class Metrics:
             self.parse_failures.labels(bounded(connector, CONNECTORS), code).inc()
         if code in BROWSER_CODES:
             self.browser_failures.labels(code).inc()
+
+    def report_page(self, outcome: str, code: str | None) -> None:
+        self.report_pages.labels(outcome, error_code(code)).inc()
 
     def job_status(self, status: str | None) -> None:
         if status in JOB_TERMINAL:

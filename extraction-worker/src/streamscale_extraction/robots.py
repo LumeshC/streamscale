@@ -26,6 +26,7 @@ CACHE_TTL_S = 3600
 MAX_ROBOTS_BYTES = 512 * 1024
 _ALLOW_ALL = "\x00allow-all"
 MAX_CRAWL_DELAY_S = 60
+MAX_SITEMAPS = 20
 
 
 class Cache(Protocol):
@@ -176,6 +177,8 @@ class Robots:
         except ExtractionError as exc:
             if exc.code == "dns_not_found":
                 raise  # the host does not exist: the page cannot be fetched either (permanent)
+            if exc.code == "egress_rate_limited":
+                raise  # our own limit, not the website's answer: it was not even asked
             if exc.http_status is not None and 400 <= exc.http_status < 500 and exc.http_status != 429:
                 body = _ALLOW_ALL  # no robots.txt (or not readable by anyone): crawling allowed
             elif exc.code in (
@@ -196,6 +199,19 @@ class Robots:
         if delay > 0:  # first fetch for this host: start its crawl-delay window now
             self.cache.reserve(f"ss:ext:crawl:{scheme}:{host}", int(delay * 1000))
         return body
+
+    def sitemaps(self, url: str) -> list[str]:
+        """The "Sitemap:" addresses in the robots.txt of url's host, as far as it is cached (check
+        has just read it). They are not validated here."""
+        if not self.enabled:
+            return []
+        scheme, host = self._host(url)
+        rules = self.cache.get(f"ss:ext:robots:{scheme}:{host}")
+        if rules is None or rules == _ALLOW_ALL:
+            return []
+        rp = urllib.robotparser.RobotFileParser()
+        rp.parse(rules.splitlines())
+        return [s for s in (rp.site_maps() or []) if len(s) <= 2048][:MAX_SITEMAPS]
 
     def check(self, url: str) -> None:
         """Raise robots_disallowed if the URL may not be fetched by StreamScaleBot."""

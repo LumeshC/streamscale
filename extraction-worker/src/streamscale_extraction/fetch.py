@@ -7,7 +7,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import ssl
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 
@@ -23,6 +25,14 @@ for _name in ("httpx", "httpcore"):
 
 EGRESS_ERROR_HEADER = "x-streamscale-egress-error"
 _KEPT_HEADERS = ("content-type", "content-length", "last-modified", "etag", "content-language")
+# Only for website reports (Phase 13.2), which say whether a page sends them. Never cookies.
+_AUDIT_HEADERS = (
+    "strict-transport-security",
+    "content-security-policy",
+    "x-content-type-options",
+    "referrer-policy",
+    "x-robots-tag",
+)
 _PROXY_CODES = {
     403: "blocked_destination",
     429: "egress_rate_limited",
@@ -43,6 +53,8 @@ class FetchedPayload:
     redirect_chain: list[dict[str, object]] = field(default_factory=list)
     fetch_ms: int = 0
     link_header: str | None = None
+    audit_headers: dict[str, str] = field(default_factory=dict)  # shortened; only for website reports
+    tls_expires_at: int | None = None  # the server certificate's end, Unix seconds (https only)
 
     @property
     def declared_content_type(self) -> str | None:
@@ -62,6 +74,15 @@ class FetchLimits:
     max_bytes: int = 26_214_400
     allowed_ports: tuple[int, ...] = (80, 443)
     max_url_length: int = 2048
+
+
+def _certificate_end(resp: httpx.Response) -> int | None:
+    stream = resp.extensions.get("network_stream")
+    tls = stream.get_extra_info("ssl_object") if stream is not None else None
+    cert = tls.getpeercert() if tls is not None else None
+    if not cert or "notAfter" not in cert:
+        return None
+    return int(ssl.cert_time_to_seconds(cert["notAfter"]))
 
 
 def parse_retry_after(value: str | None, cap_s: float) -> float | None:
@@ -99,7 +120,15 @@ class Fetcher:
             proxy=self.proxy_url, timeout=timeout, headers=headers, follow_redirects=False, trust_env=False, http2=False
         )
 
-    def fetch(self, url: str, *, max_bytes: int | None = None, timeout_s: float | None = None) -> FetchedPayload:
+    def fetch(
+        self,
+        url: str,
+        *,
+        max_bytes: int | None = None,
+        timeout_s: float | None = None,
+        on_redirect: Callable[[str], None] | None = None,
+    ) -> FetchedPayload:
+        """on_redirect is called with each address a redirect leads to, before it is requested; it may raise."""
         lim = self.limits
         cap = max_bytes or lim.max_bytes
         deadline = time.monotonic() + (timeout_s or lim.total_timeout_s)
@@ -107,8 +136,11 @@ class Fetcher:
         current = check_url(url, lim.allowed_ports, lim.max_url_length)
         chain: list[dict[str, object]] = []
         seen = {current}
-        with self._client() as client:
-            while True:
+        while True:
+            if chain and on_redirect is not None:
+                on_redirect(current)
+            # A client per hop: on_redirect may need the website's only allowed connection itself.
+            with self._client() as client:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ExtractionError("fetch_timeout", "fetch exceeded its total time budget")
@@ -177,6 +209,8 @@ class Fetcher:
                             redirect_chain=chain,
                             fetch_ms=int((time.monotonic() - start) * 1000),
                             link_header=resp.headers.get("link"),
+                            audit_headers={k: resp.headers[k][:200] for k in _AUDIT_HEADERS if k in resp.headers},
+                            tls_expires_at=_certificate_end(resp),
                         )
                 except ExtractionError:
                     raise

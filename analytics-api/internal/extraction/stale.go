@@ -193,7 +193,7 @@ func (p *Postgres) SetRefreshOf(ctx context.Context, jobID, of string) error {
 // JobURLs returns a job's submitted URLs in order (for refresh).
 func (p *Postgres) JobURLs(ctx context.Context, owner, jobID string) (*Job, []string, error) {
 	job, err := scanJob(p.pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM extraction_jobs
-		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting'`, jobID, owner))
+		WHERE job_id = $1 AND owner = $2 AND status <> 'deleting' AND purpose = 'user'`, jobID, owner))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, ErrNotFound

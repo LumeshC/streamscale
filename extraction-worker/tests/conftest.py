@@ -238,6 +238,7 @@ def job_message(
     source_id: str | None = None,
     profile: str = "auto",
     not_before: str | None = None,
+    api_key_id: str = "k1",
 ) -> dict[str, Any]:
     sid = source_id or str(uuid.uuid4())
     from streamscale_extraction.contract import envelope
@@ -251,7 +252,7 @@ def job_message(
         "options": {"ocr": False},
         "max_attempts": max_attempts,
         "submitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "api_key_id": "k1",
+        "api_key_id": api_key_id,
     }
     if not_before:
         doc["not_before"] = not_before

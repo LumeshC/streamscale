@@ -238,6 +238,7 @@ func (p *Postgres) TouchKey(ctx context.Context, keyID string, at time.Time) err
 // DeleteUser removes an account and everything it owns (decision D3) in one transaction:
 //   - its extraction jobs are marked deleting and their sources cancelled; the Phase 8 purge
 //     then removes their rows (results, links, AI outputs) and per-job files;
+//   - its websites and their reports are deleted;
 //   - its document history (documents and versions) is deleted;
 //   - the user row is deleted; sessions and API keys cascade.
 //
@@ -271,6 +272,10 @@ func (p *Postgres) DeleteUser(ctx context.Context, userID, reason string) (*Dele
 		return nil, err
 	}
 	d.Jobs = tag.RowsAffected()
+	// Websites with their reports and page lists (Phase 13); their jobs were marked above.
+	if _, err := tx.Exec(ctx, `DELETE FROM sites WHERE owner = $1`, owner); err != nil {
+		return nil, err
+	}
 	tag, err = tx.Exec(ctx, `DELETE FROM extraction_documents WHERE owner = $1`, owner)
 	if err != nil {
 		return nil, err

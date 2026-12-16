@@ -92,6 +92,9 @@ spec:
             - {name: API_AI_EMBED_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "intelligence-worker") }}:8086"}
             {{- end }}
             - {name: EXTRACTION_FRESHNESS_S, value: {{ .Values.config.extraction.freshnessSeconds | quote }}}
+            - {name: SITE_REPORT_PAGES, value: {{ .Values.config.extraction.reportPages | quote }}}
+            - {name: SITE_REPORT_MAX_PAGES, value: {{ .Values.config.extraction.reportMaxPages | quote }}}
+            - {name: SITE_REPORT_TIMEOUT_S, value: {{ .Values.config.extraction.reportTimeoutSeconds | quote }}}
             - {name: EXTRACTION_CONFIG_VERSION, value: {{ .Values.config.extraction.configVersion | quote }}}
             - {name: EXTRACTION_STALE_JOB_S, value: {{ .Values.config.extraction.staleJobSeconds | quote }}}
             - {name: API_DLQ_RECORDER, value: "true"}

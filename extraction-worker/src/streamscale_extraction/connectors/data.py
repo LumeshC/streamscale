@@ -151,6 +151,10 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if tag.startswith("{") else tag
 
 
+def _is_http(url: str) -> bool:
+    return url.startswith(("http://", "https://")) and len(url) <= 2048
+
+
 class XmlConnector:
     """XML via defusedxml: no DTDs, no entity expansion, no external access."""
 
@@ -210,6 +214,11 @@ class XmlConnector:
             for item in feed["items"][: ctx.limits.max_links]:
                 if item.get("link"):
                     out.links.append(Link(item["link"], item.get("title"), None, "anchor"))
+        if root_name in ("urlset", "sitemapindex"):  # sitemaps.org: one <loc> per entry
+            locs = [(ch.text or "").strip() for e in root for ch in e if _local(ch.tag) == "loc"]
+            if len(locs) > ctx.limits.max_links:
+                out.warn("links_capped", f"more than {ctx.limits.max_links} links; extra links dropped")
+            out.links.extend(Link(u, None, None, "anchor") for u in locs[: ctx.limits.max_links] if _is_http(u))
         out.structured_data = sd
         _inline_or_artifact(out, "document", document, ctx)
         text = "\n".join(texts)

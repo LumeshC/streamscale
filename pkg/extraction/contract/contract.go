@@ -32,6 +32,11 @@ const (
 	TopicDLQ            = "extraction.dlq"
 )
 
+// SiteReportCredential is the api_key_id of jobs created by a website report (Phase 13). Their failed
+// pages are findings, not extraction failures: no dead letters, separate metrics. No API key can have
+// an ID with a colon. Must equal SITE_REPORT_CREDENTIAL in the worker's contract.py.
+const SiteReportCredential = "internal:site-report"
+
 // Message types.
 const (
 	TypeJob              = "extraction.job"

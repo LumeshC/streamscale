@@ -243,6 +243,9 @@ services:
       API_AI_EMBED_URL: http://intelligence-worker:8086 # Phase 9 semantic search (query embeddings)
       # Phase 10: reuse window and identity; 10.2 retention (0 = keep) and cleanup of unreferenced files.
       EXTRACTION_FRESHNESS_S: ${EXTRACTION_FRESHNESS_S:-3600}
+      SITE_REPORT_PAGES: ${SITE_REPORT_PAGES:-100}
+      SITE_REPORT_MAX_PAGES: ${SITE_REPORT_MAX_PAGES:-500}
+      SITE_REPORT_TIMEOUT_S: ${SITE_REPORT_TIMEOUT_S:-3600}
       EXTRACTION_CONFIG_VERSION: ${EXTRACTION_CONFIG_VERSION:-extraction-config/1}
       RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-0}
       RETENTION_RESULTS_DAYS: ${RETENTION_RESULTS_DAYS:-0}

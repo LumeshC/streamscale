@@ -43,6 +43,7 @@ class ExtractContext:
     fetch_page: Callable[[str], FetchedPayload] | None = None
     archive_limits: ArchiveLimits = field(default_factory=lambda: _archive_limits())
     ocr_enabled: bool = False
+    audit: bool = False  # collect facts for a website report (audit.py)
 
     def remaining(self) -> float:
         return self.deadline - time.monotonic()

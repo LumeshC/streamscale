@@ -45,6 +45,14 @@ export class ApiError extends Error {
         return "There are no failed sources to retry.";
       case "retry_limit":
         return "The failed sources already used the maximum number of attempts.";
+      case "site_exists":
+        return "This website is already in your list.";
+      case "site_limit":
+        return "You have reached the maximum number of websites. Delete one first.";
+      case "report_running":
+        return "A report for this website is still running.";
+      case "report_limit":
+        return "Too many of your reports are running. Wait until one has finished.";
       case "idempotency_conflict":
         return "This request conflicts with an earlier one.";
       default:

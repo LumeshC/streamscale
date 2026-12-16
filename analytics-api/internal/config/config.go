@@ -98,6 +98,12 @@ type Extraction struct {
 	Freshness     time.Duration
 	ConfigVersion string
 
+	// Phase 13: website reports.
+	ReportPages    int
+	ReportMaxPages int
+	ReportTimeout  time.Duration
+	ReportInterval time.Duration
+
 	// Phase 10.2: retention (0 = keep, decision D2) and cleanup of unreferenced objects.
 	RetentionRawDays     int
 	RetentionResultsDays int
@@ -176,6 +182,11 @@ func Load() (Config, error) {
 		Freshness:      time.Duration(envcfg.Int("EXTRACTION_FRESHNESS_S", 3600)) * time.Second,
 		ConfigVersion:  envcfg.String("EXTRACTION_CONFIG_VERSION", "extraction-config/1"),
 
+		ReportPages:    envcfg.Int("SITE_REPORT_PAGES", 100),
+		ReportMaxPages: envcfg.Int("SITE_REPORT_MAX_PAGES", 500),
+		ReportTimeout:  time.Duration(envcfg.Int("SITE_REPORT_TIMEOUT_S", 3600)) * time.Second,
+		ReportInterval: ms("SITE_REPORT_INTERVAL_MS", 2*time.Second),
+
 		RetentionRawDays:     envcfg.Int("RETENTION_RAW_DAYS", 0),
 		RetentionResultsDays: envcfg.Int("RETENTION_RESULTS_DAYS", 0),
 		RetentionVersions:    envcfg.Int("RETENTION_VERSIONS_KEEP", 0),
@@ -240,6 +251,14 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("EXTRACTION_MAX_ATTEMPTS must be 1..10")
 	case e.Freshness < 0 || e.Freshness > 30*24*time.Hour:
 		return fmt.Errorf("EXTRACTION_FRESHNESS_S must be 0..2592000 (0 = always fetch)")
+	case e.ReportMaxPages < 1 || e.ReportMaxPages > 1000:
+		return fmt.Errorf("SITE_REPORT_MAX_PAGES must be 1..1000")
+	case e.ReportPages < 1 || e.ReportPages > e.ReportMaxPages:
+		return fmt.Errorf("SITE_REPORT_PAGES must be 1..SITE_REPORT_MAX_PAGES")
+	case e.ReportTimeout < time.Minute || e.ReportTimeout > 24*time.Hour:
+		return fmt.Errorf("SITE_REPORT_TIMEOUT_S must be 60..86400")
+	case e.ReportInterval < 100*time.Millisecond || e.ReportInterval > time.Minute:
+		return fmt.Errorf("SITE_REPORT_INTERVAL_MS must be 100..60000")
 	case e.RetentionRawDays < 0 || e.RetentionResultsDays < 0 || e.RetentionVersions < 0:
 		return fmt.Errorf("RETENTION_RAW_DAYS, RETENTION_RESULTS_DAYS and RETENTION_VERSIONS_KEEP must be >= 0 (0 = keep)")
 	case e.CleanupInterval < time.Minute || e.CleanupInterval > 7*24*time.Hour:

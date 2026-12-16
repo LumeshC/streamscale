@@ -137,32 +137,7 @@ func (s *Service) Submit(ctx context.Context, owner, credential, requestID strin
 	}
 
 	if s.Publisher != nil {
-		// Only sources that need a fetch are dispatched; reused ones are done and joined
-		// ones finish with the extraction they joined.
-		var msgs []Outgoing
-		var ids []string
-		for _, src := range sources {
-			if src.Status == contract.SourcePendingDispatch {
-				msgs = append(msgs, s.jobMessage(job, src, 1, nil, nil))
-				ids = append(ids, src.ID)
-			}
-		}
-		if len(msgs) > 0 {
-			if err := s.Publisher.Publish(ctx, msgs); err != nil {
-				s.Log.Warn("extraction dispatch failed; sweeper will retry", "job_id", job.ID,
-					"sources", len(msgs), "err", err)
-			} else if err := s.Store.MarkDispatched(ctx, ids, s.now()); err != nil {
-				// Messages are out; marking failed. The worker accepts
-				// pending_dispatch sources, so this only delays status display.
-				s.Log.Warn("mark dispatched failed", "job_id", job.ID, "err", err)
-			} else {
-				for i := range sources {
-					if sources[i].Status == contract.SourcePendingDispatch {
-						sources[i].Status = contract.SourceQueued
-					}
-				}
-			}
-		}
+		s.Dispatch(ctx, job, sources)
 		s.requestAIForReused(ctx, job, sources)
 	}
 	// Reused and joined sources were completed or linked in the database: return what is
@@ -173,6 +148,41 @@ func (s *Service) Submit(ctx context.Context, owner, credential, requestID strin
 		}
 	}
 	return &SubmitResult{Job: &job, Sources: sources}, nil
+}
+
+// Dispatch publishes the first attempt of a committed job's sources and marks them queued (also in
+// sources). A failure is only logged: they stay pending_dispatch and the sweeper dispatches them.
+// Sources that reuse a result or wait for another extraction are left out.
+func (s *Service) Dispatch(ctx context.Context, job Job, sources []Source) {
+	if s.Publisher == nil {
+		return
+	}
+	var msgs []Outgoing
+	var ids []string
+	for _, src := range sources {
+		if src.Status == contract.SourcePendingDispatch {
+			msgs = append(msgs, s.jobMessage(job, src, 1, nil, nil))
+			ids = append(ids, src.ID)
+		}
+	}
+	if len(msgs) == 0 {
+		return
+	}
+	if err := s.Publisher.Publish(ctx, msgs); err != nil {
+		s.Log.Warn("extraction dispatch failed; sweeper will retry", "job_id", job.ID, "sources", len(msgs), "err", err)
+		return
+	}
+	if err := s.Store.MarkDispatched(ctx, ids, s.now()); err != nil {
+		// Messages are out; marking failed. The worker accepts pending_dispatch sources, so this
+		// only delays status display.
+		s.Log.Warn("mark dispatched failed", "job_id", job.ID, "err", err)
+		return
+	}
+	for i := range sources {
+		if sources[i].Status == contract.SourcePendingDispatch {
+			sources[i].Status = contract.SourceQueued
+		}
+	}
 }
 
 // requestAIForSwept asks for AI features on followers the sweeper completed (their leader's
@@ -300,9 +310,12 @@ func (s *Service) leaseMessages(ps PendingSource, d LeaseDecision, jobStatus str
 		JobStatus:   jobStatus,
 	}
 	jm := s.jobPayload(job, ps.Source, n, nil, nil)
+	out = append(out, Outgoing{Topic: s.Settings.Topics.Processed, Key: ps.ID, Value: mustMarshal(proc),
+		Headers: headers(contract.TypeSourceProcessed, job.RequestID)})
+	if job.APIKeyID == contract.SiteReportCredential {
+		return out // the report shows the page as failed; there is nothing to replay
+	}
 	out = append(out,
-		Outgoing{Topic: s.Settings.Topics.Processed, Key: ps.ID, Value: mustMarshal(proc),
-			Headers: headers(contract.TypeSourceProcessed, job.RequestID)},
 		Outgoing{Topic: s.Settings.Topics.DLQ, Key: ps.ID, Value: mustMarshal(jm), Headers: map[string]string{
 			"dlq.reason": "retries_exhausted", "dlq.kind": contract.ClassTransient,
 			"dlq.failure_class": contract.ClassTransient, "dlq.original_topic": s.Settings.Topics.job(contract.IsDocument(ps.NormalizedURL, job.Options), false),

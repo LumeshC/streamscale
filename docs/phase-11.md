@@ -69,6 +69,10 @@ Events per second: `rate(streamscale_events_processed_total[1m])`.
 | `streamscale_worker_messages_total` | worker | `topic`, `outcome` (`processed`, `delayed`, `infra_error`) |
 | `streamscale_worker_busy` | worker | — |
 | `streamscale_extraction_attempts_total` | worker | `outcome`, `error_class`, `error_code` |
+| `streamscale_site_reports_started_total`, `_site_reports_ended_total` | API | `reason` (`all_pages_read`, `page_limit`, `time_limit`, `cancelled`, `start_page_failed`); reports deleted with their website or account are not counted as ended |
+| `streamscale_site_report_steps_total` | API | `outcome` (`ok`, `error`) |
+| `streamscale_site_report_duration_seconds` | API | none; from the start to the end of a report, without cancelled ones |
+| `streamscale_site_report_page_attempts_total` | worker | `outcome`, `error_code` (pages of website reports; not part of the extraction metrics, so a customer's broken links raise no alert) |
 | `streamscale_extraction_retries_total` | worker | `error_code` |
 | `streamscale_extraction_duration_seconds` | worker | `connector`, `stage` (`fetch`, `parse`, `render`, `persist`) |
 | `streamscale_extraction_bytes_fetched` | worker | `source_type` |
@@ -196,6 +200,7 @@ Rules: `infrastructure/monitoring/prometheus/alerts.yml`; unit tests (firing and
 | DeadLettersGrowing | new dead letters in the last hour and some are open | — | warning |
 | BrowserFailuresHigh | > 20 % of renders fail (at least 10) | 15 m | warning |
 | ApiErrorRateHigh | > 5 % of API requests are 5xx (at least 50) | 10 m | warning |
+| SiteReportsFailing | steps of website reports keep failing (more than 0.05 per second) | 10 m | warning |
 | DatabaseConnectionsExhausted | server connections > 85 % of `max_connections` | 5 m | critical |
 | DatabasePoolSaturated | a service pool is full and requests wait for a connection | 5 m | warning |
 | RedisDown | Redis does not answer the exporter | 2 m | warning |
@@ -270,6 +275,12 @@ the cause, then replay or discard.
 ### browserfailureshigh
 Renderer outcomes and browser restarts (dashboards 3 and 5); renderer logs. Many
 `render_timeout` = slow sites or the 1 GB memory limit.
+
+### sitereportsfailing
+The API moves running website reports on every 2 s and has failed to for 10 minutes.
+`docker logs docker-analytics-api-1 2>&1 | grep 'site report'` names the report and the cause; usually
+PostgreSQL is unavailable or a migration is missing (`relation "site_reports" does not exist`). Nothing
+is lost: a step is one transaction and is repeated. A stuck report ends at its time limit (1 h).
 
 ### apierrorratehigh
 HTTP errors by route (dashboard 8); API logs by `request_id`. Usually the database

@@ -347,3 +347,23 @@ tests:
               summary: "Analytics windows are not being computed"
               description: "Historical charts stop advancing; the windows are caught up once a run succeeds."
               runbook: "docs/phase-11.md#analyticswindowsfailing"
+
+  - name: website reports stuck
+    interval: 1m
+    input_series:
+      - series: 'streamscale_site_report_steps_total{job="analytics-api", outcome="error"}'
+        values: "0x10 1 1x9 30+30x30"
+      - series: 'streamscale_site_report_steps_total{job="analytics-api", outcome="ok"}'
+        values: "0+30x50"
+    alert_rule_test:
+      - eval_time: 18m # one failed step
+        alertname: SiteReportsFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SiteReportsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Website reports are not making progress"
+              description: "Their steps have kept failing for 10 minutes; a report that is stuck ends at its time limit with what it has read."
+              runbook: "docs/phase-11.md#sitereportsfailing"

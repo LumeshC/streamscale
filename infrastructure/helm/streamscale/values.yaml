@@ -36,6 +36,10 @@ config:
   eventsRetentionDays: 0
   extraction:
     freshnessSeconds: 3600
+    # Website reports (Phase 13): pages per report, the most a request may ask for, time limit.
+    reportPages: 100
+    reportMaxPages: 500
+    reportTimeoutSeconds: 3600
     configVersion: extraction-config/1
     staleJobSeconds: 3600
     maxAttempts: 3
