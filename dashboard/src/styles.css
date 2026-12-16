@@ -223,7 +223,6 @@ select {
   font-size: 13px;
 }
 .btn:hover { background: var(--wash); }
-.btn:disabled { opacity: 0.55; cursor: default; }
 .btn-ghost { border-color: transparent; background: transparent; }
 
 .select {
@@ -599,10 +598,14 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
   margin-bottom: 12px;
 }
 .btn { color: var(--ink-1); text-decoration: none; }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; padding: 7px 14px; }
 .btn-danger { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
 .btn-danger-outline { color: var(--critical-text); border-color: var(--critical); }
+/* .btn:hover would take the background away and leave white text on grey. */
+.btn-primary:hover { background: color-mix(in srgb, var(--series-1) 85%, #000); }
+.btn-danger:hover { background: color-mix(in srgb, var(--critical) 85%, #000); }
+/* Every kind of button looks the same when it cannot be used, and stays readable. */
+.btn:disabled, .btn:disabled:hover { background: var(--wash); border-color: var(--border); color: var(--ink-3); cursor: not-allowed; }
 .load-more { margin-top: 12px; }
 .filters { margin-bottom: 12px; }
 .filters input[type="date"] { padding: 5px 8px; font-size: 13px; }
