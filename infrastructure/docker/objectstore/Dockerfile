@@ -1,7 +1,7 @@
 # versitygw (S3-compatible object store): the released source, compiled again with a Go version and an x/net
 # that have the latest security fixes, plus Alpine's security updates. Once a newer release is built with
 # fixed versions, the build stage can go. Change VERSION together with the image below.
-FROM golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS build
+FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 ARG VERSION=v1.12.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
