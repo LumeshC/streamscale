@@ -92,3 +92,20 @@ def page_facts(doc: Any, base: str, final_url: str) -> dict[str, Any]:
     out["insecure_content"] = len(insecure)
     out["insecure_examples"] = list(insecure)[:MAX_EXAMPLES]
     return out
+
+
+def share_facts(og: dict[str, str], doc: Any) -> dict[str, Any]:
+    """How the page introduces itself when somebody shares its address (Open Graph, else Twitter's tags)."""
+    tw = {
+        (m.get("name") or m.get("property") or "").lower(): m.get("content")
+        for m in doc.iter("meta")
+        if (m.get("name") or m.get("property") or "").lower().startswith("twitter:")
+    }
+    return {
+        "title": _text(og.get("title") or tw.get("twitter:title")),
+        "description": _text(og.get("description") or tw.get("twitter:description")),
+        "image": any(
+            (v or "").strip()
+            for v in (og.get("image"), og.get("image:url"), og.get("image:secure_url"), tw.get("twitter:image"))
+        ),
+    }

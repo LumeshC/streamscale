@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from . import RENDERER_VERSION, tracing
 from .browser import Pool
 from .config import Config
+from .measure import Measurer
 from .metrics import Metrics
 from .server import serve
 
@@ -39,7 +40,9 @@ def main() -> None:
     tracing.setup("extraction-renderer")  # Phase 11.3
     pool = Pool(cfg, metrics)
     pool.start()
-    srv = serve(pool, cfg, metrics)
+    measurer = Measurer(cfg)
+    measurer.start()
+    srv = serve(pool, cfg, metrics, measurer)
     log.info(
         "renderer listening",
         extra={

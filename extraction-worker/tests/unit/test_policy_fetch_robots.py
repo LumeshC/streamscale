@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import ssl
 import time
 import uuid
 
@@ -10,7 +11,7 @@ import pytest
 
 from streamscale_extraction import contract
 from streamscale_extraction.errors import ExtractionError, class_of, code_for_http_status, known_codes
-from streamscale_extraction.fetch import _proxy_error, parse_retry_after
+from streamscale_extraction.fetch import _proxy_error, _tls_error, parse_retry_after
 from streamscale_extraction.log import redact_url, sanitize
 from streamscale_extraction.robots import MemoryCache, RedisCache, Robots
 from streamscale_extraction.urlpolicy import check_url, is_blocked_ip
@@ -136,6 +137,43 @@ def test_redirect_hops_are_revalidated(site: Site, location: str, code: str) -> 
         site.fetcher().fetch("https://a.example/r")
     assert ei.value.code == code
     assert len(site.hits) == 1  # the blocked hop was never requested
+
+
+def _connect_error(cause: BaseException) -> httpx.ConnectError:
+    """As httpx reports it: the cause is two steps away."""
+    low, err = OSError("httpcore"), httpx.ConnectError("failed")
+    low.__cause__, err.__cause__ = cause, low
+    return err
+
+
+@pytest.mark.parametrize(
+    "verify_code,code", [(10, "certificate_expired"), (62, "certificate_wrong_host"), (20, "certificate_unknown")]
+)
+def test_broken_certificates_are_named(verify_code: int, code: str) -> None:
+    cause = ssl.SSLCertVerificationError(1, "certificate verify failed")
+    cause.verify_code = verify_code
+    err = _tls_error(_connect_error(cause))
+    assert err is not None and err.code == code and not err.retryable
+
+
+def test_failed_handshake_is_named() -> None:
+    err = _tls_error(_connect_error(ssl.SSLError(1, "wrong version number")))
+    assert err is not None and err.code == "tls_failed" and not err.retryable
+
+
+def test_other_connection_errors_are_not_about_the_certificate() -> None:
+    for e in (ConnectionResetError(), ssl.SSLEOFError(8, "closed"), TimeoutError()):
+        assert _tls_error(_connect_error(e)) is None
+
+
+def test_robots_names_a_broken_certificate() -> None:
+    class Broken:
+        def fetch(self, url: str, **_: object) -> None:
+            raise ExtractionError("certificate_expired", "expired")
+
+    with pytest.raises(ExtractionError) as ei:
+        Robots(Broken(), MemoryCache()).check("https://a.example/")  # type: ignore[arg-type]
+    assert ei.value.code == "certificate_expired" and not ei.value.retryable
 
 
 def test_redirects_can_be_refused_before_they_are_requested(site: Site) -> None:

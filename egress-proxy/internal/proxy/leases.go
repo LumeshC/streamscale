@@ -42,6 +42,7 @@ return 1
 type RedisSlots struct {
 	Client  redis.UniversalClient
 	Log     *slog.Logger
+	Scope   string        // keeps the slots of another entrance apart
 	TTL     time.Duration // lifetime of a slot without renewal (default 30 s)
 	Timeout time.Duration // per Redis call (default 200 ms)
 
@@ -69,7 +70,7 @@ func (s *RedisSlots) call(ctx context.Context, f func(context.Context) error) er
 func (s *RedisSlots) try(ctx context.Context, domain string, limit int) (release func(), ok bool, err error) {
 	var id [12]byte
 	_, _ = rand.Read(id[:])
-	key, member, ttl := "ss:ext:conn:"+domain, hex.EncodeToString(id[:]), s.ttl()
+	key, member, ttl := "ss:ext:conn:"+s.Scope+domain, hex.EncodeToString(id[:]), s.ttl()
 	var got int
 	err = s.call(ctx, func(c context.Context) (e error) {
 		got, e = acquireScript.Run(c, s.Client, []string{key}, limit, member, ttl.Milliseconds()).Int()

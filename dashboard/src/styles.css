@@ -565,6 +565,7 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .field label, .field > span { color: var(--ink-2); font-weight: 500; }
 .field.inline { flex: 0 1 auto; }
+.expected-text { margin-bottom: 16px; }
 .field input, .field textarea, .search-form input {
   border: 1px solid var(--border);
   background: var(--surface-raised);
@@ -735,6 +736,16 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .check-group + .check-group { margin-top: 18px; }
 .finding-text { color: var(--ink-2); }
 .finding-from { color: var(--ink-3); font-size: 12.5px; }
+.previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.previews figure { margin: 0; min-width: 0; }
+.preview { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-wrap: anywhere; }
+.preview-image {
+  display: grid; place-items: center; height: 90px; margin-bottom: 10px; border-radius: 6px;
+  background: var(--wash); color: var(--ink-2); font-size: 12.5px;
+}
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 0; font-size: 13.5px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 .card .actions + .confirm, .card .row + .field-error { margin-top: 10px; }
 
 /* ---- Phase 14: visitors ---- */
@@ -751,3 +762,23 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .card.fill { height: 100%; }
 .values { max-height: 420px; overflow-y: auto; padding: 2px 4px; }
 .values .barlist { grid-template-columns: minmax(84px, 1.4fr) minmax(40px, 1fr) auto; }
+
+/* ---- Phase 15.2: reliability ---- */
+.uptime-strip { display: flex; align-items: flex-end; gap: 2px; height: 56px; margin-top: 16px; border-bottom: 1px solid var(--axis); }
+.uptime-strip > span { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+.uptime-strip > span:hover { background: var(--wash); }
+.uptime-strip i, .strip-legend i { display: block; border-radius: 2px 2px 0 0; }
+.uptime-strip i { width: 100%; }
+.slot-up { height: 60%; background: var(--good); }
+.slot-down { height: 100%; background: var(--critical); }
+.slot-unknown { height: 30%; background: repeating-linear-gradient(45deg, var(--ink-3) 0 2px, transparent 2px 5px); }
+.slot-none { height: 0; }
+.strip-axis { display: flex; justify-content: space-between; color: var(--ink-3); font-size: 12px; margin-top: 4px; }
+.strip-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--ink-2); font-size: 12.5px; }
+.strip-legend li { display: inline-flex; align-items: flex-end; gap: 6px; }
+.strip-legend span { display: flex; align-items: flex-end; width: 8px; height: 14px; border-bottom: 1px solid var(--axis); }
+.strip-legend i { width: 100%; }
+.week-changes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+@media (forced-colors: active) {
+  .slot-up, .slot-down { forced-color-adjust: none; }
+}

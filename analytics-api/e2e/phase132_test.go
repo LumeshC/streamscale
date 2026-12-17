@@ -42,11 +42,11 @@ func siteCertificates(t *testing.T) (ca testcontainers.ContainerFile, certs []te
 	file := func(path string, b []byte) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{Reader: bytes.NewReader(b), ContainerFilePath: path, FileMode: 0o644}
 	}
-	for host, days := range map[string]int{"faults.test": 10, "good.test": 365} {
+	for host, days := range map[string]int{"faults.test": 10, "good.test": 365, "expired.test": -2} {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		must(err)
-		leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(days)), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
-			NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(0, 0, days), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(days + 10)), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
+			NotBefore: now.AddDate(0, 0, -30), NotAfter: now.AddDate(0, 0, days), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		der, err := x509.CreateCertificate(rand.Reader, leaf, root, &key.PublicKey, caKey)
 		must(err)
 		keyDER, err := x509.MarshalECPrivateKey(key)
@@ -112,7 +112,9 @@ func phase132Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			"robots_blocked": {"/blocked"}, "sitemap_missing": {""}, "image_alt_missing": {"/"}, "language_missing": {"/"},
 			"viewport_missing": {"/"}, "no_https": {"http://faults.test/plain"}, "http_not_redirected": {""}, "insecure_content": {"/"},
 			"certificate_expiring": {""}, "hsts_missing": read[:len(read)-1], "csp_missing": read, "nosniff_missing": read,
-			"referrer_policy_missing": read,
+			"referrer_policy_missing": read, "contact_missing": {""}, "privacy_missing": {""},
+			"text_thin":           {"/", "/chain3", "/dup1", "/dup2", "/long", "/two-headings", "http://faults.test/plain"},
+			"share_image_missing": {"/", "/chain3", "/dup1", "/dup2", "/long", "/canonical", "/two-headings", "http://faults.test/plain"},
 		}
 		for check, urls := range want {
 			if len(got[check]) != len(urls) {

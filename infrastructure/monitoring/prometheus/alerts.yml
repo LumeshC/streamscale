@@ -153,6 +153,16 @@ groups:
           description: "Their steps have kept failing for 10 minutes; a report that is stuck ends at its time limit with what it has read."
           runbook: "docs/phase-11.md#sitereportsfailing"
 
+      # Phase 15.2: regular checks of websites.
+      - alert: SiteChecksStopped
+        expr: max(streamscale_site_checks_overdue) > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Watched websites are not being checked"
+          description: "Their checks are more than three intervals late; the time without checks stays a gap in their uptime."
+          runbook: "docs/phase-11.md#sitechecksstopped"
+
       # Phase 14: visits of websites.
       - alert: VisitsLost
         expr: sum(increase(streamscale_collector_visits_lost_total[15m])) + sum(increase(streamscale_collector_requests_total{outcome="queue_full"}[15m])) > 0

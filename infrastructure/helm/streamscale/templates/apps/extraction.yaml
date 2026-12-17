@@ -28,11 +28,12 @@ spec:
           image: {{ include "ss.image" (dict "root" . "name" "egress-proxy") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
-          ports: [{name: proxy, containerPort: 3128}, {name: http, containerPort: 8083}]
+          ports: [{name: proxy, containerPort: 3128}, {name: visit, containerPort: 3129}, {name: http, containerPort: 8083}]
           env:
             {{- include "ss.env.common" . | nindent 12 }}
             {{- include "ss.env.redis" . | nindent 12 }}
             - {name: EGRESS_LISTEN_ADDR, value: ":3128"}
+            - {name: EGRESS_VISIT_LISTEN_ADDR, value: ":3129"}
             - {name: EGRESS_HEALTH_ADDR, value: ":8083"}
             - {name: EGRESS_DOMAIN_RPS, value: {{ .Values.config.egress.domainRps | quote }}}
             - {name: EGRESS_DOMAIN_BURST, value: {{ .Values.config.egress.domainBurst | quote }}}
@@ -87,6 +88,7 @@ spec:
           env:
             {{- include "ss.env.common" . | nindent 12 }}
             - {name: EGRESS_PROXY_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "egress-proxy") }}:3128"}
+            - {name: EGRESS_VISIT_PROXY_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "egress-proxy") }}:3129"}
             - {name: RENDER_MAX_CONCURRENCY, value: {{ $w.extractionRenderer.maxConcurrency | quote }}}
             - {name: RENDER_TIMEOUT_MS, value: {{ $w.extractionRenderer.timeoutMs | quote }}}
           {{- include "ss.probes" (dict "port" "http" "live" "/healthz" "ready" "/readyz") | nindent 10 }}

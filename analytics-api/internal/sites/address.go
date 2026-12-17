@@ -17,7 +17,8 @@ const (
 	kindPage    = "page"
 	kindFile    = "file" // linked, but not a page (by its extension, or by what came back)
 	kindSitemap = "sitemap"
-	kindProbe   = "probe" // asks whether http:// leads to https://
+	kindProbe   = "probe"   // asks whether http:// leads to https://
+	kindBrowser = "browser" // opens a page that was read in a browser and measures it (Phase 15.1)
 )
 
 // fileExt are extensions that are never pages. Such links are listed, not read.

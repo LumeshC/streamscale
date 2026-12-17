@@ -239,7 +239,7 @@ describe("website page", () => {
     renderAt(`/websites/${SITE}`);
     expect(await screen.findByText(/\(HTTP 403\), so nothing was checked/)).toBeInTheDocument();
     expect(screen.queryByText("Nothing found.")).toBeNull();
-    expect(screen.getAllByText("Not checked.")).toHaveLength(5);
+    expect(screen.getAllByText("Not checked.")).toHaveLength(7);
     expect(screen.queryByText("Problems")).toBeNull(); // not "0 problems"
   });
 

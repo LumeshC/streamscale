@@ -72,6 +72,8 @@ Events per second: `rate(streamscale_events_processed_total[1m])`.
 | `streamscale_site_reports_started_total`, `_site_reports_ended_total` | API | `reason` (`all_pages_read`, `page_limit`, `time_limit`, `cancelled`, `start_page_failed`); reports deleted with their website or account are not counted as ended |
 | `streamscale_site_report_steps_total` | API | `outcome` (`ok`, `error`) |
 | `streamscale_site_report_duration_seconds` | API | none; from the start to the end of a report, without cancelled ones |
+| `streamscale_site_checks_total` | API | `result` (`up`, `down`, `unknown`) |
+| `streamscale_site_check_errors_total`, `streamscale_site_checks_overdue` (gauge) | API | — |
 | `streamscale_site_report_page_attempts_total` | worker | `outcome`, `error_code` (pages of website reports; not part of the extraction metrics, so a customer's broken links raise no alert) |
 | `streamscale_extraction_retries_total` | worker | `error_code` |
 | `streamscale_extraction_duration_seconds` | worker | `connector`, `stage` (`fetch`, `parse`, `render`, `persist`) |
@@ -288,6 +290,12 @@ The API moves running website reports on every 2 s and has failed to for 10 minu
 `docker logs docker-analytics-api-1 2>&1 | grep 'site report'` names the report and the cause; usually
 PostgreSQL is unavailable or a migration is missing (`relation "site_reports" does not exist`). Nothing
 is lost: a step is one transaction and is repeated. A stuck report ends at its time limit (1 h).
+
+### sitechecksstopped
+The API looks for due website checks every 5 seconds and has not started some for 15 minutes.
+`docker logs docker-analytics-api-1 2>&1 | grep 'website checks'` names the step that fails; usually PostgreSQL is unavailable.
+Without an error, all 16 places may be taken by websites that do not answer; the check interval (`SITE_CHECK_INTERVAL_S`) is then
+too short for their number.
 
 ### visitslost
 Kafka did not take visits for a minute, or more than 20,000 were waiting in one collector. Check Kafka first

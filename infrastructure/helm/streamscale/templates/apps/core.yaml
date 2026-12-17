@@ -44,6 +44,7 @@ spec:
             - {name: ANALYTICS_ALLOWED_LATENESS_MS, value: "30000"}
             - {name: EVENTS_RETENTION_DAYS, value: {{ .Values.config.eventsRetentionDays | quote }}}
             - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
+            - {name: SITE_VISITS_PER_DAY, value: {{ int64 .Values.config.siteVisitsPerDay | quote }}}
             - {name: SITE_TOTALS_RETENTION_MONTHS, value: {{ .Values.config.siteTotalsRetentionMonths | quote }}}
             - {name: REDIS_POOL_SIZE, value: "20"}
             - {name: REDIS_OP_TIMEOUT_MS, value: "300"}
@@ -98,6 +99,10 @@ spec:
             - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
             - {name: SITE_REPORT_PAGES, value: {{ .Values.config.extraction.reportPages | quote }}}
             - {name: SITE_REPORT_MAX_PAGES, value: {{ .Values.config.extraction.reportMaxPages | quote }}}
+            - {name: SITE_REPORT_MEASURED_PAGES, value: {{ .Values.config.extraction.reportMeasuredPages | quote }}}
+            - {name: EGRESS_VISIT_PROXY_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "egress-proxy") }}:3129"}
+            - {name: SITE_CHECK_INTERVAL_S, value: {{ .Values.config.extraction.checkIntervalSeconds | quote }}}
+            - {name: SITE_CHECK_REFERENCE_URLS, value: {{ join "," .Values.config.extraction.checkReferenceUrls | quote }}}
             - {name: SITE_REPORT_TIMEOUT_S, value: {{ .Values.config.extraction.reportTimeoutSeconds | quote }}}
             - {name: EXTRACTION_CONFIG_VERSION, value: {{ .Values.config.extraction.configVersion | quote }}}
             - {name: EXTRACTION_STALE_JOB_S, value: {{ .Values.config.extraction.staleJobSeconds | quote }}}

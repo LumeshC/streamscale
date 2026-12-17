@@ -64,6 +64,9 @@ jobs:
       - if: matrix.service == 'extraction-worker'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
       - run: pip install -r requirements-dev.txt
+      # The load time tests open a real browser, in the version that belongs to the pinned Playwright.
+      - if: matrix.service == 'extraction-renderer'
+        run: playwright install --with-deps --only-shell chromium
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy

@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import { type Site, sitesApi } from "../api/sites";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
+import { MonitorBadge, monitorLabel } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
@@ -16,7 +17,10 @@ export function WebsitesPage() {
   const state = useResource(
     (signal) => sitesApi.list(signal),
     "sites",
-    (d) => (d?.data.some((s) => s.latest_report?.status === "running") ? 5000 : null),
+    (d) => {
+      if (d?.data.some((s) => s.latest_report?.status === "running" || s.monitoring?.state === "starting")) return 5000;
+      return d?.data.some((s) => s.monitoring?.enabled) ? 60_000 : null;
+    },
   );
   const sites = state.data?.data ?? [];
   return (
@@ -65,6 +69,15 @@ export function WebsitesPage() {
                   header: "Latest report",
                   render: (s) =>
                     s.latest_report ? <ReportStatusBadge report={s.latest_report} /> : <span className="muted">none yet</span>,
+                },
+                {
+                  key: "reliability",
+                  header: "Reachable",
+                  render: (s) => (
+                    <Link to={`/websites/${s.site_id}/reliability`} aria-label={`Reliability of ${s.name}: ${monitorLabel(s.monitoring)}`}>
+                      {s.monitoring?.enabled ? <MonitorBadge monitoring={s.monitoring} /> : "Set up"}
+                    </Link>
+                  ),
                 },
                 {
                   key: "visitors",

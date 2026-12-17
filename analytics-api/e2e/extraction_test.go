@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +83,9 @@ type xenv struct {
 	pub         extraction.Publisher
 	build       func(dockerfile, target string) testcontainers.FromDockerfile
 	public      string // network of the fixture websites
+	runReports  func(measured int)
+	siteStore   *sites.Postgres
+	visitProxy  string // the egress proxy's entrance for visits, from the test process
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -265,7 +269,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	px, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("egress-proxy/Dockerfile", ""),
-			ExposedPorts:   []string{"8083/tcp"},
+			ExposedPorts:   []string{"8083/tcp", "3129/tcp"},
 			Env:            pxEnv,
 			Networks:       []string{pub.Name, egress.Name},
 			NetworkAliases: map[string][]string{pub.Name: {"egress-proxy"}, egress.Name: {"egress-proxy"}},
@@ -283,7 +287,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pids := int64(256)
+	pids := int64(512)
 	rd, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("extraction-renderer/Dockerfile", "runtime"),
@@ -423,10 +427,22 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	if productionLimits {
 		runners, interval = 1, 2*time.Second
 	}
-	for range runners {
-		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: netguard.DefaultPolicy(), Interval: interval,
-			Log: log}).Run(sweepCtx)
+	// runReports replaces the runners. measured: pages per report that are opened in a browser (Phase 15.1).
+	// None by default: the tests of Phase 13 count how often each page is fetched.
+	stopReports := func() {}
+	runReports := func(measured int) {
+		stopReports()
+		runCtx, stop := context.WithCancel(sweepCtx)
+		var wg sync.WaitGroup
+		for range runners {
+			wg.Go(func() {
+				(&sites.Runner{Store: siteStore, Dispatch: svc, Policy: netguard.DefaultPolicy(), Interval: interval,
+					Measured: measured, Log: log}).Run(runCtx)
+			})
+		}
+		stopReports = func() { stop(); wg.Wait() }
 	}
+	runReports(0)
 	authSvc := &auth.Service{Store: auth.NewPostgres(rw), Env: envKeys, Log: log,
 		Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
 		Settings: auth.Settings{CookieSecure: false, SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}
@@ -441,15 +457,21 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	routes = append(routes, aiH.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
 		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour,
-			CollectorURL: "http://collector.test:8084", VisitDays: 7}}).Routes()...)
+			CollectorURL: "http://collector.test:8084", VisitDays: 7, CheckEvery: checkEvery}}).Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes, Protect: authSvc.RequireOperator,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+	pxHost, _ := px.Host(ctx)
+	pxPort, err := px.MappedPort(ctx, "3129/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := &xenv{siteStore: siteStore, visitProxy: "http://" + pxHost + ":" + pxPort.Port(), build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
-		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, mc: mc, objects: objects, svc: svc, pub: pub0}
+		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, runReports: runReports, mc: mc, objects: objects, svc: svc, pub: pub0}
 	t.Cleanup(func() {
 		if t.Failed() {
 			dumpLogs(t, context.Background(), "extraction-worker", wk)
@@ -956,6 +978,9 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase13Subtests(t, ctx, e)
 	phase132Subtests(t, ctx, e)
 	phase133Subtests(t, ctx, e)
+	phase151Subtests(t, ctx, e)
+	phase152Subtests(t, ctx, e)
+	gapsSubtests(t, ctx, e)
 	phase141Subtests(t, ctx, e)
 	phase142Subtests(t, ctx, e)
 

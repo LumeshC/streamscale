@@ -109,7 +109,7 @@ func judge(policy netguard.Policy, host string, o outcome) verdict {
 		return v
 	}
 	v.Status = pageRead
-	if o.Row.Kind == kindProbe {
+	if o.Row.Kind == kindProbe || o.Row.Kind == kindBrowser {
 		return v
 	}
 	if o.Row.Kind == kindSitemap {
@@ -203,7 +203,7 @@ func newKnown(rows []row) *known {
 		case kindSitemap:
 			k.sitemaps[r.Key] = true
 			continue
-		case kindProbe:
+		case kindProbe, kindBrowser:
 			continue
 		}
 		k.byKey[r.Key] = r
@@ -326,6 +326,7 @@ type Settings struct {
 	Timeout      time.Duration // a report ends after this long with what it has
 	CollectorURL string        // public address of the visit collector (Phase 14); empty: none
 	VisitDays    int           // single visits are kept this many days, today included
+	CheckEvery   time.Duration // between two regular checks of a website (Phase 15.2); 0: there are none
 }
 
 // Fixed limits per user and website.

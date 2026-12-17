@@ -72,7 +72,8 @@ func TestAuditFailuresAreNotGuessed(t *testing.T) {
 	}{{404, "not_found", "broken_page"}, {410, "http_410", "broken_page"}, {503, "http_503", "broken_page"},
 		{401, "http_401", "not_checked"}, {403, "access_denied", "not_checked"}, {429, "http_429", "not_checked"},
 		{0, "fetch_timeout", "not_checked"}, {200, "parse_error", "not_checked"},
-		{0, "redirect_loop", "redirect_loop"}, {0, "too_many_redirects", "redirect_loop"}} {
+		{0, "certificate_expired", "certificate_invalid"}, {0, "certificate_wrong_host", "certificate_invalid"},
+		{0, "certificate_unknown", "not_checked"}, {0, "redirect_loop", "redirect_loop"}, {0, "too_many_redirects", "redirect_loop"}} {
 		r := auditRow{ID: 1, Kind: kindPage, Status: pageFailed, ErrorCode: &c.code, LinksIn: 3, LinkedFrom: []int64{2, 99}}
 		if c.status != 0 {
 			r.HTTPStatus = &c.status

@@ -31,7 +31,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		deleted: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: obs.Namespace, Name: "site_retention_deleted_total",
 			Help: "Rows deleted because they were too old, by kind."}, []string{"kind"}),
 	}
-	for _, o := range []string{stored, duplicate, unknownKey, switchedOff, otherHost, tooLate, malformed, failed} {
+	for _, o := range []string{stored, duplicate, unknownKey, switchedOff, otherHost, tooLate, overLimit, malformed, failed} {
 		m.visits.WithLabelValues(o)
 	}
 	for _, o := range []string{"ok", "error"} {

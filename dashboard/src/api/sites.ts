@@ -1,4 +1,4 @@
-// Typed client for websites: their reports (Phase 13) and visitors (Phase 14).
+// Typed client for websites: their reports (Phase 13), visitors (Phase 14) and regular checks (Phase 15.2).
 import { type Query, request } from "./client";
 import { apiHref } from "./extraction";
 import type { Page } from "./types";
@@ -6,7 +6,7 @@ import type { Page } from "./types";
 export type ReportStatus = "running" | "completed" | "cancelled" | "failed";
 export type EndReason = "all_pages_read" | "page_limit" | "time_limit" | "cancelled" | "start_page_failed";
 export type Severity = "problem" | "warning" | "info";
-export type CheckGroup = "links" | "search" | "accessibility" | "mobile" | "security";
+export type CheckGroup = "links" | "speed" | "customers" | "search" | "accessibility" | "mobile" | "security";
 
 export interface Check {
   check: string;
@@ -29,6 +29,54 @@ export interface ReportSummary {
   response_ms: Stats | null;
   page_bytes: Stats | null;
   external_links: number;
+  // Phase 15.1; null or missing in older reports.
+  speed?: SpeedPage[] | null;
+  customers?: CustomerItem[] | null;
+  profile?: Profile | null;
+}
+
+/** One simulated visit; null: could not be measured. */
+export interface Measurement {
+  error_code?: string;
+  ttfb_ms: number | null;
+  fcp_ms: number | null;
+  lcp_ms: number | null;
+  lcp_image: string | null;
+  cls: number | null;
+  load_ms: number | null; // null: did not finish in time
+  bytes: number | null;
+  requests: number | null;
+  bytes_by_type?: Record<string, number>;
+  largest_files?: { url: string; type: string; bytes: number }[];
+  missing_files: number;
+  script_errors: number;
+  incomplete: boolean; // StreamScale's own limits kept files away
+}
+
+export interface SpeedPage {
+  url: string;
+  title: string | null;
+  phone: Measurement | null;
+  desktop: Measurement | null;
+  error_code: string | null;
+}
+
+export interface CustomerItem {
+  item: string;
+  state: "found" | "not_found" | "unknown";
+  url: string | null;
+}
+
+export interface Profile {
+  url: string;
+  title: string | null;
+  description: string | null;
+  share_title: string | null;
+  share_description: string | null;
+  share_image: boolean;
+  languages: string[];
+  social: string[];
+  structured_data: string[];
 }
 
 export interface Report {
@@ -49,6 +97,7 @@ export interface Report {
     waiting: number;
     files: number;
   };
+  measuring?: boolean; // all pages were read, load times are being measured
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -66,9 +115,79 @@ export interface Site {
   tracking: boolean;
   time_zone: string;
   last_visit_at: string | null;
+  monitoring?: Monitoring; // missing from an older API
+  expected_text?: string | null; // what regular checks look for on the start page
+  visits_limited_at?: string | null; // when the daily limit last left out a visit
+}
+
+export interface Monitoring {
+  enabled: boolean;
+  state: "off" | "starting" | "up" | "down" | "unknown" | "not_checked";
+  down_since: string | null;
+  watched_since: string | null;
+  last_check_at: string | null;
+  http_status: number | null;
+  error_code: string | null;
+  response_ms: number | null;
+  certificate_expires_at: string | null;
+  next_report_at: string | null;
+}
+
+/** Numbers of checks. Unknown ones say nothing about visitors; those missing up to `possible` were not made. */
+export interface Uptime {
+  up: number;
+  down: number;
+  unknown: number;
+  possible: number;
+  response_ms: number | null;
+}
+
+export type UptimePeriod = "24h" | "7d" | "30d";
+export type UptimeSlot = Uptime & { from: string; to: string };
+
+export interface Outage {
+  started_at: string;
+  last_down_at: string;
+  ended_at: string | null;
+  end_known: boolean;
+  checks: number;
+  http_status: number | null;
+  error_code: string | null;
+}
+
+export interface Reliability {
+  monitoring: Monitoring;
+  interval_seconds: number;
+  uptime: Record<UptimePeriod, Uptime>;
+  period: UptimePeriod;
+  slots: UptimeSlot[];
+  outages: Outage[];
+}
+
+export interface WeekChange {
+  item: "uptime" | "response" | "load_time" | "findings";
+  change: "better" | "worse";
+  now: number;
+  before: number | null;
+}
+
+export interface Week {
+  from: string;
+  to: string;
+  report_id: string | null;
+  digest: {
+    uptime: Uptime;
+    before: Uptime | null;
+    outages: number;
+    down_seconds: number;
+    report: { status: string; checked_pages: number; problems: number; warnings: number; compared_with: string | null } | null;
+    changes: WeekChange[];
+  } | null; // null: its report is still running
 }
 
 export interface SiteChange {
+  monitoring?: boolean;
+  expected_text?: string;
   time_zone?: string;
   tracking?: boolean;
   new_key?: boolean;
@@ -176,6 +295,9 @@ export const sitesApi = {
   stats: (id: string, query: Query, signal?: AbortSignal) => request<VisitStats>(`/v1/sites/${id}/stats`, { query, signal }),
   values: (id: string, dimension: VisitDimension, query: Query, signal?: AbortSignal) =>
     request<VisitValues>(`/v1/sites/${id}/stats/${dimension}`, { query, signal }),
+  reliability: (id: string, period: UptimePeriod, signal?: AbortSignal) =>
+    request<Reliability>(`/v1/sites/${id}/reliability`, { query: { period }, signal }),
+  weeks: (id: string, signal?: AbortSignal) => request<{ data: Week[] }>(`/v1/sites/${id}/weeks`, { signal }),
   removeStats: (id: string) => request<void>(`/v1/sites/${id}/stats`, { method: "DELETE" }),
   remove: (id: string) => request<void>(`/v1/sites/${id}`, { method: "DELETE" }),
   reports: (id: string, signal?: AbortSignal) => request<{ data: Report[] }>(`/v1/sites/${id}/reports`, { signal }),

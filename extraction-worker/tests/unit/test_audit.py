@@ -111,3 +111,22 @@ def test_worker_records_facts_only_for_reports(site: Site, harness: Harness) -> 
         assert a["title"] == "T" and a["noindex"] is True and a["redirects"] == 1 and a["bytes"] == len(html)
         assert a["tls_expires_at"] == 1799141683 and set(a["headers"]) == {"x-robots-tag", "strict-transport-security"}
         assert len(a["headers"]["strict-transport-security"]) == 200
+
+
+def test_worker_records_what_customers_look_for(site: Site, harness: Harness) -> None:
+    html = (
+        '<html lang="en"><head><meta property="og:title" content="Boats">'
+        '<meta name="twitter:image" content="/b.png"></head>'
+        "<body><nav><a href='/contact'>Contact</a> Phone: 030 1234567</nav><p>"
+        + "We have the boats and this is all you need to know. " * 5
+        + "</p></body></html>"
+    )
+    site.add(URL, html.encode(), headers={"content-type": "text/html"})
+    doc = job_message(URL, api_key_id=contract.SITE_REPORT_CREDENTIAL)
+    setup_source(harness, doc)
+    harness.worker.handle(incoming(doc))
+    result = json.loads(next(v for k, v in harness.store.objects.items() if k.endswith("result.json"))[0])
+    a = result["metadata"]["audit"]
+    assert a["customer"]["has"] == ["phone"] and a["customer"]["links"] == {"contact": "https://site.example/contact"}
+    assert a["customer"]["words_known"] and a["words"] == 60 and "1234567" not in json.dumps(a)
+    assert a["share"] == {"title": "Boats", "description": None, "image": True}

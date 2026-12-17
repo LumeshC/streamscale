@@ -28,10 +28,13 @@ ENV PYTHONPATH=/repo/extraction-renderer/src
 FROM base AS runtime
 # The running service installs nothing: drop the installers and the old packages bundled in them.
 RUN pip uninstall -y --break-system-packages virtualenv pip && rm -rf /root/.cache
+# Every closed browser leaves processes behind that only the container's first process can clear. Python does not, and
+# they count towards the process limit until no browser starts any more. tini clears them.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 COPY extraction-renderer/src /app/src
 ENV PYTHONPATH=/app/src HOME=/tmp
 # pwuser is the image's unprivileged user; Chromium keeps its own sandbox (no --no-sandbox).
 USER 1001:1001
 EXPOSE 8085
 HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8085/healthz', timeout=2).status == 200 else 1)"
-ENTRYPOINT ["python", "-m", "streamscale_renderer"]
+ENTRYPOINT ["tini", "--", "python", "-m", "streamscale_renderer"]

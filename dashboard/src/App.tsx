@@ -8,6 +8,7 @@ import { SignInGate } from "./pages/LoginPage";
 // separately; none loads until it is opened.
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
 const VisitorsPage = lazy(() => import("./pages/VisitorsPage"));
+const ReliabilityPage = lazy(() => import("./pages/ReliabilityPage"));
 const pages = () => import("./pages/extractionRoutes");
 const ExtractionsPage = lazy(() => pages().then((m) => ({ default: m.ExtractionsPage })));
 const JobPage = lazy(() => pages().then((m) => ({ default: m.JobPage })));
@@ -57,6 +58,8 @@ export function Routes() {
   if (m) return <WebsitePage siteId={m.siteId} />;
   m = matchPath("/websites/:siteId/visitors", path);
   if (m) return <VisitorsPage siteId={m.siteId} />;
+  m = matchPath("/websites/:siteId/reliability", path);
+  if (m) return <ReliabilityPage siteId={m.siteId} />;
   m = matchPath("/extractions/:jobId", path);
   if (m) return <JobPage jobId={m.jobId} />;
   return <NotFound />;

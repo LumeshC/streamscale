@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.11.0
+  version: 1.14.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -944,6 +944,17 @@ paths:
                 time_zone: { type: string, maxLength: 64, example: Europe/Berlin }
                 tracking: { type: boolean }
                 new_key: { type: boolean }
+                monitoring:
+                  type: boolean
+                  description: |
+                    Regular checks and the weekly report (Phase 15.2); off for a new website. `409 checks_unavailable` if
+                    this StreamScale is not set up for them.
+                expected_text:
+                  type: string
+                  maxLength: 200
+                  description: |
+                    Text that the start page must contain to count as reachable, for example the name of the shop; empty: none. Case and
+                    spaces do not matter. Text that a script adds later is not seen.
       responses:
         "200":
           description: The website after the change
@@ -1107,6 +1118,83 @@ paths:
                         visitors: { type: integer, format: int64, nullable: true }
                         visitors_per_day: { type: number, description: Only if `visitors` is null. }
                   other: { type: integer, format: int64, description: Count of all values that are not in `data`. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/reliability:
+    get:
+      tags: [sites]
+      summary: Uptime and outages of a watched website (Phase 15.2)
+      description: |
+        The start page is opened every few minutes; a failed check is repeated after 20 seconds and counts only if it fails
+        again. `unknown` checks say nothing about visitors (the website refuses StreamScale, or StreamScale itself was
+        not connected) and count neither as up nor as down. Fewer checks than `possible` mean that StreamScale did not run.
+      operationId: getSiteReliability
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: period, in: query, description: Period of `slots`., schema: { type: string, enum: [24h, 7d, 30d], default: 24h } }
+      responses:
+        "200":
+          description: Uptime and outages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [monitoring, interval_seconds, uptime, period, slots, outages]
+                properties:
+                  monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
+                  interval_seconds: { type: integer }
+                  uptime:
+                    type: object
+                    description: By period (`24h`, `7d`, `30d`).
+                    additionalProperties: { $ref: "#/components/schemas/SiteUptime" }
+                  period: { type: string }
+                  slots:
+                    type: array
+                    description: The period in equal parts, oldest first.
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteUptime" }
+                        - type: object
+                          properties: { from: { type: string, format: date-time }, to: { type: string, format: date-time } }
+                  outages:
+                    type: array
+                    description: Newest first; at most 100 of the last 13 months.
+                    items:
+                      type: object
+                      properties:
+                        started_at: { type: string, format: date-time, description: The first failed check. }
+                        last_down_at: { type: string, format: date-time, description: The last failed check. }
+                        ended_at: { type: string, format: date-time, nullable: true, description: The first successful check after it; null if there was none yet. }
+                        end_known: { type: boolean, description: "False if checks were missing when it ended; `ended_at` is then the last failed check." }
+                        checks: { type: integer, description: Failed checks. }
+                        http_status: { type: integer, nullable: true }
+                        error_code: { type: string, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/weeks:
+    get:
+      tags: [sites]
+      summary: Weekly summaries of a watched website, newest first (Phase 15.2)
+      description: |
+        Every Monday between 3 and 5 in the website's time zone an ordinary report starts. When it has ended, the week before is
+        summed up. Summaries are kept 13 months, longer than the reports.
+      operationId: listSiteWeeks
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Weeks
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteWeek" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2119,6 +2207,73 @@ components:
         tracking: { type: boolean, description: "Whether visits are counted (Phase 14)." }
         time_zone: { type: string, description: "IANA name; a day of the statistics starts at midnight there.", example: Europe/Berlin }
         last_visit_at: { type: string, format: date-time, nullable: true, description: "When the last counted visit arrived." }
+        visits_limited_at: { type: string, format: date-time, nullable: true, description: "When a visit was last left out because of the daily limit (`SITE_VISITS_PER_DAY`)." }
+        expected_text: { type: string, nullable: true, description: Text that regular checks look for. }
+        monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
+    SiteMonitoring:
+      type: object
+      description: Regular checks of a website (Phase 15.2).
+      required: [enabled, state]
+      properties:
+        enabled: { type: boolean }
+        state:
+          type: string
+          enum: ["off", starting, up, down, unknown, not_checked]
+          description: "`unknown`: the last check says nothing about visitors. `not_checked`: the last check is too old."
+        down_since: { type: string, format: date-time, nullable: true }
+        watched_since: { type: string, format: date-time, nullable: true }
+        last_check_at: { type: string, format: date-time, nullable: true }
+        http_status: { type: integer, nullable: true }
+        error_code: { type: string, nullable: true }
+        response_ms: { type: integer, nullable: true, description: Until the answer began. }
+        certificate_expires_at: { type: string, format: date-time, nullable: true }
+        next_report_at: { type: string, format: date-time, nullable: true, description: The next weekly report. }
+    SiteUptime:
+      type: object
+      properties:
+        up: { type: integer }
+        down: { type: integer }
+        unknown: { type: integer }
+        possible: { type: integer, description: Checks that fit into the period while they were switched on. }
+        response_ms: { type: integer, nullable: true, description: Median of the successful checks. }
+    SiteWeek:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        report_id: { type: string, format: uuid, nullable: true, description: Null once the report is no longer kept. }
+        digest:
+          type: object
+          nullable: true
+          description: Null while the week's report is running.
+          properties:
+            uptime: { $ref: "#/components/schemas/SiteUptime" }
+            before: { allOf: [{ $ref: "#/components/schemas/SiteUptime" }], nullable: true, description: The week before. }
+            outages: { type: integer }
+            down_seconds: { type: integer }
+            report:
+              type: object
+              nullable: true
+              properties:
+                status: { type: string }
+                checked_pages: { type: integer }
+                problems: { type: integer }
+                warnings: { type: integer }
+                compared_with: { type: string, format: date-time, nullable: true, description: The previous report. }
+                new: { type: integer }
+                resolved: { type: integer }
+                phone_ms: { type: integer, nullable: true }
+                phone_ms_before: { type: integer, nullable: true }
+            changes:
+              type: array
+              description: What differs enough from before, worse things first.
+              items:
+                type: object
+                properties:
+                  item: { type: string, enum: [uptime, response, load_time, findings] }
+                  change: { type: string, enum: [better, worse] }
+                  now: { type: number }
+                  before: { type: number, nullable: true }
     SiteReport:
       type: object
       properties:
@@ -2148,6 +2303,7 @@ components:
             not_read: { type: integer }
             waiting: { type: integer }
             files: { type: integer }
+        measuring: { type: boolean, description: "All pages were read; the load time of the most important ones is being measured." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time, nullable: true }
@@ -2167,13 +2323,78 @@ components:
             type: object
             properties:
               check: { type: string }
-              group: { type: string, enum: [links, search, accessibility, mobile, security] }
+              group: { type: string, enum: [links, speed, customers, search, accessibility, mobile, security] }
               severity: { type: string, enum: [problem, warning, info] }
               title: { type: string }
               count: { type: integer }
         response_ms: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Time StreamScale needed to fetch a page (with redirects), not the load time in a browser." }
         page_bytes: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Size of the HTML." }
         external_links: { type: integer, description: "Links to other websites; they are not checked." }
+        speed:
+          type: array
+          nullable: true
+          description: |
+            The start page and the pages most pages link to, opened once in a browser as a phone and as a
+            desktop computer with a simulated connection. Null in reports made before 1.12.0.
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              title: { type: string, nullable: true }
+              phone: { allOf: [{ $ref: "#/components/schemas/SiteReportMeasurement" }], nullable: true }
+              desktop: { allOf: [{ $ref: "#/components/schemas/SiteReportMeasurement" }], nullable: true }
+              error_code: { type: string, nullable: true, description: "Why nothing could be measured." }
+        customers:
+          type: array
+          nullable: true
+          description: What customers look for. Null in reports made before 1.12.0.
+          items:
+            type: object
+            properties:
+              item: { type: string, enum: [phone, email, form, contact, address, map, hours, prices, about, privacy, terms, legal] }
+              state:
+                type: string
+                enum: [found, not_found, unknown]
+                description: |
+                  `not_found`: not on the pages that were read. `unknown`: recognised by words, and the
+                  website is in a language whose words StreamScale does not know.
+              url: { type: string, nullable: true, description: "A page that has it or, for a topic of its own, that page." }
+        profile:
+          type: object
+          nullable: true
+          description: How the start page appears in search results and shared links, and what all pages have in common.
+          properties:
+            url: { type: string, description: The start page. }
+            title: { type: string, nullable: true }
+            description: { type: string, nullable: true }
+            share_title: { type: string, nullable: true }
+            share_description: { type: string, nullable: true }
+            share_image: { type: boolean }
+            languages: { type: array, items: { type: string } }
+            social: { type: array, items: { type: string } }
+            structured_data: { type: array, items: { type: string } }
+    SiteReportMeasurement:
+      type: object
+      description: One simulated visit with an empty cache. Null values could not be measured.
+      properties:
+        error_code: { type: string, description: Present if this device could not be measured. }
+        ttfb_ms: { type: integer, nullable: true, description: Until the first byte arrived. }
+        fcp_ms: { type: integer, nullable: true, description: Until the first content was visible. }
+        lcp_ms: { type: integer, nullable: true, description: Until the largest content was visible. }
+        lcp_image: { type: string, nullable: true, description: The image that is the largest content. }
+        cls: { type: number, nullable: true, description: How much content moved (Cumulative Layout Shift). }
+        load_ms: { type: integer, nullable: true, description: Until everything was loaded; null if that took too long. }
+        bytes: { type: integer, nullable: true }
+        requests: { type: integer, nullable: true }
+        bytes_by_type: { type: object, additionalProperties: { type: integer } }
+        largest_files: { type: array, items: { type: object, properties: { url: { type: string }, type: { type: string }, bytes: { type: integer } } } }
+        missing_files: { type: integer, description: Files of the website itself that answered 404, 410 or 5xx. }
+        missing_examples: { type: array, items: { type: object, properties: { url: { type: string }, http_status: { type: integer } } } }
+        script_errors: { type: integer }
+        script_error_examples: { type: array, items: { type: string } }
+        content_width: { type: integer, nullable: true, description: Pixels; null if visitors cannot scroll sideways. }
+        screen_width: { type: integer, nullable: true }
+        incomplete: { type: boolean, description: "StreamScale's own limits kept files away, so the numbers are not judged." }
     SiteReportStats:
       type: object
       properties:
@@ -2185,7 +2406,7 @@ components:
       type: object
       properties:
         check: { type: string }
-        group: { type: string, enum: [links, search, accessibility, mobile, security] }
+        group: { type: string, enum: [links, speed, customers, search, accessibility, mobile, security] }
         severity: { type: string, enum: [problem, warning, info] }
         title: { type: string }
         url: { type: string, nullable: true, description: "Null: concerns the whole website." }

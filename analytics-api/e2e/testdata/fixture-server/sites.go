@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// watchState is how watch.test answers: an HTTP status, "private" or anything else for well.
+var watchState atomic.Value
+
 // Whole websites for the Phase 13 reports, told apart by host.
 func siteFor(host string) http.HandlerFunc {
 	switch host {
@@ -83,8 +86,40 @@ func siteFor(host string) http.HandlerFunc {
 				http.NotFound(w, r)
 			}
 		}
+	case "watch.test": // Phase 15.2: a website that can break
+		return func(w http.ResponseWriter, r *http.Request) {
+			state, _ := watchState.Load().(string)
+			code, err := strconv.Atoi(state)
+			switch {
+			case state == "sorry" && r.URL.Path == "/":
+				page(w, "Sorry, out of order")
+			case state == "private":
+				http.Redirect(w, r, "http://internal-db.test/", http.StatusFound)
+			case err == nil:
+				w.WriteHeader(code)
+			case r.URL.Path == "/":
+				page(w, "Watched", "/a")
+			case r.URL.Path == "/a":
+				page(w, "Page", "/")
+			default:
+				http.NotFound(w, r)
+			}
+		}
+	case "rules.test": // a robots.txt as real websites have it
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/robots.txt":
+				fmt.Fprint(w, "User-agent: *\n\nAllow: /\nDisallow: /*?print\nDisallow: /*.tmp$\nDisallow: /admin/\nAllow: /admin/help\n")
+			case "/":
+				page(w, "Rules", "/a", "/a?print=1", "/x.tmp", "/admin/users", "/admin/help")
+			default:
+				page(w, "Page")
+			}
+		}
 	case "relaunch.test":
 		return relaunch
+	case "insight.test":
+		return insight
 	case "good.test":
 		return good
 	case "down.test":
@@ -250,9 +285,12 @@ func good(w http.ResponseWriter, r *http.Request) {
 	write := func(name, link string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<html lang="en"><head><title>%[1]s</title><meta name="description" content="About %[1]s">`+
-			`<meta name="viewport" content="width=device-width"><link rel="canonical" href="https://good.test%[2]s"></head>`+
+			`<meta name="viewport" content="width=device-width"><meta property="og:image" content="https://good.test/a.png"><link rel="canonical" href="https://good.test%[2]s"></head>`+
 			`<body><h1>%[1]s</h1><img src="/a.png" alt="A boat"><p>The harbour museum shows ships, maps and instruments from `+
-			`three centuries of seafaring in the north.</p><a href="%[3]s">next</a></body></html>`, name, r.URL.Path, link)
+			`three centuries of seafaring in the north. The rooms follow the coast from the first fishing boats to the ferries of today, `+
+			`and children may ring the bell of the lighthouse. The café by the quay serves soup, bread and coffee all day long.</p>`+
+			`<a href="tel:+441632960961">Call us</a> <a href="/visit">Privacy policy</a> <a href="%[3]s">next</a></body></html>`,
+			name, r.URL.Path, link)
 	}
 	switch r.URL.Path {
 	case "/":
@@ -262,6 +300,43 @@ func good(w http.ResponseWriter, r *http.Request) {
 	case "/sitemap.xml":
 		w.Header().Set("Content-Type", "application/xml")
 		fmt.Fprint(w, `<?xml version="1.0"?><urlset><url><loc>https://good.test/visit</loc></url></urlset>`)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// insight has what Phase 15.1 looks at: a start page with every fault that only a browser sees, a page without
+// any, and one that browsers do not get.
+func insight(w http.ResponseWriter, r *http.Request) {
+	text := strings.Repeat("The harbour shop sells ropes, sails and paint to everyone who looks after a boat of their own. ", 4)
+	write := func(name, head, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><title>%s</title><meta name="viewport" content="width=device-width">%s</head>`+
+			`<body><h1>%[1]s</h1><p>%[3]s</p>%[4]s</body></html>`, name, head, text, body)
+	}
+	switch r.URL.Path {
+	case "/":
+		write("Harbour shop", `<link rel="stylesheet" href="/slow.css"><meta name="description" content="Everything for boats">`+
+			`<meta property="og:title" content="Shop by the sea"><script type="application/ld+json">{"@type": "Store", "telephone": "+49 30 5550199"}</script>`,
+			`<a href="/fine">Contact</a> <a href="/unwell">Offers</a> <a href="https://www.instagram.com/harbourshop">Instagram</a>`+
+				`<p>Opening hours: Mon to Fri 9 to 17. Write to captain@insight.test or call +49 30 5550199.</p>`+
+				`<div id="late"></div><p>`+strings.Repeat(text, 5)+`</p><div style="width:900px">wide</div>`+
+				`<img src="/gone.png?token=secret" alt=""><img src="http://169.254.169.254/latest" alt=""><script src="/fail.js"></script>`+
+				`<script>setTimeout(() => { document.getElementById("late").style.height = "1500px" }, 400); null.x</script>`)
+	case "/fine":
+		write("Contact", `<meta name="description" content="How to reach us"><meta property="og:image" content="/fine.png">`, `<a href="/">Home</a>`)
+	case "/unwell":
+		if strings.HasPrefix(r.UserAgent(), "Mozilla") {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		write("Offers", `<meta name="description" content="Offers"><meta property="og:image" content="/fine.png">`, `<a href="/">Home</a>`)
+	case "/slow.css":
+		time.Sleep(3 * time.Second)
+		w.Header().Set("Content-Type", "text/css")
+		fmt.Fprint(w, "body { color: #222 }")
+	case "/fail.js":
+		http.Error(w, "broken", http.StatusInternalServerError)
 	default:
 		http.NotFound(w, r)
 	}

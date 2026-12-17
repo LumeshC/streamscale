@@ -209,6 +209,10 @@ def extraction() -> Board:
     b.ts("Report pages read", [("sum by (outcome) (rate(streamscale_site_report_page_attempts_total[5m])) * 60", "{{outcome}}")],
          description="Per minute. Failures are mostly broken links of the websites themselves.")
     b.ts("Report steps", [("sum by (outcome) (rate(streamscale_site_report_steps_total[5m]))", "{{outcome}}")], "ops")
+    b.ts("Website checks", [("sum by (result) (rate(streamscale_site_checks_total[15m])) * 60", "{{result}}"),
+                            ("max(streamscale_site_checks_overdue)", "overdue"),
+                            ("sum(rate(streamscale_site_check_errors_total[15m])) * 60", "errors")],
+         description="Per minute; overdue: watched websites whose check is late. Down means the websites, not StreamScale.")
     return b
 
 

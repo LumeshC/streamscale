@@ -1,5 +1,5 @@
-"""Internal HTTP API: POST /render, GET /healthz, GET /readyz, GET /metrics (Phase 11). Reachable only on the
-ss-egress network (by the worker); never published on the host."""
+"""Internal HTTP API: POST /render, POST /measure (Phase 15.1), GET /healthz, GET /readyz, GET /metrics
+(Phase 11). Reachable only on the ss-egress network (by the worker); never published on the host."""
 
 from __future__ import annotations
 
@@ -16,16 +16,17 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from . import tracing
 from .browser import Job, Pool, RenderError
 from .config import Config
+from .measure import MeasureJob, Measurer
 from .metrics import Metrics
 
 log = logging.getLogger("extraction-renderer")
 MAX_BODY = 16 * 1024
 
 
-def validate(body: Any, cfg: Config) -> Job:
+def _address(body: Any, known: set[str]) -> str:
     if not isinstance(body, dict):
         raise RenderError("bad_request", "body must be a JSON object", 400)
-    unknown = set(body) - {"url", "timeout_ms", "max_html_bytes"}
+    unknown = set(body) - known
     if unknown:
         raise RenderError("bad_request", f"unknown fields: {sorted(unknown)}", 400)
     url = body.get("url")
@@ -34,6 +35,11 @@ def validate(body: Any, cfg: Config) -> Job:
     p = urlsplit(url)
     if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password:
         raise RenderError("bad_request", "url must be http(s) without credentials", 400)
+    return url
+
+
+def validate(body: Any, cfg: Config) -> Job:
+    url = _address(body, {"url", "timeout_ms", "max_html_bytes"})
     # Callers may ask for more than this renderer allows; the renderer's own limits win.
     timeout = body.get("timeout_ms", cfg.timeout_ms)
     if not isinstance(timeout, int) or timeout < 1000:
@@ -44,7 +50,20 @@ def validate(body: Any, cfg: Config) -> Job:
     return Job(url=url, timeout_ms=min(timeout, cfg.timeout_ms), max_html_bytes=min(max_html, cfg.max_html_bytes))
 
 
-def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> type[BaseHTTPRequestHandler]:
+def _finish(job: Job | MeasureJob, seconds: float) -> dict[str, Any]:
+    if not job.done.wait(seconds):
+        if isinstance(job, MeasureJob):
+            job.abandoned = True
+        raise RenderError("render_timeout", "render did not finish in time", 504)
+    if job.error is not None:
+        raise job.error
+    assert job.result is not None
+    return job.result
+
+
+def make_handler(
+    pool: Pool, cfg: Config, metrics: Metrics | None = None, measurer: Measurer | None = None
+) -> type[BaseHTTPRequestHandler]:
     class H(BaseHTTPRequestHandler):
         def _send(self, code: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode()
@@ -58,7 +77,7 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
             if self.path == "/healthz":
                 self._send(200, {"status": "ok"})
             elif self.path == "/readyz":
-                ok = pool.alive()
+                ok = pool.alive() and (measurer is None or measurer.alive())
                 self._send(200 if ok else 503, {"status": "ready" if ok else "not_ready"})
             elif self.path == "/metrics" and metrics is not None:
                 metrics.queue.set(pool.jobs.qsize())
@@ -72,14 +91,15 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
                 self._send(404, {"error": "not_found"})
 
         def do_POST(self) -> None:
-            if self.path != "/render":
+            measure = self.path == "/measure" and measurer is not None
+            if self.path != "/render" and not measure:
                 self._send(404, {"error": "not_found"})
                 return
             start = time.monotonic()
             host = ""
             # Phase 11.3: the render joins the worker's attempt trace.
             span_cm = tracing.tracer().start_as_current_span(
-                "render",
+                "measure" if measure else "render",
                 context=tracing.extract_headers({k.lower(): v for k, v in self.headers.items()}),
                 kind=SpanKind.SERVER,
                 record_exception=False,
@@ -93,26 +113,33 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
                     body = json.loads(self.rfile.read(length))
                 except ValueError as exc:
                     raise RenderError("bad_request", "invalid JSON", 400) from exc
-                job = validate(body, cfg)
-                host = urlsplit(job.url).hostname or ""  # host only: never paths or queries
-                pool.submit(job)
-                if not job.done.wait(job.timeout_ms / 1000 + 10):
-                    raise RenderError("render_timeout", "render did not finish in time", 504)
-                if job.error is not None:
-                    raise job.error
-                assert job.result is not None
-                self._send(200, job.result)
+                if measure:
+                    assert measurer is not None
+                    visit = MeasureJob(url=_address(body, {"url"}), timeout_ms=cfg.measure_timeout_ms)
+                    host = urlsplit(visit.url).hostname or ""
+                    measurer.submit(visit)
+                    # Two devices, and a minute for the measurement before this one.
+                    result = _finish(visit, 2 * (visit.timeout_ms / 1000 + 10) + 60)
+                else:
+                    job = validate(body, cfg)
+                    host = urlsplit(job.url).hostname or ""  # host only: never paths or queries
+                    pool.submit(job)
+                    result = _finish(job, job.timeout_ms / 1000 + 10)
+                self._send(200, result)
                 outcome = "ok"
             except RenderError as exc:
                 self._send(exc.status, {"error": exc.code, "message": exc.message})
                 outcome = exc.code
             took = time.monotonic() - start
             if metrics is not None:
-                metrics.rendered(outcome, took)
+                metrics.rendered(outcome, took, measure)
             span.set_attribute("render.outcome", outcome)
             if outcome != "ok":
                 tracing.error(span, outcome)
-            log.info("render", extra={"outcome": outcome, "duration_ms": int(took * 1000), "host": host})
+            log.info(
+                "measure" if measure else "render",
+                extra={"outcome": outcome, "duration_ms": int(took * 1000), "host": host},
+            )
             span_cm.__exit__(None, None, None)
 
         def log_message(self, *args: object) -> None:
@@ -121,7 +148,9 @@ def make_handler(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> typ
     return H
 
 
-def serve(pool: Pool, cfg: Config, metrics: Metrics | None = None) -> ThreadingHTTPServer:
+def serve(
+    pool: Pool, cfg: Config, metrics: Metrics | None = None, measurer: Measurer | None = None
+) -> ThreadingHTTPServer:
     host, _, port = cfg.listen_addr.rpartition(":")
-    handler = make_handler(pool, cfg, metrics)
+    handler = make_handler(pool, cfg, metrics, measurer)
     return ThreadingHTTPServer((host or "0.0.0.0", int(port)), handler)  # noqa: S104 - container port

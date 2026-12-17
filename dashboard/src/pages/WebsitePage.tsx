@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { ApiError } from "../api/client";
 import {
   type ChangeKind,
@@ -14,8 +14,11 @@ import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { ExternalLink } from "../components/extraction/ResultView";
+import { Expander } from "../components/sites/Expander";
 import { errorText, findingText, linkedFrom, SEVERITY } from "../components/sites/findings";
+import { Appearance, Customers, LoadTime } from "../components/sites/Insights";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
+import { DownNotice } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
@@ -61,6 +64,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
       <div className="span-12">
         <BackLink />
         <SiteTabs siteId={siteId} current="report" />
+        <DownNotice site={site} />
         <SiteCard
           site={site}
           reports={reports}
@@ -215,6 +219,21 @@ function ReportView({ report, onCancelled }: { report: Report; onCancelled: () =
       <div className="span-12">
         <Overview report={report} />
       </div>
+      {report.summary?.speed?.length ? (
+        <div className="span-12">
+          <LoadTime pages={report.summary.speed} />
+        </div>
+      ) : null}
+      {report.summary?.customers ? (
+        <div className="span-12">
+          <Customers items={report.summary.customers} pages={report.summary.checked_pages} />
+        </div>
+      ) : null}
+      {report.summary?.profile ? (
+        <div className="span-12">
+          <Appearance profile={report.summary.profile} />
+        </div>
+      ) : null}
       <div className="span-12">
         <Changes report={report} />
       </div>
@@ -261,7 +280,9 @@ function Progress({ report, onCancelled }: { report: Report; onCancelled: () => 
           <span style={{ width: `${Math.min(100, (done / total) * 100)}%` }} />
         </div>
         <span className="progress-label">
-          {done} read · {p.found} found so far · limit {report.page_limit}
+          {report.measuring
+            ? `${done} read · now measuring how long the most important pages take to load`
+            : `${done} read · ${p.found} found so far · limit ${report.page_limit}`}
         </span>
       </div>
       <p className="muted" role="status">
@@ -335,7 +356,7 @@ function Overview({ report }: { report: Report }) {
       {s?.response_ms ? (
         <p className="footnote">
           Slowest page: <ExternalLink href={s.response_ms.max_url} /> ({formatMs(s.response_ms.max)}). Response times are measured once
-          per page from the StreamScale server. Visitors also wait for images and scripts, which are not measured.
+          per page from the StreamScale server, without images and scripts.
         </p>
       ) : null}
       <div className="row wrap actions">
@@ -462,46 +483,22 @@ function Cut({ shown, total }: { shown: number; total: number }) {
   ) : null;
 }
 
-/** A row that opens to show its content; the content is only created once it is opened. */
-function Expander({
-  title,
-  hint,
-  count,
-  badge,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  count: number;
-  badge?: ReactNode;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="expander">
-      <button className="expander-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="expander-mark" aria-hidden>
-          {open ? "▾" : "▸"}
-        </span>
-        {badge}
-        <span className="expander-title">
-          {title}
-          {hint ? <span className="hint">{hint}</span> : null}
-        </span>
-        <span className="expander-count">{formatCount(count)}</span>
-      </button>
-      {open ? <div className="expander-body">{children}</div> : null}
-    </div>
-  );
-}
-
 // ---- findings ----
+
+// speed and customers were not looked at in older reports, or if nothing could be measured.
+function looked(group: CheckGroup, s: ReportSummary): boolean {
+  if (group === "speed") return !!s.speed?.some((p) => !p.error_code);
+  if (group === "customers") return !!s.customers;
+  return s.checked_pages > 0;
+}
 
 const GROUPS: { id: CheckGroup; title: string; about: string }[] = [
   { id: "links", title: "Links", about: "broken pages and redirects" },
-  { id: "search", title: "Search engines", about: "titles, descriptions, headings, indexing, sitemap" },
+  { id: "speed", title: "Load time", about: "measured in a browser, most important pages only" },
+  { id: "customers", title: "Customers", about: "contact and privacy; the table above shows everything looked for" },
+  { id: "search", title: "Search engines", about: "titles, descriptions, headings, text, indexing, sitemap, shared links" },
   { id: "accessibility", title: "Accessibility basics", about: "image descriptions and page language; not a full accessibility test" },
-  { id: "mobile", title: "Mobile", about: "viewport tag" },
+  { id: "mobile", title: "Mobile", about: "viewport tag, page width" },
   { id: "security", title: "Security basics", about: "HTTPS, certificate, security headers; not a security audit" },
 ];
 
@@ -525,7 +522,7 @@ function Group({ group, summary, reportId }: { group: (typeof GROUPS)[number]; s
         {group.title} <span className="hint">{group.about}</span>
       </h3>
       {checks.length === 0 ? (
-        <p className="muted">{summary.checked_pages ? "Nothing found." : "Not checked."}</p>
+        <p className="muted">{looked(group.id, summary) ? "Nothing found." : "Not checked."}</p>
       ) : (
         checks.map((c) => (
           <Expander key={c.check} title={c.title} count={c.count} badge={<StatusBadge {...SEVERITY[c.severity]} />}>

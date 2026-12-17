@@ -5,7 +5,7 @@
   (dict "component" "stream-processor" "port" 8081 "pdb" 0)
   (dict "component" "analytics-api" "port" 8082 "pdb" 1)
   (dict "component" "dashboard" "port" 8080 "pdb" 1)
-  (dict "component" "egress-proxy" "port" 3128 "pdb" 1)
+  (dict "component" "egress-proxy" "port" 3128 "visitPort" 3129 "pdb" 1)
   (dict "component" "extraction-renderer" "port" 8085 "pdb" 0 "namespace" .Values.rendererNamespace)
   (dict "component" "extraction-pages" "port" 0 "pdb" 0)
   (dict "component" "extraction-documents" "port" 0 "pdb" 0)
@@ -45,6 +45,9 @@ spec:
   selector: {{- include "ss.selector" $c | nindent 4 }}
   ports:
     - {name: main, port: {{ $a.port }}, targetPort: {{ $a.port }}}
+    {{- with $a.visitPort }}
+    - {name: visit, port: {{ . }}, targetPort: {{ . }}}
+    {{- end }}
 {{- end }}
 {{- if $a.pdb }}
 ---

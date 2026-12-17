@@ -38,6 +38,7 @@ type Config struct {
 	VisitsTopic, VisitsDLQTopic, VisitsGroupID string
 	VisitsDays                                 int // single visits are kept this many days, today included
 	VisitsMonths                               int // daily totals are kept this many months
+	VisitsPerDay                               int // stored per website and day; 0: no limit
 }
 
 // MinEventsRetentionDays keeps stored events longer than Kafka can redeliver them (Compose
@@ -148,6 +149,12 @@ func Load() (Config, error) {
 	}
 	if c.VisitsMonths < 4 || c.VisitsMonths > 120 {
 		return Config{}, fmt.Errorf("SITE_TOTALS_RETENTION_MONTHS must be 4..120")
+	}
+	if c.VisitsPerDay, err = strictInt("SITE_VISITS_PER_DAY", 500_000); err != nil {
+		return Config{}, err
+	}
+	if c.VisitsPerDay < 0 || c.VisitsPerDay > 100_000_000 {
+		return Config{}, fmt.Errorf("SITE_VISITS_PER_DAY must be 0..100000000 (0 = no limit)")
 	}
 	if c.MaxRetries < 1 {
 		c.MaxRetries = 1

@@ -18,6 +18,8 @@
   (dict "from" "extraction-pages" "to" "egress-proxy" "port" 3128)
   (dict "from" "extraction-documents" "to" "egress-proxy" "port" 3128)
   (dict "from" "extraction-renderer" "to" "egress-proxy" "port" 3128)
+  (dict "from" "extraction-renderer" "to" "egress-proxy" "port" 3129)
+  (dict "from" "analytics-api" "to" "egress-proxy" "port" 3129)
   (dict "from" "extraction-pages" "to" "extraction-renderer" "port" 8085)
   (dict "from" "extraction-documents" "to" "extraction-renderer" "port" 8085)
 -}}
