@@ -199,6 +199,7 @@ services:
       # Visits of websites (Phase 14): days of single visits (today included), months of daily totals.
       SITE_VISITS_RETENTION_DAYS: ${SITE_VISITS_RETENTION_DAYS:-7}
       SITE_TOTALS_RETENTION_MONTHS: ${SITE_TOTALS_RETENTION_MONTHS:-13}
+      SITE_VISITS_PER_DAY: ${SITE_VISITS_PER_DAY:-500000} # stored per website, so that a flood cannot fill the disk
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
       REDIS_POOL_SIZE: "20"

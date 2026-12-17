@@ -980,6 +980,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase133Subtests(t, ctx, e)
 	phase151Subtests(t, ctx, e)
 	phase152Subtests(t, ctx, e)
+	gapsSubtests(t, ctx, e)
 	phase141Subtests(t, ctx, e)
 	phase142Subtests(t, ctx, e)
 

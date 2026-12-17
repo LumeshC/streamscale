@@ -96,6 +96,8 @@ The operator processes these data for you. Many countries ask for a written agre
 - Ad blockers hide visits. Known bots are left out; unknown ones are not.
 - Safari deletes cookies set by scripts after about 7 days, so its users then count as new.
 - For more than 7 days there are visitors per day, not a total: it is no longer known who came on several days.
+- **There is a daily limit.** At most 500,000 visits are stored per website and day (UTC); the operator can change that. If more arrive, the *Visitors* page
+  says so and the rest of the day is missing.
 - **Visits can be forged.** The key in the line is public, and somebody can send made-up visits with a program. Do not base payments on
   these numbers. If it happens, *Settings* can make a new key; the old one then stops counting.
 - If StreamScale cannot be reached, your website works as usual. Those visits are missing.

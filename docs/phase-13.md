@@ -84,6 +84,7 @@ websites. There is no overall score (decision W3). Checks of load time and of wh
 | `no_https` | security | problem | Page is not encrypted (HTTP) |
 | `http_not_redirected` | security | problem | HTTP address does not lead to HTTPS (`http://` of the start page answers without leading to `https://`) |
 | `insecure_content` | security | problem | Encrypted page loads unencrypted content (images, scripts, styles, frames, media, form targets) |
+| `certificate_invalid` | security | problem | Browsers warn visitors: the certificate has expired or is for another host (since 2026-12-17) |
 | `certificate_expiring` | security | problem | Certificate expires within 30 days |
 | `hsts_missing` | security | warning | Strict-Transport-Security header missing |
 | `csp_missing` | security | info | Content-Security-Policy missing (header or tag) |
@@ -99,8 +100,8 @@ What the report does not claim:
 - The security checks are ordinary page requests. They are not a security audit.
 - A page that could not be read is `not_checked`, never broken or fine. After a limit or cancel, only the pages
   that were read are judged.
-- A start page whose certificate has already expired or is invalid ends the report with `start_page_failed`
-  (`upstream_connect_failed`); the report does not say that the certificate is the cause.
+- A start page whose certificate has expired or is for another host ends the report with `start_page_failed` and the finding
+  `certificate_invalid`. If only the issuer is unknown, it is `not_checked` with that reason.
 
 ## Comparison with the previous report (13.3)
 
@@ -199,5 +200,5 @@ integration), dashboard (98), and the complete end-to-end suites of the API (482
 ### Carried forward
 
 - Reports share the extraction queue with user jobs. If many users run reports, give them their own topic or workers.
-- Pages rendered in the browser: an address that a script moves to is not checked against `robots.txt`.
-- An expired certificate on the start page is not named as the cause.
+- Pages rendered in the browser: an address that a script moves to is checked against `robots.txt` only afterwards (since 2026-12-17). The browser has
+  opened it by then, but its content is not used.

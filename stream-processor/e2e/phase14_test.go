@@ -323,6 +323,61 @@ func TestSiteVisits(t *testing.T) {
 
 // TestSiteTotalsAndRetention: days with a clock change, late visits, the 1,000 most viewed values, and what is
 // deleted when.
+// A flood of one website stores no more than its daily limit and takes nothing from the others.
+func TestSiteVisitsDailyLimit(t *testing.T) {
+	ctx := context.Background()
+	requireDocker(t)
+	pool, _ := startPG(t, ctx)
+	s := &visits.Store{Pool: pool, Days: 7, Months: 13, PerDay: 100}
+	flooded, calm := addWebsite(t, ctx, pool, "flooded.test", "UTC", true), addWebsite(t, ctx, pool, "calm.test", "UTC", true)
+	r := mrand.New(mrand.NewSource(1))
+	var wg sync.WaitGroup
+	total := map[string]int{}
+	var mu sync.Mutex
+	for range 6 { // several processors at once
+		var batch []visit.Event
+		for i := range 40 {
+			batch = append(batch, aVisit(r, flooded, time.Now()))
+			if i < 5 {
+				batch = append(batch, aVisit(r, calm, time.Now()))
+			}
+		}
+		wg.Go(func() {
+			n, err := s.Add(ctx, batch)
+			if err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for k, v := range n {
+				total[k] += v
+			}
+		})
+	}
+	wg.Wait()
+	if total["stored"] != 130 || total["daily_limit"] != 140 {
+		t.Errorf("outcomes %v", total)
+	}
+	for w, want := range map[website]int{flooded: 100, calm: 30} {
+		if n := scalar(t, ctx, pool, `SELECT count(*) FROM site_events WHERE site_id = $1`, w.id); n != want {
+			t.Errorf("%s: %d visits, want %d", w.host, n, want)
+		}
+	}
+	if n := scalar(t, ctx, pool, `SELECT count(*) FROM sites WHERE visits_limited_at IS NOT NULL`); n != 1 {
+		t.Errorf("%d websites were told", n)
+	}
+	// The next day begins at zero.
+	if _, err := pool.Exec(ctx, `UPDATE sites SET visits_day = visits_day - 1`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Add(ctx, []visit.Event{aVisit(r, flooded, time.Now())}); err != nil || n["stored"] != 1 {
+		t.Errorf("the next day: %v %v", n, err)
+	}
+	if n := scalar(t, ctx, pool, `SELECT visits_today FROM sites WHERE site_id = $1`, flooded.id); n != 1 {
+		t.Errorf("counted %d", n)
+	}
+}
+
 func TestSiteTotalsAndRetention(t *testing.T) {
 	requireDocker(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

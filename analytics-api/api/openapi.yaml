@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.13.0
+  version: 1.14.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -949,6 +949,12 @@ paths:
                   description: |
                     Regular checks and the weekly report (Phase 15.2); off for a new website. `409 checks_unavailable` if
                     this StreamScale is not set up for them.
+                expected_text:
+                  type: string
+                  maxLength: 200
+                  description: |
+                    Text that the start page must contain to count as reachable, for example the name of the shop; empty: none. Case and
+                    spaces do not matter. Text that a script adds later is not seen.
       responses:
         "200":
           description: The website after the change
@@ -2201,6 +2207,8 @@ components:
         tracking: { type: boolean, description: "Whether visits are counted (Phase 14)." }
         time_zone: { type: string, description: "IANA name; a day of the statistics starts at midnight there.", example: Europe/Berlin }
         last_visit_at: { type: string, format: date-time, nullable: true, description: "When the last counted visit arrived." }
+        visits_limited_at: { type: string, format: date-time, nullable: true, description: "When a visit was last left out because of the daily limit (`SITE_VISITS_PER_DAY`)." }
+        expected_text: { type: string, nullable: true, description: Text that regular checks look for. }
         monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
     SiteMonitoring:
       type: object
@@ -2226,7 +2234,7 @@ components:
         up: { type: integer }
         down: { type: integer }
         unknown: { type: integer }
-        possible: { type: integer, description: "Checks that fit into the period, counted from the first one ever." }
+        possible: { type: integer, description: Checks that fit into the period while they were switched on. }
         response_ms: { type: integer, nullable: true, description: Median of the successful checks. }
     SiteWeek:
       type: object

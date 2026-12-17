@@ -13,10 +13,14 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/LumeshC/streamscale/pkg/netguard"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 // What a check found. Unknown: the answer says nothing about what visitors get.
@@ -32,6 +36,7 @@ const (
 	probeRedirects = 5
 	probeAgent     = "Mozilla/5.0 (compatible; StreamScaleBot/1.0; +https://github.com/LumeshC/streamscale)"
 	egressHeader   = "X-StreamScale-Egress-Error"
+	maxTextPage    = 2 << 20
 	onlineFor      = 30 * time.Second // how long an answer of the reference addresses counts
 )
 
@@ -104,16 +109,16 @@ func NewProber(proxyURL string, references []string, policy netguard.Policy) (*P
 }
 
 // Check asks for a website's start page. Only a second failure in a row counts as one, and only if
-// StreamScale itself is connected.
-func (p *Prober) Check(ctx context.Context, address string) checkResult {
-	r := p.once(ctx, address)
+// StreamScale itself is connected. text must be on the page, unless it is empty.
+func (p *Prober) Check(ctx context.Context, address, text string) checkResult {
+	r := p.once(ctx, address, text)
 	if r.Result == checkDown {
 		select {
 		case <-ctx.Done():
 			return r
 		case <-time.After(p.Repeat):
 		}
-		r = p.once(ctx, address)
+		r = p.once(ctx, address, text)
 	}
 	if r.Result == checkDown && r.network && !p.connected(ctx) {
 		r = r.failed(checkUnknown, "no_connection")
@@ -121,7 +126,7 @@ func (p *Prober) Check(ctx context.Context, address string) checkResult {
 	return r
 }
 
-func (p *Prober) once(ctx context.Context, address string) (r checkResult) {
+func (p *Prober) once(ctx context.Context, address, text string) (r checkResult) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return r.failed(checkUnknown, "invalid_url")
@@ -137,8 +142,10 @@ func (p *Prober) once(ctx context.Context, address string) (r checkResult) {
 		return judgeError(err)
 	}
 	ms := int(time.Since(start).Milliseconds())
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
-	_ = res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
+	if text == "" || res.StatusCode >= 400 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+	}
 	if code := res.Header.Get(egressHeader); code != "" {
 		return judgeError(&egressError{code})
 	}
@@ -149,6 +156,20 @@ func (p *Prober) once(ctx context.Context, address string) (r checkResult) {
 	}
 	switch s := res.StatusCode; {
 	case s < 400:
+		if text != "" {
+			found, whole, err := hasText(res.Body, res.Header.Get("Content-Type"), text)
+			switch {
+			case err != nil:
+				why := judgeError(err)
+				r.network = why.network
+				return r.failed(why.Result, *why.ErrorCode)
+			case !found && whole:
+				r.network = true // the sign-in page of a Wi-Fi does not have it either
+				return r.failed(checkDown, "text_missing")
+			case !found:
+				return r.failed(checkUnknown, "response_too_large")
+			}
+		}
 		r.Result, r.ResponseMS = checkUp, &ms
 	case broken(s):
 		return r.failed(checkDown, fmt.Sprintf("http_%d", s))
@@ -156,6 +177,48 @@ func (p *Prober) once(ctx context.Context, address string) (r checkResult) {
 		return r.failed(checkUnknown, fmt.Sprintf("http_%d", s))
 	}
 	return r
+}
+
+// hasText looks for text among what a page says, its title included, without regard to case and spaces. whole is false if
+// the page was too long to read to its end.
+func hasText(body io.Reader, contentType, text string) (found, whole bool, err error) {
+	limited := &io.LimitedReader{R: body, N: maxTextPage}
+	utf8, err := charset.NewReader(limited, contentType)
+	if errors.Is(err, io.EOF) {
+		return false, true, nil // an empty page
+	} else if err != nil {
+		return false, false, err
+	}
+	var page strings.Builder
+	z := html.NewTokenizer(utf8)
+	for hidden := false; ; {
+		switch z.Next() {
+		case html.ErrorToken:
+			if err := z.Err(); !errors.Is(err, io.EOF) {
+				return false, false, err
+			}
+			return strings.Contains(page.String(), plain(text)), limited.N > 0, nil
+		case html.StartTagToken:
+			name, _ := z.TagName()
+			hidden = string(name) == "script" || string(name) == "style"
+		case html.EndTagToken:
+			hidden = false
+		case html.TextToken:
+			if !hidden {
+				page.WriteString(plain(string(z.Text())))
+			}
+		}
+	}
+}
+
+// plain is text in small letters without spaces and invisible characters.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
 }
 
 // judgeError tells what a request without an answer means.
@@ -214,7 +277,7 @@ func (p *Prober) connected(ctx context.Context) bool {
 	}
 	p.online = false
 	for _, a := range p.references {
-		if r := p.once(ctx, a); r.HTTPStatus != nil {
+		if r := p.once(ctx, a, ""); r.HTTPStatus != nil {
 			p.online = true
 			break
 		}

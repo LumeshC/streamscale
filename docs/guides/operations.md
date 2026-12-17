@@ -64,7 +64,7 @@ scaled there as is).
 - **Events** grow with traffic: about 790 bytes per event in PostgreSQL with indexes (measured on the
   live Compose stack, 2026-12-14). Turn on
   [event retention](../event-retention.md) to keep N days of raw events; windows stay.
-- **Visits of websites:** 250 to 280 bytes each, kept 7 days; daily totals 13 months ([measured](../phase-14.md#storage-and-speed-measured-2026-12-16)).
+- **Visits of websites:** 250 to 280 bytes each, at most 500,000 per website and day (`SITE_VISITS_PER_DAY`), kept 7 days; daily totals 13 months ([measured](../phase-14.md#storage-and-speed-measured-2026-12-16)).
 - **Extraction files** are content-addressed, so the same page fetched twice is stored once. Optional
   retention policies remove old results and raw files ([phase-10](../phase-10.md#retention-decision-d2-all-off-by-default));
   the cleanup job removes files no result references.

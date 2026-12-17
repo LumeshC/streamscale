@@ -26,6 +26,8 @@ const REASONS: Record<string, string> = {
   connection_lost: "The server ended the connection without an answer",
   certificate_expired: "The security certificate has expired",
   certificate_wrong_host: "The security certificate is for another website",
+  text_missing: "The page answers, but the text you expect is not on it",
+  response_too_large: "The page is too long to look for your text",
   tls_failed: "No secure connection was possible",
   certificate_unknown: "StreamScale does not know the issuer of the security certificate; visitors may see the website all the same",
   no_connection: "StreamScale itself had no connection to the internet",

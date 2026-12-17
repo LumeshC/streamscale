@@ -70,6 +70,16 @@ describe("reliability page", () => {
     expect(screen.getByRole("button", { name: "Stop checking" })).toBeInTheDocument();
   });
 
+  it("looks for a text of the owner's", async () => {
+    const user = userEvent.setup();
+    const api = show({ ...DOWN, http_status: 200, error_code: "text_missing" });
+    expect(await screen.findByText(/the text you expect is not on it/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.type(screen.getByRole("textbox", { name: /must be on the start page/ }), " Harbour shop ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(api.calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ expected_text: "Harbour shop" }]);
+  });
+
   it("shows an outage, gaps and the table behind the strip", async () => {
     const user = userEvent.setup();
     show(DOWN, {

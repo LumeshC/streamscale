@@ -88,7 +88,9 @@ type siteView struct {
 	Tracking     bool         `json:"tracking"`
 	TimeZone     string       `json:"time_zone"`
 	LastVisitAt  *time.Time   `json:"last_visit_at"`
-	Monitoring   MonitorState `json:"monitoring"` // Phase 15.2
+	LimitedAt    *time.Time   `json:"visits_limited_at"`
+	Expected     *string      `json:"expected_text"` // Phase 15.2
+	Monitoring   MonitorState `json:"monitoring"`    // Phase 15.2
 }
 
 // pageLimits are the pages a report reads if nothing else is asked for, and the most that may be asked for.
@@ -148,7 +150,7 @@ func viewReport(r Report) reportView {
 func (h *Handler) viewSite(s Site) siteView {
 	v := siteView{SiteID: s.ID, URL: s.URL, Host: s.Host, Name: s.Name, CreatedAt: s.CreatedAt.UTC(),
 		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
-		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, Monitoring: s.Monitor}
+		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, Expected: s.Expected, Monitoring: s.Monitor}
 	v.Monitoring.settle(time.Now(), missedChecks*h.Settings.CheckEvery)
 	if s.Latest != nil {
 		r := viewReport(*s.Latest)
@@ -324,13 +326,14 @@ func (h *Handler) changeSite(w http.ResponseWriter, r *http.Request) {
 		Tracking *bool   `json:"tracking"`
 		NewKey   bool    `json:"new_key"`
 		Monitor  *bool   `json:"monitoring"`
+		Expected *string `json:"expected_text"`
 	}
 	id, err := pathID(r, "site_id")
 	if err == nil {
 		err = readJSON(r, &body)
 	}
 	c := SiteChange{Name: body.Name, TimeZone: body.TimeZone, Tracking: body.Tracking, NewKey: body.NewKey,
-		Monitor: body.Monitor}
+		Monitor: body.Monitor, Expected: body.Expected}
 	if err == nil {
 		err = c.check()
 	}
@@ -352,7 +355,7 @@ var badZone = httpx.FieldError{Field: "time_zone", Reason: "must be a time zone 
 // check validates a change and tidies the name.
 func (c *SiteChange) check() error {
 	var errs []httpx.FieldError
-	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && c.Monitor == nil && !c.NewKey {
+	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && c.Monitor == nil && c.Expected == nil && !c.NewKey {
 		errs = append(errs, httpx.FieldError{Field: "body", Reason: "nothing to change"})
 	}
 	if c.Name != nil {
@@ -364,6 +367,13 @@ func (c *SiteChange) check() error {
 	}
 	if c.TimeZone != nil && !validZone(*c.TimeZone) {
 		errs = append(errs, badZone)
+	}
+	if c.Expected != nil {
+		text := strings.TrimSpace(*c.Expected)
+		c.Expected = &text
+		if text != "" && (!httpx.ValidText(text) || utf8.RuneCountInString(text) > 200 || utf8.RuneCountInString(plain(text)) < 2) {
+			errs = append(errs, httpx.FieldError{Field: "expected_text", Reason: "must be 2 to 200 characters of text, or empty"})
+		}
 	}
 	if len(errs) > 0 {
 		return httpx.InvalidBody(errs...)

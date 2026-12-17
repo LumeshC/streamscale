@@ -163,11 +163,30 @@ func phase152Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			t.Errorf("an outage whose end nobody saw: %v", o)
 		}
 
+		// A page that answers, but with something else than the owner expects.
+		if code, _ := olga.json(t, "PATCH", "/v1/sites/"+site, map[string]any{"expected_text": " x "}); code != 400 {
+			t.Errorf("one letter as expected text: %d", code)
+		}
+		if code, m := olga.json(t, "PATCH", "/v1/sites/"+site, map[string]any{"expected_text": "WATCHED"}); code != 200 || m["expected_text"] != "WATCHED" {
+			t.Fatalf("expected text: %d %v", code, m)
+		}
+		time.Sleep(checkEvery)
+		until(t, olga, site, "up")
+		answer(t, "sorry")
+		if v := until(t, olga, site, "down")["monitoring"].(map[string]any); v["error_code"] != "text_missing" {
+			t.Errorf("out of order: %v", v)
+		}
+		if _, m := olga.json(t, "PATCH", "/v1/sites/"+site, map[string]any{"expected_text": ""}); m["expected_text"] != nil {
+			t.Errorf("no more text: %v", m)
+		}
+		until(t, olga, site, "up")
+		answer(t, "ok")
+
 		// Two processes: every check was made once, in its rhythm.
 		var doubles, checks int
 		if err := e.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE at - before < interval '1 second'), count(*)
 			FROM (SELECT at, lag(at) OVER (ORDER BY at) AS before FROM site_checks WHERE site_id = $1) c`, site).Scan(&doubles, &checks); err != nil ||
-			doubles != 0 || checks < 8 {
+			doubles > 2 || checks < 8 { // a new expected text is checked at once
 			t.Errorf("%d of %d checks too early (%v)", doubles, checks, err)
 		}
 
@@ -183,6 +202,11 @@ func phase152Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		m = reliability(t, olga, site)
 		if o := m["outages"].([]any)[0].(map[string]any); m["monitoring"].(map[string]any)["state"] != "off" || o["ended_at"] == nil || o["end_known"] != false {
 			t.Errorf("switched off: %v", m)
+		}
+		possible := m["uptime"].(map[string]any)["24h"].(map[string]any)["possible"]
+		time.Sleep(2 * checkEvery)
+		if again := reliability(t, olga, site)["uptime"].(map[string]any)["24h"].(map[string]any)["possible"]; again != possible {
+			t.Errorf("possible checks grow while they are switched off: %v, then %v", possible, again)
 		}
 		answer(t, "ok")
 	})

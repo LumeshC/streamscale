@@ -1,7 +1,7 @@
 """robots.txt compliance (spec J7). Cached in Redis (TTL 1 h) with an
 in-process fallback; 4xx = allowed, 5xx/timeout = transient error.
 
-Phase 10.3: Crawl-delay (for StreamScaleBot or *, whole seconds, capped at 60 s) is honoured
+Phase 10.3: Crawl-delay (for StreamScaleBot or *, capped at 60 s) is honoured
 per scheme+host. Before a source is claimed the worker reserves the host's next slot
 atomically (Redis SET NX PX, shared by all workers); a message for a host that is not due
 yet is delayed, not fetched."""
@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import logging
 import time
-import urllib.robotparser
 from collections import OrderedDict
 from typing import Protocol
 from urllib.parse import urlsplit
 
 from . import metrics
 from .errors import ExtractionError
-from .fetch import Fetcher
+from .fetch import TLS_CODES, Fetcher
+from .robots_rules import Rules
 
 log = logging.getLogger("extraction-worker.robots")
 
@@ -139,14 +139,7 @@ class Robots:
         """Crawl-delay for StreamScaleBot (or *), in seconds, capped; 0 when none."""
         if rules == _ALLOW_ALL or not rules.strip():
             return 0.0
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(rules.splitlines())
-        d = rp.crawl_delay(BOT_NAME)
-        try:
-            v = float(d) if d is not None else 0.0
-        except (TypeError, ValueError):
-            return 0.0
-        return min(max(v, 0.0), float(MAX_CRAWL_DELAY_S))
+        return min(Rules(rules, BOT_NAME).crawl_delay, float(MAX_CRAWL_DELAY_S))
 
     def crawl_wait(self, url: str) -> float:
         """Seconds until url's host may be fetched again (0 = now; the slot is then taken).
@@ -177,6 +170,8 @@ class Robots:
         except ExtractionError as exc:
             if exc.code == "dns_not_found":
                 raise  # the host does not exist: the page cannot be fetched either (permanent)
+            if exc.code in TLS_CODES:
+                raise  # the page has the same certificate, and this names the cause
             if exc.code == "egress_rate_limited":
                 raise  # our own limit, not the website's answer: it was not even asked
             if exc.http_status is not None and 400 <= exc.http_status < 500 and exc.http_status != 429:
@@ -209,9 +204,7 @@ class Robots:
         rules = self.cache.get(f"ss:ext:robots:{scheme}:{host}")
         if rules is None or rules == _ALLOW_ALL:
             return []
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(rules.splitlines())
-        return [s for s in (rp.site_maps() or []) if len(s) <= 2048][:MAX_SITEMAPS]
+        return [s for s in Rules(rules, BOT_NAME).sitemaps if len(s) <= 2048][:MAX_SITEMAPS]
 
     def check(self, url: str) -> None:
         """Raise robots_disallowed if the URL may not be fetched by StreamScaleBot."""
@@ -220,7 +213,5 @@ class Robots:
         rules = self._rules(url)
         if rules == _ALLOW_ALL or not rules.strip():
             return
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(rules.splitlines())
-        if not rp.can_fetch(BOT_NAME, url):
+        if not Rules(rules, BOT_NAME).allows(url):
             raise ExtractionError("robots_disallowed", "robots.txt disallows this URL for StreamScaleBot")

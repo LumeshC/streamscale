@@ -565,6 +565,7 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .field label, .field > span { color: var(--ink-2); font-weight: 500; }
 .field.inline { flex: 0 1 auto; }
+.expected-text { margin-bottom: 16px; }
 .field input, .field textarea, .search-form input {
   border: 1px solid var(--border);
   background: var(--surface-raised);

@@ -37,6 +37,7 @@ config:
   # Visitor statistics (Phase 14): days that single visits are kept (3-90), months of daily totals (4-120).
   siteVisitsRetentionDays: 7
   siteTotalsRetentionMonths: 13
+  siteVisitsPerDay: 500000 # stored per website and day (UTC), so that a flood cannot fill the disk; 0: no limit
   extraction:
     freshnessSeconds: 3600
     # Website reports (Phase 13): pages per report, the most a request may ask for, time limit.

@@ -93,6 +93,7 @@ var checks = []Check{
 	{"no_https", "security", sevProblem, "Page is not encrypted (HTTP)"},
 	{"http_not_redirected", "security", sevProblem, "HTTP address does not lead to HTTPS"},
 	{"insecure_content", "security", sevProblem, "Encrypted page loads unencrypted content"},
+	{"certificate_invalid", "security", sevProblem, "Browsers warn visitors: the certificate is not valid"},
 	{"certificate_expiring", "security", sevProblem, "Certificate expires within 30 days"},
 	{"hsts_missing", "security", sevWarning, "Strict-Transport-Security header missing"},
 	{"csp_missing", "security", sevInfo, "Content-Security-Policy missing"},
@@ -245,6 +246,8 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 			switch {
 			case code == "redirect_loop" || code == "too_many_redirects":
 				add("redirect_loop", r.ID, linked(r, map[string]any{"error_code": code}))
+			case code == "certificate_expired" || code == "certificate_wrong_host":
+				add("certificate_invalid", r.ID, linked(r, map[string]any{"error_code": code}))
 			case r.HTTPStatus != nil && broken(*r.HTTPStatus):
 				add("broken_page", r.ID, linked(r, map[string]any{"http_status": *r.HTTPStatus}))
 			default:

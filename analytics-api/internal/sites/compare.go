@@ -91,7 +91,7 @@ func (s seen) looked(check string) bool {
 	switch check {
 	case "broken_page", "redirect_loop", "redirect_chain":
 		return s.answered()
-	case "not_checked", "robots_blocked":
+	case "not_checked", "robots_blocked", "certificate_invalid":
 		return s.answered() || s.Status == pageFailed || s.blocked()
 	case "text_thin", "share_image_missing":
 		return s.Insights

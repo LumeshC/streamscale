@@ -116,6 +116,8 @@ export interface Site {
   time_zone: string;
   last_visit_at: string | null;
   monitoring?: Monitoring; // missing from an older API
+  expected_text?: string | null; // what regular checks look for on the start page
+  visits_limited_at?: string | null; // when the daily limit last left out a visit
 }
 
 export interface Monitoring {
@@ -185,6 +187,7 @@ export interface Week {
 
 export interface SiteChange {
   monitoring?: boolean;
+  expected_text?: string;
   time_zone?: string;
   tracking?: boolean;
   new_key?: boolean;

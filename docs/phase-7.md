@@ -192,7 +192,8 @@ make extraction-logs
 - Raw objects are kept indefinitely; retention and deletion come in Phase 10.
 - The object store runs as root inside its container (versitygw image default); local development only.
 - A worker rebalanced away while holding a live lease leaves the source `running` until the lease expires (300 s). The sweeper then charges one `worker_lost` attempt.
-- robots.txt allow/disallow uses Python's `urllib.robotparser` (no wildcard support).
+- ~~robots.txt without wildcards~~ Solved on 2026-12-17: `robots_rules.py` follows RFC 9309 (`*` and `$`, the most specific rule decides, groups)
+  and replaces Python's `urllib.robotparser`.
 - No least-privilege DB roles: all services use one database user (Phase 12).
 
 ## Acceptance review (spec Q1–Q30, milestone 7.4)

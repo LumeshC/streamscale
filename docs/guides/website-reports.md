@@ -79,6 +79,9 @@ but not read. Subdomains such as `blog.example.com` are separate websites.
 **"Page could not be read and was not checked".** The page refused the request, or did not answer in time. That does
 not mean that it is broken for visitors. If it is your website, allow the StreamScale bot.
 
+**"Browsers warn visitors: the certificate is not valid".** The certificate has expired or belongs to another address. Ask your web host to renew or
+correct it; until then most visitors will turn back.
+
 **A notice about endless addresses.** The website creates addresses without end, for example a calendar. Only some are followed.
 
 **It takes long.** StreamScale sends a website few requests at a time so as not to burden it

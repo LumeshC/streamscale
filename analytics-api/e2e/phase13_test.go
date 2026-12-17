@@ -15,7 +15,7 @@ import (
 
 // Websites of the fixture server (testdata/fixture-server/sites.go).
 var siteHosts = []string{"shop.test", "www.shop.test", "other.test", "big.test", "down.test", "faults.test", "good.test",
-	"relaunch.test", "speed.test", "traps.test", "busy.test", "visits.test", "insight.test", "watch.test"}
+	"relaunch.test", "speed.test", "traps.test", "busy.test", "visits.test", "insight.test", "watch.test", "rules.test", "expired.test"}
 
 func (s *session) addSite(t *testing.T, url string) string {
 	t.Helper()

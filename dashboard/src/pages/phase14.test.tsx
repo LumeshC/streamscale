@@ -168,6 +168,18 @@ describe("visitors page", () => {
     expect(await screen.findByText("Firefox")).toBeInTheDocument();
   });
 
+  it("says when the daily limit left visits out, and stops saying so after a week", async () => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    api({ current: () => site({ visits_limited_at: ago(1) }) });
+    const { unmount } = renderAt(`/websites/${ID}/visitors`);
+    expect(await screen.findByText(/More visits arrived than StreamScale stores per day/)).toBeInTheDocument();
+    unmount();
+    api({ current: () => site({ visits_limited_at: ago(8) }) });
+    renderAt(`/websites/${ID}/visitors`);
+    expect(await screen.findByLabelText("Time zone of the days")).toBeInTheDocument();
+    expect(screen.queryByText(/More visits arrived/)).not.toBeInTheDocument();
+  });
+
   it("changes settings, and deletes only after a confirmation", async () => {
     const user = userEvent.setup();
     let now = site();

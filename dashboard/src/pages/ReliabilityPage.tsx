@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import { ApiError } from "../api/client";
 import { type Reliability, type Site, sitesApi, type UptimePeriod, type UptimeSlot, type Week } from "../api/sites";
 import { Card } from "../components/Card";
@@ -94,6 +94,7 @@ function Overview({ site, data, onChanged }: { site: Site; data: Reliability; on
           report every Monday night that says what got better or worse. Only for websites that are yours.
         </p>
       )}
+      {m.enabled ? <ExpectedText key={site.expected_text ?? ""} site={site} onChanged={onChanged} /> : null}
       {checked ? <Numbers site={site} data={data} /> : null}
       <p className="muted">
         Checks run only while StreamScale runs: the time in between stays “not checked” and never counts as an outage. Each check
@@ -130,6 +131,43 @@ function Switch({ site, on, onChanged }: { site: Site; on: boolean; onChanged: (
         </span>
       ) : null}
     </>
+  );
+}
+
+/** An error page can answer like a good one. A text that only the good page has tells them apart. */
+function ExpectedText({ site, onChanged }: { site: Site; onChanged: () => void }) {
+  const saved = site.expected_text ?? "";
+  const [text, setText] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await sitesApi.change(site.site_id, { expected_text: text.trim() });
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err : new ApiError(String(err), 0, "internal"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="row wrap expected-text" onSubmit={(e) => void save(e)}>
+      <label className="field inline grow">
+        <span>Text that must be on the start page (optional)</span>
+        <input value={text} maxLength={200} placeholder="e.g. the name of your shop" onChange={(e) => setText(e.target.value)} />
+      </label>
+      <button type="submit" className="btn" disabled={busy || text.trim() === saved}>
+        Save
+      </button>
+      {error ? (
+        <span className="field-error" role="alert">
+          {error.userMessage}
+        </span>
+      ) : null}
+    </form>
   );
 }
 

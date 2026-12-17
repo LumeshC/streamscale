@@ -32,6 +32,7 @@ const (
 	switchedOff = "switched_off"
 	otherHost   = "other_host"
 	tooLate     = "too_late"
+	overLimit   = "daily_limit"
 	malformed   = "malformed"
 	failed      = "failed"
 )
@@ -40,6 +41,7 @@ const (
 type Store struct {
 	Pool         *pgxpool.Pool
 	Days, Months int
+	PerDay       int // visits stored per website and day (UTC); 0: no limit
 }
 
 // Ping reports whether the database answers.
@@ -58,18 +60,21 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 		type site struct {
 			id, host string
 			on       bool
+			today    int
 		}
+		limited := map[string]bool{}
 		sites := map[string]site{}
 		// In a fixed order, so that two processors cannot block each other. The lock keeps the website from
 		// being deleted, or its data, until this is done.
-		rows, err := tx.Query(ctx, `SELECT tracking_key, site_id::text, host, tracking FROM sites
+		rows, err := tx.Query(ctx, `SELECT tracking_key, site_id::text, host, tracking,
+				CASE WHEN visits_day = (now() AT TIME ZONE 'UTC')::date THEN visits_today ELSE 0 END FROM sites
 			WHERE tracking_key = ANY($1) ORDER BY site_id FOR NO KEY UPDATE`, slices.Collect(maps.Keys(keys)))
 		if err != nil {
 			return fmt.Errorf("websites: %w", err)
 		}
 		var key string
 		var w site
-		if _, err := pgx.ForEachRow(rows, []any{&key, &w.id, &w.host, &w.on}, func() error { sites[key] = w; return nil }); err != nil {
+		if _, err := pgx.ForEachRow(rows, []any{&key, &w.id, &w.host, &w.on, &w.today}, func() error { sites[key] = w; return nil }); err != nil {
 			return fmt.Errorf("websites: %w", err)
 		}
 
@@ -83,8 +88,20 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 				out[switchedOff]++
 			case w.host != e.Host:
 				out[otherHost]++
+			case s.PerDay > 0 && w.today >= s.PerDay:
+				out[overLimit]++
+				limited[w.id] = true
 			default:
 				c.add(w.id, e)
+				w.today++
+				sites[e.Key] = w
+			}
+		}
+		if len(limited) > 0 { // for the owner's notice; not more often than it says anything new
+			if _, err := tx.Exec(ctx, `UPDATE sites SET visits_limited_at = now() WHERE site_id = ANY($1::uuid[])
+				AND (visits_limited_at IS NULL OR visits_limited_at < now() - interval '10 minutes')`,
+				slices.Sorted(maps.Keys(limited))); err != nil {
+				return fmt.Errorf("daily limit: %w", err)
 			}
 		}
 		if len(c.id) == 0 {
@@ -115,9 +132,11 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 				SELECT DISTINCT v.site_id, v.day FROM ins JOIN v USING (event_id) ORDER BY 1, 2
 				    ON CONFLICT (site_id, day) DO UPDATE SET version = site_days_changed.version + 1
 			), seen AS (
-				UPDATE sites s SET last_visit_at = n.at
-				  FROM (SELECT v.site_id, max(v.at) AS at FROM ins JOIN v USING (event_id) GROUP BY 1) n
-				 WHERE s.site_id = n.site_id AND (s.last_visit_at IS NULL OR s.last_visit_at < n.at - interval '`+lastVisitStep+`')
+				UPDATE sites s SET visits_day = (now() AT TIME ZONE 'UTC')::date,
+				       visits_today = n.visits + CASE WHEN s.visits_day = (now() AT TIME ZONE 'UTC')::date THEN s.visits_today ELSE 0 END,
+				       last_visit_at = CASE WHEN s.last_visit_at > n.at - interval '`+lastVisitStep+`' THEN s.last_visit_at ELSE n.at END
+				  FROM (SELECT v.site_id, max(v.at) AS at, count(*) AS visits FROM ins JOIN v USING (event_id) GROUP BY 1) n
+				 WHERE s.site_id = n.site_id
 			)
 			SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM v WHERE day < first_day)`,
 			c.id, c.site, c.at, c.kind, c.path, c.entry, c.referrer, c.source, c.medium, c.campaign,

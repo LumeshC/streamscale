@@ -169,7 +169,7 @@ func main() {
 
 	// Phase 14: visits of websites. Apart from the events: neither waits for the other.
 	visitMetrics := visits.NewMetrics(reg)
-	visitStore := &visits.Store{Pool: pool, Days: cfg.VisitsDays, Months: cfg.VisitsMonths}
+	visitStore := &visits.Store{Pool: pool, Days: cfg.VisitsDays, Months: cfg.VisitsMonths, PerDay: cfg.VisitsPerDay}
 	visitReader := visits.NewReader(cfg.Brokers, cfg.VisitsTopic, cfg.VisitsGroupID)
 	visitDLQ := dlq.New(cfg.Brokers, cfg.VisitsDLQTopic, log)
 	var visitsDone sync.WaitGroup

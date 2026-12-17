@@ -167,7 +167,7 @@ func TestProbe(t *testing.T) {
 		"https://egress-rate-limited.test/":     "unknown egress_rate_limited",
 		"http://blocked-destination.test/":      "unknown blocked_destination",
 	} {
-		r := trust(newProber()).Check(context.Background(), url)
+		r := trust(newProber()).Check(context.Background(), url, "")
 		if got := r.Result + " " + deref(r.ErrorCode, ""); got != want {
 			t.Errorf("%s: %q, want %q", url, got, want)
 		}
@@ -182,26 +182,26 @@ func TestProbe(t *testing.T) {
 		t.Error("the checks do not say who they are")
 	}
 	// An issuer that only StreamScale does not know is no outage.
-	if r := newProber().Check(context.Background(), "https://good.test/"); r.Result != checkUnknown || *r.ErrorCode != "certificate_unknown" {
+	if r := newProber().Check(context.Background(), "https://good.test/", ""); r.Result != checkUnknown || *r.ErrorCode != "certificate_unknown" {
 		t.Errorf("unknown issuer: %+v", r)
 	}
 	// Nothing answers, the references neither: StreamScale is offline. A website that answers with an error is down all the same.
 	offline := newProber("http://dns-not-found.test/", "https://upstream-timeout.test/")
-	if r := offline.Check(context.Background(), "http://upstream-connect-failed.test/"); r.Result != checkUnknown || *r.ErrorCode != "no_connection" {
+	if r := offline.Check(context.Background(), "http://upstream-connect-failed.test/", ""); r.Result != checkUnknown || *r.ErrorCode != "no_connection" {
 		t.Errorf("offline: %+v", r)
 	}
-	if r := trust(newProber("http://dns-not-found.test/")).Check(context.Background(), "https://other.test/"); r.Result != checkUnknown {
+	if r := trust(newProber("http://dns-not-found.test/")).Check(context.Background(), "https://other.test/", ""); r.Result != checkUnknown {
 		t.Errorf("a Wi-Fi's sign-in page: %+v", r)
 	}
-	if r := offline.Check(context.Background(), "http://a.test/500"); r.Result != checkDown {
+	if r := offline.Check(context.Background(), "http://a.test/500", ""); r.Result != checkDown {
 		t.Errorf("error page while offline: %+v", r)
 	}
-	if r := newProber("http://dns-not-found.test/", "http://a.test/503").Check(context.Background(), "http://dns-not-found.test/"); r.Result != checkDown {
+	if r := newProber("http://dns-not-found.test/", "http://a.test/503").Check(context.Background(), "http://dns-not-found.test/", ""); r.Result != checkDown {
 		t.Errorf("online: %+v", r)
 	}
 	proxy.Close()
 	for _, url := range []string{"http://a.test/", "https://good.test/"} {
-		if r := newProber().Check(context.Background(), url); r.Result != checkUnknown || *r.ErrorCode != "checker_unavailable" {
+		if r := newProber().Check(context.Background(), url, ""); r.Result != checkUnknown || *r.ErrorCode != "checker_unavailable" {
 			t.Errorf("without the proxy: %+v %v", r, deref(r.ErrorCode, ""))
 		}
 	}
@@ -209,5 +209,36 @@ func TestProbe(t *testing.T) {
 		if _, err := NewProber(bad, nil, netguard.Policy{AllowPrefixes: []netip.Prefix{}}); err == nil {
 			t.Errorf("proxy address %q accepted", bad)
 		}
+	}
+}
+
+func TestExpectedText(t *testing.T) {
+	big := strings.Repeat("<p>filling</p>", maxTextPage/14+1)
+	for name, c := range map[string]struct {
+		kind, body, text, want string
+	}{
+		"there":                 {"text/html", "<title>Shop</title><p>Welcome to\n  our <b>shop</b></p>", "welcome to our SHOP", "up "},
+		"entities":              {"text/html", "<p>Fish &amp; chips&nbsp;to go</p>", "Fish & chips to go", "up "},
+		"other character set":   {"text/html; charset=iso-8859-1", "<p>Caf\xe9 ge\xf6ffnet</p>", "Café geöffnet", "up "},
+		"only in a script":      {"text/html", "<script>var a = 'Welcome'</script><p>Out of order</p>", "Welcome", "down text_missing"},
+		"error page with 200":   {"text/html", "<h1>Sorry, out of order</h1>", "Welcome", "down text_missing"},
+		"empty page":            {"text/html", "", "Welcome", "down text_missing"},
+		"too long to be sure":   {"text/html", big + "Welcome", "Welcome", "unknown response_too_large"},
+		"long, but found first": {"text/html", "Welcome" + big, "Welcome", "up "},
+	} {
+		site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", c.kind)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		p, err := NewProber(fakeProxy(t, site, site).URL, nil, netguard.Policy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Repeat = time.Millisecond
+		r := p.Check(context.Background(), "http://a.test/", c.text)
+		if got := r.Result + " " + deref(r.ErrorCode, ""); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		site.Close()
 	}
 }

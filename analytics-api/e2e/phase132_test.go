@@ -42,11 +42,11 @@ func siteCertificates(t *testing.T) (ca testcontainers.ContainerFile, certs []te
 	file := func(path string, b []byte) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{Reader: bytes.NewReader(b), ContainerFilePath: path, FileMode: 0o644}
 	}
-	for host, days := range map[string]int{"faults.test": 10, "good.test": 365} {
+	for host, days := range map[string]int{"faults.test": 10, "good.test": 365, "expired.test": -2} {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		must(err)
-		leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(days)), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
-			NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(0, 0, days), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(days + 10)), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
+			NotBefore: now.AddDate(0, 0, -30), NotAfter: now.AddDate(0, 0, days), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		der, err := x509.CreateCertificate(rand.Reader, leaf, root, &key.PublicKey, caKey)
 		must(err)
 		keyDER, err := x509.MarshalECPrivateKey(key)

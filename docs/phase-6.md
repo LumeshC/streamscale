@@ -152,7 +152,7 @@ See the README section "Run frontend + backend".
 
 ## Known limitations
 
-- No authentication; intended for local or internal networks.
+- ~~No authentication.~~ Since Phase 8 every page and API of the dashboard needs a sign-in.
 - Lag history is session-local; there is no stored lag time series (a metrics
   system such as Prometheus is out of scope for this phase).
 - Latency is limited to 3-hour ranges.

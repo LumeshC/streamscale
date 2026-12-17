@@ -121,8 +121,9 @@ The stream processor has a second consumer for `site.events`, apart from the one
 |---|---|---|
 | `SITE_VISITS_RETENTION_DAYS` (processor **and** API, same value) | 7 | days of single visits with the visitor hashes, today included; 3 to 90 |
 | `SITE_TOTALS_RETENTION_MONTHS` (processor) | 13 | months of daily totals; 4 to 120 |
+| `SITE_VISITS_PER_DAY` (processor) | 500000 | visits stored per website and day (UTC); the others are dropped; 0 = no limit |
 
-Metrics: `streamscale_site_visits_total{outcome}` (`stored`, `duplicate`, `unknown_key`, `switched_off`, `other_host`, `too_late`,
+Metrics: `streamscale_site_visits_total{outcome}` (`stored`, `duplicate`, `unknown_key`, `switched_off`, `other_host`, `too_late`, `daily_limit`,
 `malformed`, `failed`), `streamscale_site_visits_waiting`, `streamscale_site_totals_runs_total{outcome}`,
 `streamscale_site_day_compute_seconds`, `streamscale_site_retention_deleted_total{kind}`.
 
@@ -171,8 +172,9 @@ that link; the *Visitors* page does.
   then count as new.
 - `www.example.com` and `example.com` count as one website, but each has its own cookie.
 - iPads that ask for desktop pages count as desktop Safari.
-- **A long flood fills the disk.** One website can store up to 200 visits a second per collector, about 4 GB a day (calculated). There is no
-  limit per day, only the alert `VisitsFlood` and a lower `siteRps`.
+- **A flood uses up the website's day.** Since 2026-12-17 at most 500,000 visits are stored per website and day (UTC), about 140 MB (calculated from the
+  measured size); before, a flood could fill the disk. But the limit cannot tell false visits from real ones: once it is reached, the rest of the day
+  is missing from that website's statistics, and its *Visitors* page says so. Other websites are not affected.
 - A collector that is killed without warning loses what it had not yet passed on, usually under a second of visits.
 - The collector's image is not published; that happens with the first release.
 

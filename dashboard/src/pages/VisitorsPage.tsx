@@ -55,6 +55,12 @@ export default function VisitorsPage({ siteId }: { siteId: string }) {
             Counting is switched off: new visits are ignored. You can switch it on again under Settings.
           </div>
         ) : null}
+        {site.visits_limited_at && Date.now() - Date.parse(site.visits_limited_at) < 7 * 86_400_000 ? (
+          <div className="notice" role="note">
+            More visits arrived than StreamScale stores per day, last {formatAgo(new Date(site.visits_limited_at))}. The others are missing
+            from the statistics. If that is far more than you expect, somebody may be sending false visits; a new key under Settings may stop it.
+          </div>
+        ) : null}
         {visited ? null : <Connect site={site} installation={installation} />}
       </div>
       {visited ? <Statistics site={site} /> : null}

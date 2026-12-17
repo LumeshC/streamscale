@@ -73,12 +73,29 @@ func setMonitoring(ctx context.Context, tx pgx.Tx, id, zone string, on bool, now
 			VALUES ($1, true, $2, $2, $3)
 			ON CONFLICT (site_id) DO UPDATE SET enabled = true, since = $2, next_check_at = $2, next_report_at = $3`,
 			id, now, nextWeekly(id, zone, now.Add(24*time.Hour))) // a first week of hours says nothing
+		if err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO site_watches (site_id, from_at) VALUES ($1, $2)`, id, now)
+		}
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE site_monitors SET enabled = false WHERE site_id = $1`, id); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(ctx, `UPDATE site_watches SET to_at = $2 WHERE site_id = $1 AND to_at IS NULL`, id, now); err != nil {
+		return err
+	}
 	return closeOutage(ctx, tx, id)
+}
+
+// setExpected stores what the start page must contain. A new text is checked at once.
+func setExpected(ctx context.Context, tx pgx.Tx, id, text string, now time.Time) error {
+	res, err := tx.Exec(ctx, `UPDATE sites SET expected_text = NULLIF($2, '')
+		WHERE site_id = $1 AND expected_text IS DISTINCT FROM NULLIF($2, '')`, id, text)
+	if err != nil || res.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE site_monitors SET next_check_at = $2 WHERE site_id = $1 AND enabled`, id, now)
+	return err
 }
 
 // closeOutage ends an open outage whose end nobody saw.
@@ -88,7 +105,7 @@ func closeOutage(ctx context.Context, tx pgx.Tx, site string) error {
 	return err
 }
 
-type dueCheck struct{ site, url string }
+type dueCheck struct{ site, url, text string }
 
 // claimChecks returns websites whose check is due and plans the next one, so that no other process takes
 // them. The rhythm is kept; after a pause it starts anew.
@@ -99,12 +116,12 @@ func (p *Postgres) claimChecks(ctx context.Context, now time.Time, every time.Du
 		UPDATE site_monitors m SET next_check_at = CASE WHEN m.next_check_at > $1 - $2::interval
 			THEN m.next_check_at ELSE $1 END + $2::interval
 		FROM due, sites s WHERE m.site_id = due.site_id AND s.site_id = due.site_id
-		RETURNING s.site_id::text, s.url`, now, every, n)
+		RETURNING s.site_id::text, s.url, COALESCE(s.expected_text, '')`, now, every, n)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (d dueCheck, err error) {
-		return d, r.Scan(&d.site, &d.url)
+		return d, r.Scan(&d.site, &d.url, &d.text)
 	})
 }
 
@@ -164,6 +181,7 @@ func (p *Postgres) deleteOldChecks(ctx context.Context, now time.Time) error {
 	for q, before := range map[string]time.Time{
 		`DELETE FROM site_checks WHERE at < $1`:                          now.Add(-keptChecks),
 		`DELETE FROM site_outages WHERE ended_at < $1`:                   now.Add(-keptOutages),
+		`DELETE FROM site_watches WHERE to_at < $1`:                      now.Add(-keptChecks),
 		`DELETE FROM site_weeks WHERE to_at < $1 AND digest IS NOT NULL`: now.Add(-keptOutages),
 	} {
 		if _, err := p.pool.Exec(ctx, q, before); err != nil {
@@ -180,7 +198,7 @@ type Uptime struct {
 	Up         int  `json:"up"`
 	Down       int  `json:"down"`
 	Unknown    int  `json:"unknown"`
-	Possible   int  `json:"possible"`    // checks that fit into the period, or since the first one ever
+	Possible   int  `json:"possible"`    // checks that fit into the period while they were switched on
 	ResponseMS *int `json:"response_ms"` // median of the successful ones
 }
 
@@ -211,16 +229,16 @@ type Outage struct {
 
 // uptime sums up [from, to) in n equal slots.
 func (p *Postgres) uptime(ctx context.Context, site string, from, to time.Time, n int, every time.Duration) ([]uptimeSlot, error) {
-	rows, err := p.pool.Query(ctx, `WITH first AS (SELECT min(at) AS at FROM site_checks WHERE site_id = $1),
-		slots AS (SELECT i, $2::timestamptz + i * (($3::timestamptz - $2::timestamptz) / $4::int) AS from_at,
+	rows, err := p.pool.Query(ctx, `WITH slots AS (SELECT i, $2::timestamptz + i * (($3::timestamptz - $2::timestamptz) / $4::int) AS from_at,
 			$2::timestamptz + (i + 1) * (($3::timestamptz - $2::timestamptz) / $4::int) AS to_at FROM generate_series(0, $4::int - 1) i)
 		SELECT s.from_at, s.to_at, count(*) FILTER (WHERE c.result = 'up'), count(*) FILTER (WHERE c.result = 'down'),
 			count(*) FILTER (WHERE c.result = 'unknown'),
-			COALESCE(GREATEST(0, extract(epoch FROM s.to_at - GREATEST(s.from_at, f.at)) / extract(epoch FROM $5::interval)), 0)::float8,
+			COALESCE((SELECT sum(extract(epoch FROM LEAST(s.to_at, w.to_at, now()) - GREATEST(s.from_at, w.from_at)) / extract(epoch FROM $5::interval))
+				FROM site_watches w WHERE w.site_id = $1 AND w.from_at < s.to_at AND COALESCE(w.to_at, now()) > s.from_at), 0)::float8,
 			percentile_cont(0.5) WITHIN GROUP (ORDER BY c.response_ms) FILTER (WHERE c.result = 'up')
-		FROM slots s CROSS JOIN first f
+		FROM slots s
 		LEFT JOIN site_checks c ON c.site_id = $1 AND c.at >= s.from_at AND c.at < s.to_at
-		GROUP BY s.i, s.from_at, s.to_at, f.at ORDER BY s.i`, site, from, to, n, every)
+		GROUP BY s.i, s.from_at, s.to_at ORDER BY s.i`, site, from, to, n, every)
 	if err != nil {
 		return nil, err
 	}

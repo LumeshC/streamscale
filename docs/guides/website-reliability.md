@@ -10,6 +10,11 @@ better or worse. Background: [phase-15](../phase-15.md#reliability-152).
 
 The first result appears within a few seconds. Do this only for websites that are yours. **Stop checking** ends it; what was recorded stays.
 
+### An error page that looks fine
+
+Some shops answer "Sorry, out of order" as if it were an ordinary page. To notice that, enter a text that is always on your start page, for example the name of your shop,
+under **Text that must be on the start page**. Choose something that does not change; text that only appears through a script is not seen. Leave it empty to switch this off.
+
 ## Read the result
 
 | Label | Meaning |
@@ -38,6 +43,7 @@ weekly report. Small differences are left out.
 | The website did not answer, or the server does not accept connections | your web host: the server is down or overloaded |
 | The address does not exist (DNS) | your domain provider: was the domain renewed, were its settings changed? |
 | Security certificate expired or for another website | your web host: renew or correct it. Browsers warn visitors until then |
+| The page answers, but your text is missing | open your website: is it an error page? If you changed the page yourself, change the text here, too |
 | The website refuses StreamScale (HTTP 403 or 429) | no outage. Allow the StreamScale bot in your firewall if you want to be checked |
 
 ## What it cannot tell you

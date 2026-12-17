@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	checksAtOnce  = 16
+	checksAtOnce  = 64
 	keptChecks    = 35 * 24 * time.Hour
 	keptOutages   = 400 * 24 * time.Hour // 13 months, also of weekly summaries
 	missedChecks  = 3                    // more in a row are a gap
@@ -102,7 +102,7 @@ func (m *Monitor) claim(ctx context.Context, slots chan struct{}, wg *sync.WaitG
 		wg.Go(func() {
 			defer func() { <-slots }()
 			at := m.time()
-			r := m.Prober.Check(ctx, d.url)
+			r := m.Prober.Check(ctx, d.url, d.text)
 			if ctx.Err() != nil {
 				return
 			}

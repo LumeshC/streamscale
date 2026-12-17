@@ -349,6 +349,8 @@ class Worker:
         mx = metrics.active()
         with mx.stage("html", "render") if mx else contextlib.nullcontext():
             r = self.renderer.render(static.final_url)
+        if r.final_url != static.final_url:  # a script moved on: robots.txt counts there, too
+            self.robots.check(r.final_url)
         body = r.html.encode()
         a.payload = FetchedPayload(
             url=static.url,

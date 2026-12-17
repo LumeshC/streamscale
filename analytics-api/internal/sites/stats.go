@@ -249,7 +249,7 @@ func (s *Postgres) DeleteStats(ctx context.Context, owner, id string) error {
 			return err
 		}
 		for _, q := range []string{`DELETE FROM site_events WHERE site_id = $1`, `DELETE FROM site_daily WHERE site_id = $1`,
-			`DELETE FROM site_days_changed WHERE site_id = $1`, `UPDATE sites SET last_visit_at = NULL WHERE site_id = $1`} {
+			`DELETE FROM site_days_changed WHERE site_id = $1`, `UPDATE sites SET last_visit_at = NULL, visits_limited_at = NULL WHERE site_id = $1`} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err
 			}

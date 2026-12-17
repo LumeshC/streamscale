@@ -91,6 +91,8 @@ func siteFor(host string) http.HandlerFunc {
 			state, _ := watchState.Load().(string)
 			code, err := strconv.Atoi(state)
 			switch {
+			case state == "sorry" && r.URL.Path == "/":
+				page(w, "Sorry, out of order")
 			case state == "private":
 				http.Redirect(w, r, "http://internal-db.test/", http.StatusFound)
 			case err == nil:
@@ -101,6 +103,17 @@ func siteFor(host string) http.HandlerFunc {
 				page(w, "Page", "/")
 			default:
 				http.NotFound(w, r)
+			}
+		}
+	case "rules.test": // a robots.txt as real websites have it
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/robots.txt":
+				fmt.Fprint(w, "User-agent: *\n\nAllow: /\nDisallow: /*?print\nDisallow: /*.tmp$\nDisallow: /admin/\nAllow: /admin/help\n")
+			case "/":
+				page(w, "Rules", "/a", "/a?print=1", "/x.tmp", "/admin/users", "/admin/help")
+			default:
+				page(w, "Page")
 			}
 		}
 	case "relaunch.test":

@@ -44,6 +44,7 @@ spec:
             - {name: ANALYTICS_ALLOWED_LATENESS_MS, value: "30000"}
             - {name: EVENTS_RETENTION_DAYS, value: {{ .Values.config.eventsRetentionDays | quote }}}
             - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
+            - {name: SITE_VISITS_PER_DAY, value: {{ int64 .Values.config.siteVisitsPerDay | quote }}}
             - {name: SITE_TOTALS_RETENTION_MONTHS, value: {{ .Values.config.siteTotalsRetentionMonths | quote }}}
             - {name: REDIS_POOL_SIZE, value: "20"}
             - {name: REDIS_OP_TIMEOUT_MS, value: "300"}

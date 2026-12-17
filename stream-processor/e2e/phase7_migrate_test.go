@@ -46,7 +46,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		DROP TABLE site_weeks, site_outages, site_checks, site_monitors;
+		DROP TABLE site_watches, site_weeks, site_outages, site_checks, site_monitors;
 		DROP VIEW site_event_values;
 		DROP TABLE site_events, site_daily, site_days_changed;
 		DROP TABLE site_report_findings, site_report_pages, site_reports, sites;
@@ -89,8 +89,8 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), max(version) FROM schema_migrations`).Scan(&versions, &maxV); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 19 || maxV != 19 {
-		t.Fatalf("schema_migrations: %d rows, max %d; want 19 rows, max 19", versions, maxV)
+	if versions != 20 || maxV != 20 {
+		t.Fatalf("schema_migrations: %d rows, max %d; want 20 rows, max 20", versions, maxV)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events); err != nil {
 		t.Fatal(err)

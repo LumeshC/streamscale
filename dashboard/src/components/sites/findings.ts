@@ -15,6 +15,10 @@ const ERRORS: Record<string, string> = {
   too_many_redirects: "Too many redirects",
   render_timeout: "The page did not answer in time",
   render_failed: "The browser could not open the page",
+  certificate_expired: "The security certificate has expired",
+  certificate_wrong_host: "The security certificate is for another website",
+  certificate_unknown: "The issuer of the security certificate is not known to StreamScale",
+  tls_failed: "No secure connection was possible",
 };
 
 /** Why a page was not read, in words; null if the HTTP status already says it. */
@@ -35,6 +39,7 @@ export function findingText(f: Finding): string {
       parts.push(n("http_status") !== null ? `HTTP ${n("http_status")}` : null);
       break;
     case "not_checked":
+    case "certificate_invalid":
     case "redirect_loop":
       parts.push(n("http_status") !== null ? `HTTP ${n("http_status")}` : null, errorText(s("error_code"), n("http_status")));
       break;

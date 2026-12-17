@@ -106,14 +106,17 @@ off by default. Then the API process opens the start page every 5 minutes, recor
 | Result | When |
 |---|---|
 | Up | the last address, after at most 5 redirects, answers below 400 |
-| Down | 404, 410, 5xx and other errors; no answer within 20 s; unknown host; refused or lost connection; endless redirect; expired or wrong certificate |
-| Unknown | 401, 403, 407 or 429 (the website answers, but not to StreamScale); certificate of an unknown issuer; StreamScale's own limits, address rules or connection |
+| Down | 404, 410, 5xx and other errors; no answer within 20 s; unknown host; refused or lost connection; endless redirect; expired or wrong certificate; the expected text is missing |
+| Unknown | 401, 403, 407 or 429 (the website answers, but not to StreamScale); certificate of an unknown issuer; page longer than 2 MB without the expected text in them; StreamScale's own limits, address rules or connection |
 
 - A failed check is repeated after 20 s. Only the second failure counts.
 - If there is no proper answer at all, the reference addresses are asked. If none of them answers, StreamScale itself is offline: unknown.
 - Unknown checks count neither as up nor as down. **Uptime = up / (up + down)**, rounded down, so 100 % means no failed check.
+- **Expected text** (optional, up to 200 characters): the start page must contain it, its title included. Case and spaces do not matter. It tells a page
+  that says "Sorry, out of order" with status 200 from a good one. Text that a script adds later is not seen.
 - Times without checks (computer asleep, StreamScale stopped) are gaps. The dashboard shows how many possible checks were not made,
-  counted from the website's first check that is still kept; that includes times when the owner had switched the checks off.
+  counted only while the checks were switched on (table `site_watches`). For times before the update to migration 0020 this is known only for the
+  checks that were switched on then.
 - An outage begins with the first failed check and ends with the next successful one. If more than three checks are missing in between,
   or the checks are switched off, its end is unknown: "at least" is then written before its length.
 
@@ -136,7 +139,7 @@ After the checks are switched on, the first weekly report comes at least a day l
 
 `internal/sites`: `probe.go` (one check), `monitor.go` (the loop), `monitor_store.go` (checks, outages, uptime), `weeks.go` (weekly report), `reliability.go` (API).
 Migration 0019 adds `site_monitors`, `site_checks`, `site_outages` and `site_weeks`. Every API process looks for due checks every 5 s and claims them
-with `FOR UPDATE SKIP LOCKED`, so a check is made once however many processes run; at most 16 run at a time per process. A check that is running while
+with `FOR UPDATE SKIP LOCKED`, so a check is made once however many processes run; at most 64 run at a time per process. A check that is running while
 the process stops is dropped and leaves a gap.
 
 Checks go through the egress proxy's entrance for visits (port 3129), with the same address rules as every page read, also after a redirect. They
@@ -172,9 +175,32 @@ books.toscrape.com, an unknown host, certificates of badssl.com) gave the right 
 
 ### Known limits of 15.2
 
-- Not live on the Compose stack yet. No website has been watched for days, and no weekly report has come at its real time; the tests set the date.
+- Live on the Compose stack since 2026-12-17. No website has been watched for days, and no weekly report has come at its real time; the tests set the date.
 - All checks come from one place. A problem of only some visitors or countries is not seen, and while this computer sleeps nothing is checked.
-- Only the start page is checked, and only whether it answers: a page that says "Sorry, out of order" with status 200 counts as up.
+- Only the start page is checked. An error page with status 200 counts as up unless the owner has set an expected text.
 - Outages are shown in the dashboard only (decision A3); nobody is called.
-- With one process, 16 checks at a time and the longest possible check (two attempts of 20 s and 20 s between them, while the reference addresses answer at once),
-  about 80 websites that are all down fit into 5 minutes. This is calculated, not measured.
+- With one process, 64 checks at a time and the longest possible check (two attempts of 20 s and 20 s between them, while the reference addresses answer at once),
+  about 320 websites that are all down fit into 5 minutes. This is calculated, not measured.
+
+## Gaps closed on 2026-12-17
+
+Known limits of earlier phases that were repaired together. Migration 0020 (additive), OpenAPI 1.14.0.
+
+| Gap | Now |
+|---|---|
+| `robots.txt`: no wildcards, the first matching rule counted instead of the most specific one, an empty line ended a group (Phase 7) | own reader after RFC 9309, for pages, reports, sitemaps and `Crawl-delay` |
+| A broken certificate was reported as "could not connect" and tried again (Phase 13) | errors `certificate_expired`, `certificate_wrong_host`, `certificate_unknown` and `tls_failed`, not repeated. The first two are the new finding `certificate_invalid` (problem); an unknown issuer stays "not checked", because browsers may still accept it |
+| An address that a script moves to was not checked against `robots.txt` (Phase 13) | checked; a forbidden page's content is not used |
+| A flood of visits could fill the disk (Phase 14) | [`SITE_VISITS_PER_DAY`](phase-14.md#how-visits-are-stored-142), with a notice for the owner |
+| "Not made" checks included times when they were switched off (15.2) | only times while they were on |
+| An error page with status 200 counted as reachable (15.2) | optional expected text |
+| About 80 websites that are all down fit into 5 minutes (15.2) | about 320 (calculated) |
+
+**Upgrading:** stream processor first (migration 0020), then worker, API and dashboard.
+
+Still open, each a project of its own: database accounts with fewer rights per service, and access rules for Kafka; a system call filter for the document
+parsers; a separate queue for website reports, so that they do not hold up other extractions; metrics of the host and log search.
+
+**Tests,** 2026-12-17 in the test VM: Go unit tests, lint, staticcheck, chart and monitoring checks, worker unit tests (329), dashboard (127), and the complete
+end-to-end suites of the API (757 s and 53 s) and the processor (247 s) pass. New: `gaps_test.go`, `test_robots_rules.py`, `TestSiteVisitsDailyLimit`,
+`TestExpectedText`. Not live yet.

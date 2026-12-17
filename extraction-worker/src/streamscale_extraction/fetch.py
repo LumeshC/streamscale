@@ -221,9 +221,37 @@ class Fetcher:
                 except httpx.DecodingError as exc:
                     raise ExtractionError("parse_error", "response body could not be decoded") from exc
                 except httpx.TransportError as exc:
+                    if tls := _tls_error(exc):
+                        raise tls from exc
                     raise ExtractionError(
                         "upstream_connect_failed", f"connection failed ({type(exc).__name__})"
                     ) from exc
+
+
+# Why no secure connection was possible. Not repeated: a certificate does not heal within minutes.
+TLS_CODES = {
+    "certificate_expired": "the server's certificate has expired",
+    "certificate_wrong_host": "the server's certificate is for another host",
+    "certificate_unknown": "the issuer of the server's certificate is not trusted",
+    "tls_failed": "no secure connection was possible",
+}
+
+
+def _tls_error(exc: BaseException) -> ExtractionError | None:
+    cause: BaseException | None = exc
+    for _ in range(10):
+        if cause is None:
+            return None
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            # X509_V_ERR_CERT_HAS_EXPIRED, X509_V_ERR_HOSTNAME_MISMATCH
+            code = {10: "certificate_expired", 62: "certificate_wrong_host"}.get(
+                cause.verify_code, "certificate_unknown"
+            )
+            return ExtractionError(code, TLS_CODES[code])
+        if isinstance(cause, ssl.SSLError) and not isinstance(cause, ssl.SSLEOFError | ssl.SSLZeroReturnError):
+            return ExtractionError("tls_failed", TLS_CODES["tls_failed"])
+        cause = cause.__cause__ or cause.__context__
+    return None
 
 
 _known_egress = {

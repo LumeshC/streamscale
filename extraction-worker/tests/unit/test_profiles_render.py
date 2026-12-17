@@ -306,6 +306,22 @@ def test_auto_falls_back_to_static_when_render_fails(site: Site) -> None:
     assert res["source_type"] == "html" and any(w["code"] == "render_failed" for w in res["warnings"])
 
 
+def test_robots_counts_where_a_script_leads(site: Site) -> None:
+    site.add("https://app.example/robots.txt", "User-agent: *\nDisallow: /secret\n")
+
+    def moved(_r: httpx.Request) -> httpx.Response:
+        body = json.loads(rendered_ok(_r).content)
+        return httpx.Response(200, json={**body, "final_url": "https://app.example/secret/x"})
+
+    h = spa_harness(site, moved)
+    doc = run_job(h, "always")
+    src = h.db.sources[doc["source_id"]]
+    assert src["status"] == "failed" and src["last_error_code"] == "robots_disallowed"
+    h = spa_harness(site, moved)
+    run_job(h, "auto")  # what the page itself says may be used
+    assert stored_result(h)["source_type"] == "html"
+
+
 def test_always_mode_render_failure_is_retried(site: Site) -> None:
     h = spa_harness(site, lambda _r: httpx.Response(504, json={"error": "render_timeout"}))
     doc = run_job(h, "always")
