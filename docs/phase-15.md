@@ -92,6 +92,11 @@ and the complete end-to-end suites of the API (505 s), the processor (247 s) and
   both devices; renderer peak 679 MiB, no memory kill). A complete report of a real website has not been made yet.
 - A worker handles one page at a time, also while it is measured. With a single worker, other extraction jobs wait meanwhile (up to 90 s per
   page at the default). `SITE_REPORT_MEASURED_PAGES=0` avoids that; more workers shorten it.
+- Fixed on 2026-12-17, found by the checks on GitHub: each measurement left dead browser processes behind, which counted towards the
+  container's process limit (256). With the old image and one simple page the 8th measurement in a row failed; on GitHub one hung
+  for 170 s and held up other reports. The renderer's image now starts with `tini`, which clears them (45 measurements in a row, no growth), and the limit
+  in Compose is 512, because normal use already peaked at 234. **The live stack needs the new renderer image and its container
+  recreated**; until then restarting the renderer clears the dead processes.
 - In the tests the renderer used up to 639 MiB while measuring (its limit in Compose is 1 GiB). Large pages rendered at the same time need
   more; this was not measured.
 - A website whose certificate browsers reject cannot be measured.

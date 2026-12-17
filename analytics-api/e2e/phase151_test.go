@@ -156,6 +156,31 @@ func phase151Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		}
 	})
 
+	// Dead processes count towards the container's process limit: with enough of them no browser starts any more.
+	t.Run("phase 15.1: closed browsers leave no dead processes", func(t *testing.T) {
+		var got string
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+			code, out, err := e.renderer.Exec(ctx, []string{"python", "-c", `
+import glob
+n = 0
+for f in glob.glob("/proc/[0-9]*/stat"):
+    try:
+        n += open(f).read().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        pass
+print(n)
+`}, tcexec.Multiplexed())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(out)
+			if got = strings.TrimSpace(string(b)); code == 0 && got == "0" {
+				return
+			}
+		}
+		t.Errorf("dead processes in the renderer: %s", got)
+	})
+
 	t.Run("phase 15.1: the measuring browser reaches no private address", func(t *testing.T) {
 		code, out, err := e.renderer.Exec(ctx, []string{"python", "-c", `
 import urllib.request, urllib.error

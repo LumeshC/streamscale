@@ -287,7 +287,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pids := int64(256)
+	pids := int64(512)
 	rd, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("extraction-renderer/Dockerfile", "runtime"),

@@ -490,7 +490,7 @@ services:
       - no-new-privileges:true
       - seccomp=../../extraction-renderer/seccomp_profile.json
     mem_limit: 1g
-    pids_limit: 256
+    pids_limit: 512 # three browsers (two to render, one to measure) use about 230 with a simple page
     networks: [ss-egress]
 
   # Python extraction workers. Only on internal networks: no direct internet
