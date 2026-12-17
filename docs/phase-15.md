@@ -203,4 +203,4 @@ parsers; a separate queue for website reports, so that they do not hold up other
 
 **Tests,** 2026-12-17 in the test VM: Go unit tests, lint, staticcheck, chart and monitoring checks, worker unit tests (329), dashboard (127), and the complete
 end-to-end suites of the API (757 s and 53 s) and the processor (247 s) pass. New: `gaps_test.go`, `test_robots_rules.py`, `TestSiteVisitsDailyLimit`,
-`TestExpectedText`. Not live yet.
+`TestExpectedText`. Live on the Compose stack since 2026-12-17.
