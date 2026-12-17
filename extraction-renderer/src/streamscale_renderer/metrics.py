@@ -27,19 +27,24 @@ class Metrics:
         self.seconds = Histogram(
             f"{NS}_render_seconds", "Render request duration by outcome.", ["outcome"], buckets=SLOW, registry=r
         )
+        self.measures = Counter(f"{NS}_measure_total", "Load time measurements by outcome.", ["outcome"], registry=r)
+        self.measure_seconds = Histogram(
+            f"{NS}_measure_seconds", "Duration of measurements (two devices).", ["outcome"], buckets=SLOW, registry=r
+        )
         self.restarts = Counter(
             f"{NS}_browser_restarts_total", "Chromium restarts by reason (crash, recycle).", ["reason"], registry=r
         )
         self.queue = Gauge(f"{NS}_render_queue_depth", "Render jobs waiting for a browser.", registry=r)
         for o in OUTCOMES:  # known series start at 0
             self.renders.labels(o)
+            self.measures.labels(o)
         for reason in ("crash", "recycle"):
             self.restarts.labels(reason)
 
-    def rendered(self, outcome: str, seconds: float) -> None:
+    def rendered(self, outcome: str, seconds: float, measure: bool = False) -> None:
         o = outcome if outcome in OUTCOMES else "other"
-        self.renders.labels(o).inc()
-        self.seconds.labels(o).observe(seconds)
+        (self.measures if measure else self.renders).labels(o).inc()
+        (self.measure_seconds if measure else self.seconds).labels(o).observe(seconds)
 
     def text(self) -> bytes:
         return generate_latest(self.registry)

@@ -59,7 +59,7 @@ A report ends with `all_pages_read`, `page_limit`, `time_limit`, `cancelled` or 
 
 The checks run once, when a report ends, whatever ended it. The report then has a `summary`: findings per check
 and severity, response time and HTML size (median, 95th percentile, largest), and the number of links to other
-websites. There is no overall score (decision W3).
+websites. There is no overall score (decision W3). Checks of load time and of what customers look for: [phase-15](phase-15.md#new-checks).
 
 | Check | Group | Severity | Meaning |
 |---|---|---|---|
@@ -95,7 +95,7 @@ A *problem* affects visitors now, a *warning* should be fixed, *info* is worth k
 What the report does not claim:
 
 - **Response time** is how long StreamScale needed to fetch the page from where it runs, with redirects. It is not
-  the load time in a browser.
+  the load time in a browser, which is measured separately for a few pages ([phase-15](phase-15.md)).
 - The security checks are ordinary page requests. They are not a security audit.
 - A page that could not be read is `not_checked`, never broken or fine. After a limit or cancel, only the pages
   that were read are judged.

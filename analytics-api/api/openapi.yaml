@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.11.0
+  version: 1.12.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -2148,6 +2148,7 @@ components:
             not_read: { type: integer }
             waiting: { type: integer }
             files: { type: integer }
+        measuring: { type: boolean, description: "All pages were read; the load time of the most important ones is being measured." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time, nullable: true }
@@ -2167,13 +2168,78 @@ components:
             type: object
             properties:
               check: { type: string }
-              group: { type: string, enum: [links, search, accessibility, mobile, security] }
+              group: { type: string, enum: [links, speed, customers, search, accessibility, mobile, security] }
               severity: { type: string, enum: [problem, warning, info] }
               title: { type: string }
               count: { type: integer }
         response_ms: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Time StreamScale needed to fetch a page (with redirects), not the load time in a browser." }
         page_bytes: { allOf: [{ $ref: "#/components/schemas/SiteReportStats" }], nullable: true, description: "Size of the HTML." }
         external_links: { type: integer, description: "Links to other websites; they are not checked." }
+        speed:
+          type: array
+          nullable: true
+          description: |
+            The start page and the pages most pages link to, opened once in a browser as a phone and as a
+            desktop computer with a simulated connection. Null in reports made before 1.12.0.
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              title: { type: string, nullable: true }
+              phone: { allOf: [{ $ref: "#/components/schemas/SiteReportMeasurement" }], nullable: true }
+              desktop: { allOf: [{ $ref: "#/components/schemas/SiteReportMeasurement" }], nullable: true }
+              error_code: { type: string, nullable: true, description: "Why nothing could be measured." }
+        customers:
+          type: array
+          nullable: true
+          description: What customers look for. Null in reports made before 1.12.0.
+          items:
+            type: object
+            properties:
+              item: { type: string, enum: [phone, email, form, contact, address, map, hours, prices, about, privacy, terms, legal] }
+              state:
+                type: string
+                enum: [found, not_found, unknown]
+                description: |
+                  `not_found`: not on the pages that were read. `unknown`: recognised by words, and the
+                  website is in a language whose words StreamScale does not know.
+              url: { type: string, nullable: true, description: "A page that has it or, for a topic of its own, that page." }
+        profile:
+          type: object
+          nullable: true
+          description: How the start page appears in search results and shared links, and what all pages have in common.
+          properties:
+            url: { type: string, description: The start page. }
+            title: { type: string, nullable: true }
+            description: { type: string, nullable: true }
+            share_title: { type: string, nullable: true }
+            share_description: { type: string, nullable: true }
+            share_image: { type: boolean }
+            languages: { type: array, items: { type: string } }
+            social: { type: array, items: { type: string } }
+            structured_data: { type: array, items: { type: string } }
+    SiteReportMeasurement:
+      type: object
+      description: One simulated visit with an empty cache. Null values could not be measured.
+      properties:
+        error_code: { type: string, description: Present if this device could not be measured. }
+        ttfb_ms: { type: integer, nullable: true, description: Until the first byte arrived. }
+        fcp_ms: { type: integer, nullable: true, description: Until the first content was visible. }
+        lcp_ms: { type: integer, nullable: true, description: Until the largest content was visible. }
+        lcp_image: { type: string, nullable: true, description: The image that is the largest content. }
+        cls: { type: number, nullable: true, description: How much content moved (Cumulative Layout Shift). }
+        load_ms: { type: integer, nullable: true, description: Until everything was loaded; null if that took too long. }
+        bytes: { type: integer, nullable: true }
+        requests: { type: integer, nullable: true }
+        bytes_by_type: { type: object, additionalProperties: { type: integer } }
+        largest_files: { type: array, items: { type: object, properties: { url: { type: string }, type: { type: string }, bytes: { type: integer } } } }
+        missing_files: { type: integer, description: Files of the website itself that answered 404, 410 or 5xx. }
+        missing_examples: { type: array, items: { type: object, properties: { url: { type: string }, http_status: { type: integer } } } }
+        script_errors: { type: integer }
+        script_error_examples: { type: array, items: { type: string } }
+        content_width: { type: integer, nullable: true, description: Pixels; null if visitors cannot scroll sideways. }
+        screen_width: { type: integer, nullable: true }
+        incomplete: { type: boolean, description: "StreamScale's own limits kept files away, so the numbers are not judged." }
     SiteReportStats:
       type: object
       properties:
@@ -2185,7 +2251,7 @@ components:
       type: object
       properties:
         check: { type: string }
-        group: { type: string, enum: [links, search, accessibility, mobile, security] }
+        group: { type: string, enum: [links, speed, customers, search, accessibility, mobile, security] }
         severity: { type: string, enum: [problem, warning, info] }
         title: { type: string }
         url: { type: string, nullable: true, description: "Null: concerns the whole website." }

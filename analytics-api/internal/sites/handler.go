@@ -68,6 +68,7 @@ type reportView struct {
 	PageLimit   int        `json:"page_limit"`
 	Truncated   bool       `json:"truncated"`
 	Pages       Counts     `json:"pages"`
+	Measuring   bool       `json:"measuring"` // all pages were read; load times are being measured
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	CompletedAt *time.Time `json:"completed_at"`
@@ -137,7 +138,7 @@ func viewFindings(fs []Finding) []findingView {
 
 func viewReport(r Report) reportView {
 	return reportView{ReportID: r.ID, SiteID: r.SiteID, Status: r.Status, EndReason: r.EndReason, Host: r.Host,
-		PageLimit: r.PageLimit, Truncated: r.Truncated, Pages: r.Counts, CreatedAt: r.CreatedAt.UTC(),
+		PageLimit: r.PageLimit, Truncated: r.Truncated, Pages: r.Counts, Measuring: r.Measuring > 0, CreatedAt: r.CreatedAt.UTC(),
 		UpdatedAt: r.UpdatedAt.UTC(), CompletedAt: r.CompletedAt, Summary: r.Summary}
 }
 

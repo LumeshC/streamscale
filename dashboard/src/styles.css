@@ -735,6 +735,16 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .check-group + .check-group { margin-top: 18px; }
 .finding-text { color: var(--ink-2); }
 .finding-from { color: var(--ink-3); font-size: 12.5px; }
+.previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.previews figure { margin: 0; min-width: 0; }
+.preview { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-wrap: anywhere; }
+.preview-image {
+  display: grid; place-items: center; height: 90px; margin-bottom: 10px; border-radius: 6px;
+  background: var(--wash); color: var(--ink-2); font-size: 12.5px;
+}
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 0; font-size: 13.5px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 .card .actions + .confirm, .card .row + .field-error { margin-top: 10px; }
 
 /* ---- Phase 14: visitors ---- */

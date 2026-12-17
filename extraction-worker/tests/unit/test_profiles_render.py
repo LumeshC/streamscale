@@ -7,12 +7,14 @@ from typing import Any
 import httpx
 import pytest
 
+from streamscale_extraction import contract
 from streamscale_extraction.classify import classify
 from streamscale_extraction.connectors import connector_for
 from streamscale_extraction.connectors.base import ExtractContext
 from streamscale_extraction.errors import ExtractionError
 from streamscale_extraction.fetch import FetchedPayload
 from streamscale_extraction.render import RendererClient, needs_render
+from streamscale_extraction.worker import Incoming
 from tests.conftest import Harness, Site, fixture_bytes, job_message
 
 
@@ -153,6 +155,78 @@ def test_renderer_client_unreachable_and_bad_json() -> None:
     with pytest.raises(ExtractionError) as ei:
         client(lambda _r: httpx.Response(200, content=b"<html>")).render("https://a.example/")
     assert ei.value.code == "render_failed"
+
+
+PHONE = {
+    "ttfb_ms": 600,
+    "lcp_ms": 2400,
+    "cls": 0,
+    "bytes": 5,
+    "lcp_image": None,
+    "load_ms": "soon",
+    "surprise": 1,
+    "incomplete": False,
+    "requests": True,
+    "bytes_by_type": {"image": 5},
+}
+
+
+def measured(_r: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"phone": PHONE, "desktop": {"error_code": "render_timeout"}})
+
+
+def test_measurement_keeps_known_values_only() -> None:
+    want = {"ttfb_ms": 600, "lcp_ms": 2400, "cls": 0.0, "bytes": 5, "incomplete": False, "bytes_by_type": {"image": 5}}
+    assert client(measured).measure("https://a.example/") == {
+        "phone": want,
+        "desktop": {"error_code": "render_timeout"},
+    }
+    for answer in ([], {"phone": 1}):
+        with pytest.raises(ExtractionError) as ei:
+            client(lambda _r, a=answer: httpx.Response(200, json=a)).measure("https://a.example/")
+        assert ei.value.code == "render_failed"
+
+
+@pytest.mark.parametrize(
+    "credential,content_type,answer,want",
+    [
+        (contract.SITE_REPORT_CREDENTIAL, "text/html", measured, "succeeded"),
+        (contract.SITE_REPORT_CREDENTIAL, "application/pdf", measured, "failed"),
+        (
+            contract.SITE_REPORT_CREDENTIAL,
+            "text/html",
+            lambda _r: httpx.Response(424, json={"error": "http_404"}),
+            "failed",
+        ),
+        ("k1", "text/html", measured, "content"),  # nobody else can ask for it
+    ],
+)
+def test_worker_measures_for_reports(site: Site, credential: str, content_type: str, answer: Any, want: str) -> None:
+    body = fixture_bytes("article.html") if content_type == "text/html" else b"%PDF-1.4 nothing"
+    site.add(SPA_URL, body, headers={"content-type": content_type})
+    h = Harness(site)
+    paths: list[str] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        paths.append(r.url.path)
+        out: httpx.Response = answer(r)
+        return out
+
+    h.worker.renderer = client(handler)
+    doc = job_message(SPA_URL, api_key_id=credential)
+    doc["options"]["measure"] = True
+    h.db.add_source(doc["source_id"], max_attempts=1)
+    h.worker.handle(Incoming("extraction.jobs", 0, 1, doc["source_id"], json.dumps(doc).encode()))
+    status = h.db.sources[doc["source_id"]]["status"]
+    if want == "failed":
+        assert status == "failed"
+        return
+    assert status == "succeeded"
+    meta = json.loads(next(v for k, v in h.store.objects.items() if k.endswith("result.json"))[0])["metadata"]
+    if want == "content":
+        assert paths == [] and "audit" not in meta
+    else:
+        assert paths == ["/measure"] and meta["audit"]["browser"]["phone"]["lcp_ms"] == 2400
 
 
 # ---------------- worker render paths ----------------

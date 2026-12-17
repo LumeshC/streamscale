@@ -112,7 +112,9 @@ func phase132Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			"robots_blocked": {"/blocked"}, "sitemap_missing": {""}, "image_alt_missing": {"/"}, "language_missing": {"/"},
 			"viewport_missing": {"/"}, "no_https": {"http://faults.test/plain"}, "http_not_redirected": {""}, "insecure_content": {"/"},
 			"certificate_expiring": {""}, "hsts_missing": read[:len(read)-1], "csp_missing": read, "nosniff_missing": read,
-			"referrer_policy_missing": read,
+			"referrer_policy_missing": read, "contact_missing": {""}, "privacy_missing": {""},
+			"text_thin":           {"/", "/chain3", "/dup1", "/dup2", "/long", "/two-headings", "http://faults.test/plain"},
+			"share_image_missing": {"/", "/chain3", "/dup1", "/dup2", "/long", "/canonical", "/two-headings", "http://faults.test/plain"},
 		}
 		for check, urls := range want {
 			if len(got[check]) != len(urls) {

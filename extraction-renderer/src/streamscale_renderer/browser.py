@@ -39,6 +39,17 @@ class Job:
     error: RenderError | None = None
 
 
+def launch(pw: Any, proxy_url: str) -> Any:
+    return pw.chromium.launch(
+        headless=True,
+        # Chromium's own sandbox stays ON (Playwright defaults it off). Needs the Playwright
+        # seccomp profile + CAP_SYS_CHROOT in the bounding set (see docker-compose.yml).
+        chromium_sandbox=True,
+        proxy={"server": proxy_url, "bypass": "<-loopback>"},
+        args=["--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run"],
+    )
+
+
 def render_page(browser: Any, job: Job, cfg: Config) -> dict[str, Any]:
     from playwright.sync_api import Error as PWError
     from playwright.sync_api import TimeoutError as PWTimeout
@@ -139,21 +150,11 @@ class Pool:
         except queue.Full as exc:
             raise RenderError("render_busy", "renderer is at capacity", 503) from exc
 
-    def _launch(self, pw: Any) -> Any:
-        return pw.chromium.launch(
-            headless=True,
-            # Chromium's own sandbox stays ON (Playwright defaults it off). Needs the Playwright
-            # seccomp profile + CAP_SYS_CHROOT in the bounding set (see docker-compose.yml).
-            chromium_sandbox=True,
-            proxy={"server": self.cfg.proxy_url, "bypass": "<-loopback>"},
-            args=["--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run"],
-        )
-
     def _run(self) -> None:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
-            browser = self._launch(pw)
+            browser = launch(pw, self.cfg.proxy_url)
             with self._lock:
                 self._started += 1
                 if self._started == self.cfg.concurrency:
@@ -186,4 +187,4 @@ class Pool:
             browser.close()
         except Exception:  # noqa: BLE001, S110 - already dead
             pass
-        return self._launch(pw)
+        return launch(pw, self.cfg.proxy_url)

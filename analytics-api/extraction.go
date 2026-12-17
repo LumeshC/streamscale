@@ -132,8 +132,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	go svc.RunSweeper(sweepCtx, store) // dispatch/lease recovery needs Kafka; job purge does not
 	siteStore, siteMetrics := sites.NewPostgres(pool), sites.NewMetrics(ob.reg)
 	if pub != nil { // Phase 13: without Kafka nothing can be read, so reports wait
-		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval, Log: log,
-			Metrics: siteMetrics}).Run(sweepCtx)
+		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval,
+			Measured: ec.ReportMeasured, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
 	}
 	go func() { // expired sessions
 		t := time.NewTicker(10 * time.Minute)

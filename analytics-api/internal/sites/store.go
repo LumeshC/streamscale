@@ -52,6 +52,7 @@ type Report struct {
 	CreatedAt, UpdatedAt     time.Time
 	CompletedAt              *time.Time
 	Counts                   Counts
+	Measuring                int      // pages whose load time is still being measured
 	Summary                  *Summary // once the report has ended
 }
 
@@ -240,7 +241,7 @@ func (p *Postgres) DeleteSite(ctx context.Context, owner, id string) error {
 
 const reportCols = `r.report_id::text, r.site_id::text, r.status, r.host, r.end_reason, r.page_limit, r.truncated,
 	r.created_at, r.updated_at, r.completed_at, c.found, c.read, c.redirect, c.external, c.failed, c.not_read,
-	c.waiting, c.files, r.summary`
+	c.waiting, c.files, c.measuring, r.summary`
 
 func (p *Postgres) reports(ctx context.Context, where string, args ...any) ([]Report, error) {
 	rows, err := p.pool.Query(ctx, `SELECT `+reportCols+` FROM site_reports r CROSS JOIN LATERAL (
@@ -251,7 +252,8 @@ func (p *Postgres) reports(ctx context.Context, where string, args ...any) ([]Re
 			       count(*) FILTER (WHERE kind = 'page' AND status = 'failed') AS failed,
 			       count(*) FILTER (WHERE kind = 'page' AND status = 'not_read') AS not_read,
 			       count(*) FILTER (WHERE kind = 'page' AND status IN ('pending', 'reading')) AS waiting,
-			       count(*) FILTER (WHERE kind = 'file') AS files
+			       count(*) FILTER (WHERE kind = 'file') AS files,
+			       count(*) FILTER (WHERE kind = 'browser' AND status IN ('pending', 'reading')) AS measuring
 			  FROM site_report_pages WHERE report_id = r.report_id) c
 		WHERE `+where+` ORDER BY r.created_at DESC, r.report_id`, args...)
 	if err != nil {
@@ -262,7 +264,7 @@ func (p *Postgres) reports(ctx context.Context, where string, args ...any) ([]Re
 		c := &r.Counts
 		err := row.Scan(&r.ID, &r.SiteID, &r.Status, &r.Host, &r.EndReason, &r.PageLimit, &r.Truncated, &r.CreatedAt,
 			&r.UpdatedAt, &r.CompletedAt, &c.Found, &c.Read, &c.Redirect, &c.External, &c.Failed, &c.NotRead,
-			&c.Waiting, &c.Files, &r.Summary)
+			&c.Waiting, &c.Files, &r.Measuring, &r.Summary)
 		return r, err
 	})
 }
@@ -300,7 +302,7 @@ func (p *Postgres) Pages(ctx context.Context, owner, reportID, kind, status stri
 	rows, err := p.pool.Query(ctx, `SELECT page_id, url, kind, status, depth, http_status, fetch_ms, final_url,
 			content_type, title, error_code, bytes, read_at, redirects, links_in, facts
 		FROM site_report_pages
-		WHERE report_id = $1 AND (kind = $2 OR ($2 = '' AND kind <> 'probe')) AND ($3 = '' OR status = $3) AND page_id > $4
+		WHERE report_id = $1 AND (kind = $2 OR ($2 = '' AND kind NOT IN ('probe', 'browser'))) AND ($3 = '' OR status = $3) AND page_id > $4
 		ORDER BY page_id LIMIT $5`, reportID, kind, status, after, limit)
 	if err != nil {
 		return nil, err
@@ -521,7 +523,7 @@ type Step struct {
 // link to, and creates the next batch or ends the report. Everything happens in one transaction, so
 // a crash at any point neither loses a page nor reads it twice. A report that another API process is
 // working on, or that has ended meanwhile, is left alone.
-func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id string, now time.Time) (Step, error) {
+func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id string, measured int, now time.Time) (Step, error) {
 	var st Step
 	err := p.inTx(ctx, func(tx pgx.Tx) error {
 		st = Step{}
@@ -552,8 +554,10 @@ func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id strin
 		}
 		st.Took = now.Sub(started)
 		if !now.Before(deadline) {
-			st.End = endTimeLimit
-			return finish(ctx, tx, policy, id, reportCompleted, endTimeLimit)
+			if st.End, err = endAtDeadline(ctx, tx, id); err != nil {
+				return err
+			}
+			return finish(ctx, tx, policy, id, reportCompleted, st.End)
 		}
 		outcomes, refused, startOpen, err := loadOutcomes(ctx, tx, id)
 		if err != nil {
@@ -625,12 +629,19 @@ func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id strin
 			return nil // everything else waits for the start page
 		}
 		read, end := next(s)
+		measure := false
 		if end != "" {
-			st.End = end
-			return finish(ctx, tx, policy, id, reportCompleted, end)
+			// Everything was read. The most important pages are measured before the report ends.
+			if read, err = addMeasurements(ctx, tx, id, measured); err != nil {
+				return err
+			}
+			if measure = len(read) > 0; !measure {
+				st.End = end
+				return finish(ctx, tx, policy, id, reportCompleted, end)
+			}
 		}
 		if len(read) > 0 {
-			if st.Batch, err = createBatch(ctx, tx, id, owner, requestID, read, now); err != nil {
+			if st.Batch, err = createBatch(ctx, tx, id, owner, requestID, read, measure, now); err != nil {
 				return err
 			}
 		}
@@ -642,6 +653,45 @@ func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id strin
 		return Step{}, err
 	}
 	return st, nil
+}
+
+// addMeasurements adds the rows that measure up to n pages in a browser: the start page and the pages that
+// most pages link to, without those that customers rarely open. Nothing once it has been done.
+func addMeasurements(ctx context.Context, tx pgx.Tx, id string, n int) ([]row, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO site_report_pages (report_id, url, url_key, path_key, kind, depth, status)
+		SELECT $1, COALESCE(g.final_url, g.url), g.url_key, g.path_key, 'browser', g.depth, 'pending'
+		FROM site_report_pages g
+		WHERE g.report_id = $1 AND g.kind = 'page' AND g.status = 'read' AND g.facts IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM site_report_pages WHERE report_id = $1 AND kind = 'browser')
+		  AND (g.depth = 0 OR (g.facts->>'noindex' IS DISTINCT FROM 'true' AND NOT EXISTS (
+			SELECT 1 FROM site_report_pages l, jsonb_each_text(l.facts->'customer'->'links') t
+			WHERE l.report_id = $1 AND l.kind = 'page' AND t.key IN ('privacy', 'terms', 'legal') AND t.value = g.url)))
+		ORDER BY g.depth = 0 DESC NULLS LAST, g.links_in DESC, g.depth NULLS LAST, g.page_id LIMIT $2`, id, n)
+	if err != nil {
+		return nil, fmt.Errorf("add measurements: %w", err)
+	}
+	return loadRows(ctx, tx, id, `AND kind = 'browser' AND status = 'pending'`)
+}
+
+// endAtDeadline tells why a report ends whose time is up. If only measurements were left, its pages had
+// been read as far as they would ever be.
+func endAtDeadline(ctx context.Context, tx pgx.Tx, id string) (string, error) {
+	var measuring, waiting bool
+	err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(kind = 'browser'), false),
+			COALESCE(bool_or(kind = 'page' AND status = 'pending'), false)
+		FROM site_report_pages WHERE report_id = $1`, id).Scan(&measuring, &waiting)
+	switch {
+	case err != nil:
+		return "", err
+	case !measuring:
+		return endTimeLimit, nil
+	case waiting:
+		return endPageLimit, nil
+	}
+	return endAllRead, nil
 }
 
 // isStart reports whether an address is the start page: only it is ever read at depth 0. What it
@@ -698,7 +748,8 @@ func loadOutcomes(ctx context.Context, tx pgx.Tx, id string) (out []outcome, ref
 			o.Succeeded = true
 			o.HTML = isHTML(sourceType)
 			o.ErrorCode = nil
-		case *status == contract.SourceFailed && o.ErrorCode != nil && *o.ErrorCode == "egress_rate_limited":
+		case *status == contract.SourceFailed && o.ErrorCode != nil && *o.ErrorCode == "egress_rate_limited" &&
+			o.Row.Kind != kindBrowser: // a measurement is not worth waiting for
 			refused = append(refused, o.Row)
 			continue
 		case *status == contract.SourceFailed:
@@ -881,9 +932,11 @@ func retireJobs(ctx context.Context, tx pgx.Tx, id string) error {
 }
 
 // createBatch stores the extraction job that reads the given addresses.
-func createBatch(ctx context.Context, tx pgx.Tx, id, owner, requestID string, read []row, now time.Time) (*Batch, error) {
+func createBatch(ctx context.Context, tx pgx.Tx, id, owner, requestID string, read []row, measure bool,
+	now time.Time) (*Batch, error) {
 	b := &Batch{Job: extraction.Job{ID: uuid.NewString(), Owner: owner, APIKeyID: contract.SiteReportCredential,
 		RequestHash: "site-report", Status: contract.JobQueued, Profile: "generic", RenderMode: "auto",
+		Options:     contract.Options{Measure: measure},
 		SourceCount: len(read), RequestID: requestID, CreatedAt: now, UpdatedAt: now, ReportID: id}}
 	pages, sources := make([]int64, len(read)), make([]string, len(read))
 	for i, r := range read {

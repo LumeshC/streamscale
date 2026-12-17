@@ -374,6 +374,13 @@ class Worker:
         )
         a.output = out
 
+    def _measure(self, a: Attempt) -> None:
+        """Phase 15.1: how long a page of a website report takes to load. Its content was read before."""
+        assert a.payload is not None and a.classification is not None
+        if a.classification.source_type != "html":
+            raise ExtractionError("unsupported_content_type", "only web pages can be measured")
+        a.output = ConnectorOutput(metadata={"audit": {"browser": self.renderer.measure(a.payload.final_url)}})
+
     def _run(self, doc: dict[str, Any]) -> Attempt:
         a = Attempt(started=datetime.now(UTC))
         try:
@@ -398,7 +405,9 @@ class Worker:
             a.html_bytes = len(a.payload.body)
             t0 = time.monotonic()
             mode = doc["render_mode"]
-            if a.classification.source_type == "html" and mode == "always":
+            if ctx.audit and ctx.options.get("measure"):
+                self._measure(a)
+            elif a.classification.source_type == "html" and mode == "always":
                 self._render(a, ctx)
             else:
                 mx = metrics.active()

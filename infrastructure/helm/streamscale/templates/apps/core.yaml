@@ -98,6 +98,7 @@ spec:
             - {name: SITE_VISITS_RETENTION_DAYS, value: {{ .Values.config.siteVisitsRetentionDays | quote }}}
             - {name: SITE_REPORT_PAGES, value: {{ .Values.config.extraction.reportPages | quote }}}
             - {name: SITE_REPORT_MAX_PAGES, value: {{ .Values.config.extraction.reportMaxPages | quote }}}
+            - {name: SITE_REPORT_MEASURED_PAGES, value: {{ .Values.config.extraction.reportMeasuredPages | quote }}}
             - {name: SITE_REPORT_TIMEOUT_S, value: {{ .Values.config.extraction.reportTimeoutSeconds | quote }}}
             - {name: EXTRACTION_CONFIG_VERSION, value: {{ .Values.config.extraction.configVersion | quote }}}
             - {name: EXTRACTION_STALE_JOB_S, value: {{ .Values.config.extraction.staleJobSeconds | quote }}}

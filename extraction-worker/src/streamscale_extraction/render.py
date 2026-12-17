@@ -14,6 +14,8 @@ from . import tracing
 from .errors import ExtractionError
 
 MIN_STATIC_TEXT = 200
+# The renderer answers within 170 s at its default of 45 s per device (and 200 s at its maximum), queueing included.
+MEASURE_TIMEOUT_S = 210
 _SCRIPT_SRC = re.compile(rb"<script\b[^>]*\bsrc\s*=", re.I)
 _EMPTY_MOUNT = re.compile(rb'<div\b[^>]*\bid\s*=\s*["\']?(root|app|__next|__nuxt)["\']?[^>]*>\s*</div>', re.I)
 _NOSCRIPT_JS = re.compile(rb"<noscript\b[^>]*>[^<]{0,300}javascript", re.I)
@@ -42,6 +44,36 @@ def needs_render(raw_html: bytes, static_text: str | None) -> bool:
     return bool(_EMPTY_MOUNT.search(raw_html) or _NOSCRIPT_JS.search(raw_html))
 
 
+_MEASURED = {
+    **dict.fromkeys(
+        (
+            *("ttfb_ms", "fcp_ms", "lcp_ms", "load_ms", "bytes", "requests", "missing_files", "script_errors"),
+            *("content_width", "screen_width"),
+        ),
+        int,
+    ),
+    **dict.fromkeys(("error_code", "lcp_image"), str),
+    **dict.fromkeys(("largest_files", "missing_examples", "script_error_examples"), list),
+    "cls": float,
+    "bytes_by_type": dict,
+    "incomplete": bool,
+}
+
+
+def _measurement(m: Any) -> dict[str, Any]:
+    """Only known values of the expected kind: the report stores them."""
+    if not isinstance(m, dict):
+        raise ExtractionError("render_failed", "renderer returned an unexpected answer")
+    out = {}
+    for k, kind in _MEASURED.items():
+        v = m.get(k)
+        if kind is float and isinstance(v, int):
+            v = float(v)
+        if type(v) is kind:
+            out[k] = v
+    return out
+
+
 @dataclass
 class Rendered:
     final_url: str
@@ -62,13 +94,12 @@ class RendererClient:
         self.max_html_bytes = max_html_bytes
         self._transport = transport
 
-    def render(self, url: str, timeout_ms: int | None = None) -> Rendered:
-        t = min(timeout_ms or self.timeout_ms, self.timeout_ms)
+    def _post(self, path: str, body: dict[str, Any], timeout_s: float) -> dict[str, Any]:
         try:
-            with httpx.Client(timeout=t / 1000 + 15, trust_env=False, transport=self._transport) as c:
+            with httpx.Client(timeout=timeout_s, trust_env=False, transport=self._transport) as c:
                 resp = c.post(
-                    self.base_url + "/render",
-                    json={"url": url, "timeout_ms": t, "max_html_bytes": self.max_html_bytes},
+                    self.base_url + path,
+                    json=body,
                     headers=tracing.inject({}),  # Phase 11.3: the render joins the attempt's trace
                 )
         except httpx.TimeoutException as exc:
@@ -76,15 +107,28 @@ class RendererClient:
         except httpx.TransportError as exc:
             raise ExtractionError("render_failed", f"renderer unreachable ({type(exc).__name__})") from exc
         try:
-            body = resp.json()
+            answer = resp.json()
         except ValueError as exc:
             raise ExtractionError("render_failed", f"renderer returned invalid JSON (HTTP {resp.status_code})") from exc
         if resp.status_code != 200:
-            code = str(body.get("error", "render_failed"))
+            code = str(answer.get("error", "render_failed"))
             if not (code in _PASS_THROUGH or (code.startswith("http_") and code[5:].isdigit())):
                 code = "render_failed"
             status = int(code[5:]) if code.startswith("http_") else None
-            raise ExtractionError(code, f"render failed: {str(body.get('message', ''))[:200]}", http_status=status)
+            raise ExtractionError(code, f"render failed: {str(answer.get('message', ''))[:200]}", http_status=status)
+        if not isinstance(answer, dict):
+            raise ExtractionError("render_failed", "renderer returned an unexpected answer")
+        return answer
+
+    def measure(self, url: str) -> dict[str, Any]:
+        """Load times of a page on a phone and on a desktop computer (Phase 15.1)."""
+        return {d: _measurement(m) for d, m in self._post("/measure", {"url": url}, MEASURE_TIMEOUT_S).items()}
+
+    def render(self, url: str, timeout_ms: int | None = None) -> Rendered:
+        t = min(timeout_ms or self.timeout_ms, self.timeout_ms)
+        body = self._post(
+            "/render", {"url": url, "timeout_ms": t, "max_html_bytes": self.max_html_bytes}, t / 1000 + 15
+        )
         return Rendered(
             final_url=str(body["final_url"]),
             status=int(body["status"]),

@@ -13,7 +13,7 @@ from lxml import etree
 from ..classify import Classification
 from ..errors import ExtractionError
 from ..fetch import FetchedPayload
-from . import audit, profiles
+from . import audit, customer, profiles
 from .base import ConnectorOutput, ExtractContext, Link, decode_text
 
 _DROP_TAGS = ("script", "style", "noscript", "template", "svg", "iframe", "object", "embed", "nav", "canvas")
@@ -162,6 +162,8 @@ class HtmlConnector:
         if ctx.audit:
             meta["audit"] = audit.page_facts(doc, base, payload.final_url)
             meta["audit"]["canonical"] = meta.get("canonical")
+            meta["audit"]["customer"] = customer.customer_facts(doc, base, jsonld)
+            meta["audit"]["share"] = audit.share_facts(og, doc)
         md = profiles.microdata(doc)  # before scripts/nav are dropped below
         body = doc.find("body")
         root = body if body is not None else doc
@@ -177,6 +179,8 @@ class HtmlConnector:
             out.warn("text_truncated", "visible text exceeded the size limit")
             out.partial = True
         out.text = visible or None
+        if ctx.audit:
+            meta["audit"]["words"] = customer.word_count(visible)
 
         detected = profiles.detect(jsonld, og.get("type"), {str(m.get("@type")) for m in md})
         meta["detected_profile"] = detected

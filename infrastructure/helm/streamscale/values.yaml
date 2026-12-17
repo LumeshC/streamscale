@@ -42,6 +42,7 @@ config:
     # Website reports (Phase 13): pages per report, the most a request may ask for, time limit.
     reportPages: 100
     reportMaxPages: 500
+    reportMeasuredPages: 3 # opened in a browser to measure their load time (Phase 15.1)
     reportTimeoutSeconds: 3600
     configVersion: extraction-config/1
     staleJobSeconds: 3600

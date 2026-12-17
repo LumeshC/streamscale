@@ -116,6 +116,7 @@ type RedisLimiter struct {
 	Local     *LocalLimiter
 	Log       *slog.Logger
 	Timeout   time.Duration
+	Scope     string // keeps the buckets of another entrance apart
 
 	degraded atomic.Bool
 }
@@ -128,7 +129,7 @@ func (l *RedisLimiter) Allow(ctx context.Context, domain string) (bool, time.Dur
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	rps, burst := rateFor(domain, l.RPS, l.Burst, l.Overrides)
-	res, err := tokenBucketScript.Run(cctx, l.Client, []string{"ss:ext:rl:" + domain},
+	res, err := tokenBucketScript.Run(cctx, l.Client, []string{"ss:ext:rl:" + l.Scope + domain},
 		rps, burst, time.Now().UnixMilli(), 60).Int64Slice()
 	if err != nil || len(res) != 2 {
 		if l.degraded.CompareAndSwap(false, true) && l.Log != nil {

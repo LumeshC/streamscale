@@ -21,6 +21,7 @@ type Runner struct {
 	Dispatch Dispatcher
 	Policy   netguard.Policy
 	Interval time.Duration
+	Measured int // pages per report that are measured in a browser (Phase 15.1); 0: none
 	Log      *slog.Logger
 	Metrics  *Metrics
 }
@@ -63,7 +64,7 @@ func (r *Runner) once(ctx context.Context) {
 func (r *Runner) advance(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	st, err := r.Store.Advance(ctx, r.Policy, id, time.Now().UTC())
+	st, err := r.Store.Advance(ctx, r.Policy, id, r.Measured, time.Now().UTC())
 	r.Metrics.step(err)
 	if err != nil {
 		r.Log.Warn("site report: step failed; it is repeated", "report_id", id, "err", err)

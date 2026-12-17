@@ -257,6 +257,7 @@ services:
       SITE_VISITS_RETENTION_DAYS: ${SITE_VISITS_RETENTION_DAYS:-7} # as for the stream-processor
       SITE_REPORT_PAGES: ${SITE_REPORT_PAGES:-100}
       SITE_REPORT_MAX_PAGES: ${SITE_REPORT_MAX_PAGES:-500}
+      SITE_REPORT_MEASURED_PAGES: ${SITE_REPORT_MEASURED_PAGES:-3}
       SITE_REPORT_TIMEOUT_S: ${SITE_REPORT_TIMEOUT_S:-3600}
       EXTRACTION_CONFIG_VERSION: ${EXTRACTION_CONFIG_VERSION:-extraction-config/1}
       RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-0}
@@ -399,6 +400,8 @@ services:
         condition: service_started
     environment:
       EGRESS_LISTEN_ADDR: ":3128"
+      # Phase 15.1: the entrance for load time measurements (same address checks, limits of one browser).
+      EGRESS_VISIT_LISTEN_ADDR: ":3129"
       EGRESS_HEALTH_ADDR: ":8083"
       REDIS_ENABLED: "true"
       REDIS_ADDR: redis:6379
@@ -469,6 +472,7 @@ services:
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       EGRESS_PROXY_URL: http://egress-proxy:3128
+      EGRESS_VISIT_PROXY_URL: http://egress-proxy:3129
       RENDER_MAX_CONCURRENCY: "2"
       RENDER_TIMEOUT_MS: "30000"
     read_only: true

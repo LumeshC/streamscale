@@ -121,6 +121,8 @@ func NewEnvelope(messageType, jobID, sourceID string, attempt int, requestID str
 // Options are per-job connector options.
 type Options struct {
 	OCR bool `json:"ocr"`
+	// Measure asks for the load time instead of the content. Only website reports may (Phase 15.1).
+	Measure bool `json:"measure,omitempty"`
 }
 
 // ErrorRef is a short error reference (retry messages).

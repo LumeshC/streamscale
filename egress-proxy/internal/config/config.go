@@ -12,6 +12,7 @@ import (
 
 type Config struct {
 	ListenAddr     string
+	VisitAddr      string // Phase 15.1: entrance of the measuring browser; empty: none
 	HealthAddr     string
 	AllowedPorts   map[int]bool
 	AllowPrefixes  []netip.Prefix // TEST ONLY
@@ -36,6 +37,7 @@ type Config struct {
 func Load() (Config, error) {
 	c := Config{
 		ListenAddr:        envcfg.String("EGRESS_LISTEN_ADDR", ":3128"),
+		VisitAddr:         envcfg.String("EGRESS_VISIT_LISTEN_ADDR", ":3129"),
 		HealthAddr:        envcfg.String("EGRESS_HEALTH_ADDR", ":8083"),
 		ConnectTimeout:    time.Duration(envcfg.Int("EGRESS_CONNECT_TIMEOUT_MS", 5000)) * time.Millisecond,
 		RequestTimeout:    time.Duration(envcfg.Int("EGRESS_REQUEST_TIMEOUT_MS", 30000)) * time.Millisecond,

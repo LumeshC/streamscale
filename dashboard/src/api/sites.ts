@@ -6,7 +6,7 @@ import type { Page } from "./types";
 export type ReportStatus = "running" | "completed" | "cancelled" | "failed";
 export type EndReason = "all_pages_read" | "page_limit" | "time_limit" | "cancelled" | "start_page_failed";
 export type Severity = "problem" | "warning" | "info";
-export type CheckGroup = "links" | "search" | "accessibility" | "mobile" | "security";
+export type CheckGroup = "links" | "speed" | "customers" | "search" | "accessibility" | "mobile" | "security";
 
 export interface Check {
   check: string;
@@ -29,6 +29,54 @@ export interface ReportSummary {
   response_ms: Stats | null;
   page_bytes: Stats | null;
   external_links: number;
+  // Phase 15.1; null or missing in older reports.
+  speed?: SpeedPage[] | null;
+  customers?: CustomerItem[] | null;
+  profile?: Profile | null;
+}
+
+/** One simulated visit; null: could not be measured. */
+export interface Measurement {
+  error_code?: string;
+  ttfb_ms: number | null;
+  fcp_ms: number | null;
+  lcp_ms: number | null;
+  lcp_image: string | null;
+  cls: number | null;
+  load_ms: number | null; // null: did not finish in time
+  bytes: number | null;
+  requests: number | null;
+  bytes_by_type?: Record<string, number>;
+  largest_files?: { url: string; type: string; bytes: number }[];
+  missing_files: number;
+  script_errors: number;
+  incomplete: boolean; // StreamScale's own limits kept files away
+}
+
+export interface SpeedPage {
+  url: string;
+  title: string | null;
+  phone: Measurement | null;
+  desktop: Measurement | null;
+  error_code: string | null;
+}
+
+export interface CustomerItem {
+  item: string;
+  state: "found" | "not_found" | "unknown";
+  url: string | null;
+}
+
+export interface Profile {
+  url: string;
+  title: string | null;
+  description: string | null;
+  share_title: string | null;
+  share_description: string | null;
+  share_image: boolean;
+  languages: string[];
+  social: string[];
+  structured_data: string[];
 }
 
 export interface Report {
@@ -49,6 +97,7 @@ export interface Report {
     waiting: number;
     files: number;
   };
+  measuring?: boolean; // all pages were read, load times are being measured
   created_at: string;
   updated_at: string;
   completed_at: string | null;

@@ -1,5 +1,5 @@
 import type { Finding, Severity } from "../../api/sites";
-import { formatDateTime, humanize } from "../../lib/format";
+import { formatBytes, formatDateTime, formatMs, humanize } from "../../lib/format";
 import type { Tone } from "../StatusBadge";
 
 export const SEVERITY: Record<Severity, { tone: Tone; label: string }> = {
@@ -13,12 +13,14 @@ const ERRORS: Record<string, string> = {
   robots_unavailable: "robots.txt could not be read",
   redirect_loop: "Redirects never end",
   too_many_redirects: "Too many redirects",
+  render_timeout: "The page did not answer in time",
+  render_failed: "The browser could not open the page",
 };
 
 /** Why a page was not read, in words; null if the HTTP status already says it. */
 export function errorText(code: string | null, httpStatus: number | null): string | null {
   if (!code || (httpStatus !== null && /^http_/.test(code))) return null;
-  return ERRORS[code] ?? humanize(code);
+  return ERRORS[code] ?? (/^http_\d+$/.test(code) ? `HTTP ${code.slice(5)}` : humanize(code));
 }
 
 /** What a finding says beyond its check and page, in words. Unknown details are left out, never guessed. */
@@ -60,6 +62,44 @@ export function findingText(f: Finding): string {
       break;
     case "certificate_expiring":
       parts.push(s("expires_at") ? `valid until ${formatDateTime(s("expires_at")!)}` : null);
+      break;
+    case "phone_slow":
+    case "desktop_slow":
+      parts.push(
+        n("lcp_ms") !== null ? `after ${formatMs(n("lcp_ms"))}; good is up to ${formatMs(n("good_ms"))}` : null,
+        s("lcp_image") ? `the image ${s("lcp_image")}` : null,
+      );
+      break;
+    case "layout_shift":
+      parts.push(`shift ${n("cls")}; good is up to ${n("good")}`, s("device") === "phone" ? "worst on a phone" : "worst on a computer");
+      break;
+    case "page_heavy": {
+      const f = Array.isArray(d.largest_files) ? (d.largest_files[0] as { url?: unknown; bytes?: unknown } | undefined) : undefined;
+      parts.push(
+        n("bytes") !== null ? formatBytes(n("bytes")!) : null,
+        typeof f?.url === "string" && typeof f.bytes === "number" ? `largest: ${f.url} (${formatBytes(f.bytes)})` : null,
+      );
+      break;
+    }
+    case "files_missing": {
+      const files = Array.isArray(d.files) ? (d.files as { url?: unknown; http_status?: unknown }[]) : [];
+      parts.push(`${n("count")} files`, files.map((f) => `${f.url} (HTTP ${f.http_status})`).join(", "));
+      break;
+    }
+    case "script_errors":
+      parts.push(`${n("count")} errors`, list("examples").join("; "));
+      break;
+    case "phone_overflow":
+      parts.push(`${n("content_width")} pixels wide on a screen of ${n("screen_width")}`);
+      break;
+    case "contact_missing":
+      parts.push(`no telephone number, e-mail address, form or contact page on ${n("pages")} pages read`);
+      break;
+    case "privacy_missing":
+      parts.push(`no link to one on ${n("pages")} pages read`);
+      break;
+    case "text_thin":
+      parts.push(`${n("words")} words`);
       break;
     case "http_not_redirected":
       parts.push(s("url"));

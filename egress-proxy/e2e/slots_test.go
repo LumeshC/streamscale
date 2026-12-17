@@ -95,6 +95,14 @@ func TestConnectionLimitAcrossProxies(t *testing.T) {
 	} else {
 		r()
 	}
+	// The entrance for browser measurements (Phase 15.1) has its own slots.
+	visits, visitsRedis := newProxy(0)
+	visits.Shared = &proxy.RedisSlots{Client: visitsRedis, TTL: ttl, Timeout: time.Second, Scope: "visit:"}
+	if r, ok := visits.Acquire(ctx, "example.com"); !ok {
+		t.Fatal("a measurement waits for the slots of page reads")
+	} else {
+		r()
+	}
 	_ = deadRedis.Close()
 	live.Wait = 5 * time.Second
 	release, ok := live.Acquire(ctx, "example.com")

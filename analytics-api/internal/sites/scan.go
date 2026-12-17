@@ -109,7 +109,7 @@ func judge(policy netguard.Policy, host string, o outcome) verdict {
 		return v
 	}
 	v.Status = pageRead
-	if o.Row.Kind == kindProbe {
+	if o.Row.Kind == kindProbe || o.Row.Kind == kindBrowser {
 		return v
 	}
 	if o.Row.Kind == kindSitemap {
@@ -203,7 +203,7 @@ func newKnown(rows []row) *known {
 		case kindSitemap:
 			k.sitemaps[r.Key] = true
 			continue
-		case kindProbe:
+		case kindProbe, kindBrowser:
 			continue
 		}
 		k.byKey[r.Key] = r

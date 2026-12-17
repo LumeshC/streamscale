@@ -41,6 +41,7 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 12.5 | Backups, restore drill, operations guides ([backup guide](docs/guides/backup.md), [incident guide](docs/guides/incidents.md)) |
 | 13 | Website reports: broken, missing and slow pages of a website from its address ([docs/phase-13.md](docs/phase-13.md)) |
 | 14 | Visitor tracking: page views and visitors of a website with one added line ([docs/phase-14.md](docs/phase-14.md), [guide](docs/guides/visitor-tracking.md)) |
+| 15.1 | Load time in a browser, what customers look for, search and sharing preview ([docs/phase-15.md](docs/phase-15.md)) |
 
 Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
 points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
@@ -323,6 +324,7 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `CLEANUP_INTERVAL_S` / `CLEANUP_GRACE_S` | `3600` / `3600` |
 | `EVENTS_RETENTION_DAYS` / `EVENTS_CLEANUP_INTERVAL_S` | `0` (keep; otherwise >= 2) / `3600`: delete raw events after N days ([docs/event-retention.md](docs/event-retention.md)) |
 | `SITE_VISITS_RETENTION_DAYS` / `SITE_TOTALS_RETENTION_MONTHS` | `7` / `13`: single visits and daily totals of websites ([docs/phase-14.md](docs/phase-14.md#how-visits-are-stored-142)) |
+| `SITE_REPORT_MEASURED_PAGES` | `3`: pages per website report whose load time is measured in a browser; 0 = none ([docs/phase-15.md](docs/phase-15.md)) |
 | `API_OPS_ADDR` | `:8092`: Prometheus `/metrics` and health for the API (internal; [docs/phase-11.md](docs/phase-11.md)) |
 | `EXTRACTION_STALE_JOB_S` | `3600`: stuck queued/retrying URLs are re-dispatched ([docs/phase-10.md](docs/phase-10.md#reliability-103)) |
 
@@ -365,6 +367,7 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
   Kubernetes, load and failure tests, backups
 - `docs/phase-13.md` — website reports ([user guide](docs/guides/website-reports.md)); `docs/specs/phase-13-spec.md` — specification
 - `docs/phase-14.md` — visitor tracking ([guide for website owners](docs/guides/visitor-tracking.md)); `docs/specs/phase-14-spec.md` — specification
+- `docs/phase-15.md` — a website's guide: load time, customers, appearance; `docs/specs/phase-15-spec.md` — specification
 - `docs/guides/` — [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
   [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md),
   [security](docs/guides/security.md), [backup and restore](docs/guides/backup.md)

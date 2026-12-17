@@ -31,6 +31,12 @@ type facts struct {
 	Redirects        int               `json:"redirects"`
 	Bytes            int64             `json:"bytes"`
 	ExternalLinks    int               `json:"external_links"`
+
+	// Phase 15.1; nil if an older worker read the page.
+	Words    *int                    `json:"words,omitempty"`
+	Customer *customerFacts          `json:"customer,omitempty"`
+	Share    *shareFacts             `json:"share,omitempty"`
+	Browser  map[string]*Measurement `json:"browser,omitempty"` // by device; only in rows of kind browser
 }
 
 // Severities: a problem hurts visitors now; a warning should be fixed; info is worth knowing.
@@ -55,6 +61,16 @@ var checks = []Check{
 	{"redirect_chain", "links", sevWarning, "Several redirects in a row"},
 	{"not_checked", "links", sevInfo, "Page could not be read and was not checked"},
 
+	{"phone_slow", "speed", sevWarning, "Main content appears late on a phone"},
+	{"desktop_slow", "speed", sevWarning, "Main content appears late on a computer"},
+	{"layout_shift", "speed", sevWarning, "Content moves while the page loads"},
+	{"page_heavy", "speed", sevWarning, "Page loads more than 5 MB"},
+	{"files_missing", "speed", sevWarning, "Files of the page are missing"},
+	{"script_errors", "speed", sevInfo, "Scripts stop with an error"},
+
+	{"contact_missing", "customers", sevWarning, "No way to get in touch found"},
+	{"privacy_missing", "customers", sevWarning, "No privacy policy found"},
+
 	{"title_missing", "search", sevProblem, "Title missing"},
 	{"title_duplicate", "search", sevWarning, "Title used by several pages"},
 	{"title_long", "search", sevInfo, "Title longer than 60 characters"},
@@ -62,14 +78,17 @@ var checks = []Check{
 	{"description_duplicate", "search", sevWarning, "Description used by several pages"},
 	{"heading_missing", "search", sevWarning, "No main heading (h1)"},
 	{"heading_multiple", "search", sevInfo, "Several main headings (h1)"},
+	{"text_thin", "search", sevInfo, "Fewer than 50 words of text"},
 	{"noindex", "search", sevWarning, "Page asks search engines to leave it out"},
 	{"canonical_elsewhere", "search", sevInfo, "Canonical address points to another page"},
+	{"share_image_missing", "search", sevInfo, "No image for shared links"},
 	{"robots_blocked", "search", sevInfo, "Page blocked by robots.txt"},
 	{"sitemap_missing", "search", sevWarning, "No sitemap found"},
 
 	{"image_alt_missing", "accessibility", sevWarning, "Images without an alt attribute"},
 	{"language_missing", "accessibility", sevWarning, "Page language not declared"},
 	{"viewport_missing", "mobile", sevWarning, "Viewport tag missing"},
+	{"phone_overflow", "mobile", sevWarning, "Page is wider than a phone's screen"},
 
 	{"no_https", "security", sevProblem, "Page is not encrypted (HTTP)"},
 	{"http_not_redirected", "security", sevProblem, "HTTP address does not lead to HTTPS"},
@@ -114,6 +133,14 @@ type auditRow struct {
 	Facts      *facts
 }
 
+// Title is the page's title as far as it was read.
+func (r auditRow) Title() *string {
+	if r.Facts == nil {
+		return nil
+	}
+	return r.Facts.Title
+}
+
 // finding is one result of a check. PageID 0: the website as a whole.
 type finding struct {
 	Check   string
@@ -129,6 +156,11 @@ type Summary struct {
 	ResponseMS    *Stats         `json:"response_ms"`
 	PageBytes     *Stats         `json:"page_bytes"`
 	ExternalLinks int            `json:"external_links"`
+
+	// Phase 15.1; null in older reports.
+	Speed     []SpeedPage    `json:"speed"`     // empty if nothing was measured
+	Customers []CustomerItem `json:"customers"` // null if it was not looked for
+	Profile   *Profile       `json:"profile"`
 }
 
 // CheckCount is a check with the number of its findings.
@@ -152,9 +184,12 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 	add := func(check string, page int64, details map[string]any) {
 		out = append(out, finding{check, page, details})
 	}
-	urls := map[int64]string{}
+	urls, pages := map[int64]string{}, map[string]auditRow{}
 	for _, r := range rows {
 		urls[r.ID] = r.URL
+		if r.Kind == kindPage {
+			pages[r.Key] = r
+		}
 	}
 	linked := func(r auditRow, d map[string]any) map[string]any {
 		from := []string{}
@@ -167,7 +202,8 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 		return d
 	}
 
-	sum := Summary{Severities: map[string]int{sevProblem: 0, sevWarning: 0, sevInfo: 0}, Checks: []CheckCount{}}
+	sum := Summary{Severities: map[string]int{sevProblem: 0, sevWarning: 0, sevInfo: 0}, Checks: []CheckCount{}, Speed: []SpeedPage{}}
+	var read []auditRow
 	titles, descriptions := map[string][]auditRow{}, map[string][]auditRow{}
 	var ms, size []measure
 	var certificate *int64
@@ -181,6 +217,16 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 		case kindProbe:
 			if r.Status == pageRead && r.FinalURL != nil && strings.HasPrefix(*r.FinalURL, "http://") {
 				add("http_not_redirected", 0, map[string]any{"url": r.URL})
+			}
+			continue
+		case kindBrowser:
+			if page, ok := pages[r.Key]; ok && (r.Status == pageRead || r.Status == pageFailed) {
+				sp := SpeedPage{URL: r.URL, Title: page.Title(), ErrorCode: r.ErrorCode}
+				if r.Facts != nil {
+					sp.Phone, sp.Desktop = r.Facts.Browser[devicePhone], r.Facts.Browser[deviceDesktop]
+					speedFindings(page, r.Facts.Browser, add)
+				}
+				sum.Speed = append(sum.Speed, sp)
 			}
 			continue
 		case kindPage:
@@ -216,6 +262,7 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 
 		f := r.Facts
 		sum.CheckedPages++
+		read = append(read, r)
 		sum.ExternalLinks += f.ExternalLinks
 		if r.FetchMS != nil {
 			ms = append(ms, measure{int64(*r.FetchMS), r.URL})
@@ -230,6 +277,12 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 		}
 		if f.NoIndex {
 			add("noindex", r.ID, nil)
+		}
+		if f.Words != nil && *f.Words < thinText && !elsewhere && !f.NoIndex {
+			add("text_thin", r.ID, map[string]any{"words": *f.Words})
+		}
+		if f.Share != nil && !f.Share.Image && !f.NoIndex {
+			add("share_image_missing", r.ID, nil)
 		}
 		if f.Title == nil {
 			add("title_missing", r.ID, nil)
@@ -309,6 +362,16 @@ func audit(policy netguard.Policy, rows []auditRow, now time.Time) ([]finding, S
 	if certificate != nil {
 		if end := time.Unix(*certificate, 0).UTC(); end.Sub(now) < certificateEnd {
 			add("certificate_expiring", 0, map[string]any{"expires_at": end})
+		}
+	}
+
+	sum.Customers, sum.Profile = customers(read), profile(read)
+	if sum.Customers != nil {
+		if contactState(sum.Customers) == itemNotFound {
+			add("contact_missing", 0, map[string]any{"pages": sum.CheckedPages})
+		}
+		if privacyState(sum.Customers) == itemNotFound {
+			add("privacy_missing", 0, map[string]any{"pages": sum.CheckedPages})
 		}
 	}
 

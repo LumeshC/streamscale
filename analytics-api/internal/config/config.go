@@ -104,6 +104,7 @@ type Extraction struct {
 	ReportPages    int
 	ReportMaxPages int
 	ReportTimeout  time.Duration
+	ReportMeasured int // pages per report that are measured in a browser (Phase 15.1); 0: none
 	ReportInterval time.Duration
 
 	// CollectorURL is the public address of the visit collector (Phase 14); empty: none.
@@ -191,6 +192,7 @@ func Load() (Config, error) {
 
 		ReportPages:    envcfg.Int("SITE_REPORT_PAGES", 100),
 		ReportMaxPages: envcfg.Int("SITE_REPORT_MAX_PAGES", 500),
+		ReportMeasured: envcfg.Int("SITE_REPORT_MEASURED_PAGES", 3),
 		ReportTimeout:  time.Duration(envcfg.Int("SITE_REPORT_TIMEOUT_S", 3600)) * time.Second,
 		ReportInterval: ms("SITE_REPORT_INTERVAL_MS", 2*time.Second),
 
@@ -278,6 +280,8 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("SITE_REPORT_MAX_PAGES must be 1..1000")
 	case e.ReportPages < 1 || e.ReportPages > e.ReportMaxPages:
 		return fmt.Errorf("SITE_REPORT_PAGES must be 1..SITE_REPORT_MAX_PAGES")
+	case e.ReportMeasured < 0 || e.ReportMeasured > 10:
+		return fmt.Errorf("SITE_REPORT_MEASURED_PAGES must be 0..10 (0 = none)")
 	case e.ReportTimeout < time.Minute || e.ReportTimeout > 24*time.Hour:
 		return fmt.Errorf("SITE_REPORT_TIMEOUT_S must be 60..86400")
 	case e.ReportInterval < 100*time.Millisecond || e.ReportInterval > time.Minute:

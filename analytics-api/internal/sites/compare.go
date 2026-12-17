@@ -53,6 +53,8 @@ type seen struct {
 	HTTPStatus             *int
 	ErrorCode              *string
 	Facts, Certificate     bool
+	Insights               bool // the facts of Phase 15.1 are there
+	Phone, Desktop         bool // measured completely (rows of kind browser)
 }
 
 // snapshot is an ended report as the comparison needs it.
@@ -61,6 +63,8 @@ type snapshot struct {
 	Rows     []seen
 	Findings []Finding // URL nil: the website as a whole
 	Keys     []string  // the address of each finding; "" for the website
+	Contact  string    // what is known about these, see contactState
+	Privacy  string
 }
 
 // answered reports whether the report learned what visitors get at this address.
@@ -89,6 +93,8 @@ func (s seen) looked(check string) bool {
 		return s.answered()
 	case "not_checked", "robots_blocked":
 		return s.answered() || s.Status == pageFailed || s.blocked()
+	case "text_thin", "share_image_missing":
+		return s.Insights
 	}
 	return s.answered() && s.Status != pageFailed // a redirect has no content of its own to judge
 }
@@ -98,10 +104,11 @@ type view struct {
 	pages    map[string]seen
 	complete bool // an address that is missing here does not exist on the website
 	website  map[string]bool
+	measured map[string]seen // by the key of the page
 }
 
 func newView(s, other snapshot) view {
-	v := view{pages: map[string]seen{}, website: map[string]bool{}}
+	v := view{pages: map[string]seen{}, website: map[string]bool{}, measured: map[string]seen{}}
 	sitemapUnknown, checked := false, false
 	for _, r := range s.Rows {
 		switch r.Kind {
@@ -109,6 +116,8 @@ func newView(s, other snapshot) view {
 			sitemapUnknown = sitemapUnknown || r.Status == pageNotRead || (r.Status == pageFailed && r.HTTPStatus == nil)
 		case kindProbe:
 			v.website["http_not_redirected"] = r.Status != pageNotRead
+		case kindBrowser:
+			v.measured[r.Key] = r
 		default:
 			if old, ok := v.pages[r.Key]; !ok || old.Kind != kindPage {
 				v.pages[r.Key] = r
@@ -120,6 +129,8 @@ func newView(s, other snapshot) view {
 		}
 	}
 	v.website["sitemap_missing"] = checked && !sitemapUnknown
+	v.website["contact_missing"] = s.Contact != "" && s.Contact != itemUnknown
+	v.website["privacy_missing"] = s.Privacy != "" && s.Privacy != itemUnknown
 	// A page that the other report could read and this one could not may link to the missing ones.
 	v.complete = s.AllRead
 	for _, r := range other.Rows {
@@ -138,6 +149,14 @@ func (v view) looked(check, key string) bool {
 	p, ok := v.pages[key]
 	if !ok {
 		return v.complete // the page does not exist there
+	}
+	switch m := v.measured[key]; check {
+	case "phone_slow", "phone_overflow":
+		return m.Phone
+	case "desktop_slow":
+		return m.Desktop
+	case "layout_shift", "page_heavy", "files_missing", "script_errors":
+		return m.Phone && m.Desktop
 	}
 	if check == "title_duplicate" || check == "description_duplicate" {
 		return v.complete && p.looked(check) // the other page with the same text may be one that was not read
@@ -247,15 +266,21 @@ func (p *Postgres) Compare(ctx context.Context, owner, id string) (current, prev
 
 func (p *Postgres) snapshot(ctx context.Context, r *Report) (snapshot, error) {
 	s := snapshot{AllRead: r.EndReason != nil && *r.EndReason == endAllRead && !r.Truncated}
+	if r.Summary != nil && r.Summary.Customers != nil {
+		s.Contact, s.Privacy = contactState(r.Summary.Customers), privacyState(r.Summary.Customers)
+	}
 	rows, err := p.pool.Query(ctx, `SELECT url, url_key, kind, status, http_status, error_code, facts IS NOT NULL,
-			COALESCE(facts ? 'tls_expires_at', false)
+			COALESCE(facts ? 'tls_expires_at', false), COALESCE(facts ? 'customer', false),
+			COALESCE(facts->'browser'->'phone' @> '{"incomplete": false}' AND NOT facts->'browser'->'phone' ? 'error_code', false),
+			COALESCE(facts->'browser'->'desktop' @> '{"incomplete": false}' AND NOT facts->'browser'->'desktop' ? 'error_code', false)
 		FROM site_report_pages WHERE report_id = $1 ORDER BY page_id`, r.ID)
 	if err != nil {
 		return s, err
 	}
 	s.Rows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (seen, error) {
 		var g seen
-		err := row.Scan(&g.URL, &g.Key, &g.Kind, &g.Status, &g.HTTPStatus, &g.ErrorCode, &g.Facts, &g.Certificate)
+		err := row.Scan(&g.URL, &g.Key, &g.Kind, &g.Status, &g.HTTPStatus, &g.ErrorCode, &g.Facts, &g.Certificate,
+			&g.Insights, &g.Phone, &g.Desktop)
 		return g, err
 	})
 	if err != nil {
