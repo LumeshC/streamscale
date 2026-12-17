@@ -207,6 +207,10 @@ func main() {
 		evoMu.Unlock()
 		fmt.Fprint(w, "ok")
 	})
+	mux.HandleFunc("/watch", func(w http.ResponseWriter, r *http.Request) { // how watch.test answers from now on
+		watchState.Store(r.URL.Query().Get("state"))
+		fmt.Fprint(w, "ok")
+	})
 	mux.HandleFunc("/fetches", func(w http.ResponseWriter, r *http.Request) {
 		evoMu.Lock()
 		defer evoMu.Unlock()

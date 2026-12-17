@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.12.0
+  version: 1.13.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -944,6 +944,11 @@ paths:
                 time_zone: { type: string, maxLength: 64, example: Europe/Berlin }
                 tracking: { type: boolean }
                 new_key: { type: boolean }
+                monitoring:
+                  type: boolean
+                  description: |
+                    Regular checks and the weekly report (Phase 15.2); off for a new website. `409 checks_unavailable` if
+                    this StreamScale is not set up for them.
       responses:
         "200":
           description: The website after the change
@@ -1107,6 +1112,83 @@ paths:
                         visitors: { type: integer, format: int64, nullable: true }
                         visitors_per_day: { type: number, description: Only if `visitors` is null. }
                   other: { type: integer, format: int64, description: Count of all values that are not in `data`. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/reliability:
+    get:
+      tags: [sites]
+      summary: Uptime and outages of a watched website (Phase 15.2)
+      description: |
+        The start page is opened every few minutes; a failed check is repeated after 20 seconds and counts only if it fails
+        again. `unknown` checks say nothing about visitors (the website refuses StreamScale, or StreamScale itself was
+        not connected) and count neither as up nor as down. Fewer checks than `possible` mean that StreamScale did not run.
+      operationId: getSiteReliability
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: period, in: query, description: Period of `slots`., schema: { type: string, enum: [24h, 7d, 30d], default: 24h } }
+      responses:
+        "200":
+          description: Uptime and outages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [monitoring, interval_seconds, uptime, period, slots, outages]
+                properties:
+                  monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
+                  interval_seconds: { type: integer }
+                  uptime:
+                    type: object
+                    description: By period (`24h`, `7d`, `30d`).
+                    additionalProperties: { $ref: "#/components/schemas/SiteUptime" }
+                  period: { type: string }
+                  slots:
+                    type: array
+                    description: The period in equal parts, oldest first.
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/SiteUptime" }
+                        - type: object
+                          properties: { from: { type: string, format: date-time }, to: { type: string, format: date-time } }
+                  outages:
+                    type: array
+                    description: Newest first; at most 100 of the last 13 months.
+                    items:
+                      type: object
+                      properties:
+                        started_at: { type: string, format: date-time, description: The first failed check. }
+                        last_down_at: { type: string, format: date-time, description: The last failed check. }
+                        ended_at: { type: string, format: date-time, nullable: true, description: The first successful check after it; null if there was none yet. }
+                        end_known: { type: boolean, description: "False if checks were missing when it ended; `ended_at` is then the last failed check." }
+                        checks: { type: integer, description: Failed checks. }
+                        http_status: { type: integer, nullable: true }
+                        error_code: { type: string, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/weeks:
+    get:
+      tags: [sites]
+      summary: Weekly summaries of a watched website, newest first (Phase 15.2)
+      description: |
+        Every Monday between 3 and 5 in the website's time zone an ordinary report starts. When it has ended, the week before is
+        summed up. Summaries are kept 13 months, longer than the reports.
+      operationId: listSiteWeeks
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Weeks
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/SiteWeek" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2119,6 +2201,71 @@ components:
         tracking: { type: boolean, description: "Whether visits are counted (Phase 14)." }
         time_zone: { type: string, description: "IANA name; a day of the statistics starts at midnight there.", example: Europe/Berlin }
         last_visit_at: { type: string, format: date-time, nullable: true, description: "When the last counted visit arrived." }
+        monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
+    SiteMonitoring:
+      type: object
+      description: Regular checks of a website (Phase 15.2).
+      required: [enabled, state]
+      properties:
+        enabled: { type: boolean }
+        state:
+          type: string
+          enum: ["off", starting, up, down, unknown, not_checked]
+          description: "`unknown`: the last check says nothing about visitors. `not_checked`: the last check is too old."
+        down_since: { type: string, format: date-time, nullable: true }
+        watched_since: { type: string, format: date-time, nullable: true }
+        last_check_at: { type: string, format: date-time, nullable: true }
+        http_status: { type: integer, nullable: true }
+        error_code: { type: string, nullable: true }
+        response_ms: { type: integer, nullable: true, description: Until the answer began. }
+        certificate_expires_at: { type: string, format: date-time, nullable: true }
+        next_report_at: { type: string, format: date-time, nullable: true, description: The next weekly report. }
+    SiteUptime:
+      type: object
+      properties:
+        up: { type: integer }
+        down: { type: integer }
+        unknown: { type: integer }
+        possible: { type: integer, description: "Checks that fit into the period, counted from the first one ever." }
+        response_ms: { type: integer, nullable: true, description: Median of the successful checks. }
+    SiteWeek:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        report_id: { type: string, format: uuid, nullable: true, description: Null once the report is no longer kept. }
+        digest:
+          type: object
+          nullable: true
+          description: Null while the week's report is running.
+          properties:
+            uptime: { $ref: "#/components/schemas/SiteUptime" }
+            before: { allOf: [{ $ref: "#/components/schemas/SiteUptime" }], nullable: true, description: The week before. }
+            outages: { type: integer }
+            down_seconds: { type: integer }
+            report:
+              type: object
+              nullable: true
+              properties:
+                status: { type: string }
+                checked_pages: { type: integer }
+                problems: { type: integer }
+                warnings: { type: integer }
+                compared_with: { type: string, format: date-time, nullable: true, description: The previous report. }
+                new: { type: integer }
+                resolved: { type: integer }
+                phone_ms: { type: integer, nullable: true }
+                phone_ms_before: { type: integer, nullable: true }
+            changes:
+              type: array
+              description: What differs enough from before, worse things first.
+              items:
+                type: object
+                properties:
+                  item: { type: string, enum: [uptime, response, load_time, findings] }
+                  change: { type: string, enum: [better, worse] }
+                  now: { type: number }
+                  before: { type: number, nullable: true }
     SiteReport:
       type: object
       properties:

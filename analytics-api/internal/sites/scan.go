@@ -326,6 +326,7 @@ type Settings struct {
 	Timeout      time.Duration // a report ends after this long with what it has
 	CollectorURL string        // public address of the visit collector (Phase 14); empty: none
 	VisitDays    int           // single visits are kept this many days, today included
+	CheckEvery   time.Duration // between two regular checks of a website (Phase 15.2); 0: there are none
 }
 
 // Fixed limits per user and website.

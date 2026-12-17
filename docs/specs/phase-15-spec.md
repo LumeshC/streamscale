@@ -1,6 +1,6 @@
 # Phase 15 — A website's guide: specification
 
-Status: **plan approved 2026-12-17; 15.1 done ([result](../phase-15.md)), 15.2 and 15.3 not started**
+Status: **plan approved 2026-12-17; 15.1 done ([result](../phase-15.md)), 15.2 done, 15.3 not started**
 Implementer: Claude Code, milestone by milestone (15.1 → 15.3), each reviewed before the next.
 Needs: the reports of [Phase 13](phase-13-spec.md).
 
@@ -64,8 +64,26 @@ Not checked means not checked: a comparison with an older report that did not lo
 
 ### 15.2 Reliability
 
-A check every 5 minutes: reachable, response time, certificate. Share of successful checks over 24 hours, 7 and 30 days, list of outages,
-times without checks shown as gaps and never as outages. A weekly report by itself, with what got better or worse.
+Plain words: StreamScale opens the start page every 5 minutes, remembers the result, and sums it up every week.
+
+| # | Question | Decision | Consequence |
+|---|---|---|---|
+| B1 | Which websites are watched? | **Only those whose owner switches it on** (per website, off by default) | No website gets 288 requests a day because somebody once made a report of it. |
+| B2 | Who checks, and how? | **The API process, through the egress proxy's entrance for visits** | One ordinary request per check, with certificate check, up to 5 redirects. Address checks as everywhere. No extraction job, no AI. `robots.txt` is for crawlers and is not asked: the owner ordered exactly this one page. |
+| B3 | When is a website down? | **A failed check is repeated after 20 s; only two failures count** | Short hiccups are no outage. |
+| B4 | What is neither up nor down? | **"Cannot tell"**: the website refuses StreamScale (401, 403, 407, 429), the certificate's issuer is unknown, StreamScale's own limits or connection | Never counted as outage nor as uptime. If a check fails at the network, reference addresses are asked; if none answers, StreamScale itself is offline. |
+| B5 | What about times without checks (computer asleep, StreamScale stopped)? | **Gaps, shown as "not checked"** | An outage is not extended over a gap of more than three checks: its end is then unknown and shown as such. |
+| B6 | What is the weekly report? | **An ordinary website report, started every Monday between 3 and 5 in the website's time zone, plus a summary of the week before** | Better and worse are judged by fixed limits (below). It uses the page limit of the last report. |
+| B7 | How long is it kept? | **Checks 35 days, outages and weekly summaries 13 months** | |
+
+A check is *up* if the last address answers below 400, *down* for 404, 410, 5xx and other errors, no answer within 20 s, an unknown
+host, a refused connection, an endless redirect, or an expired or wrong certificate.
+
+**Shown:** state now, share of successful checks over 24 hours, 7 and 30 days (up / (up + down), with the number of checks made and possible),
+median answer time, a strip over time, outages with begin, duration and cause, the certificate's end. The list of websites shows the state too.
+
+**The week:** uptime (better or worse from 0.1 percentage points), median answer time (20 % and 100 ms), time until the start page's main
+content is visible on a phone (20 % and 500 ms), new and resolved findings. The limits are StreamScale's own.
 
 ### 15.3 AI guide
 
@@ -77,7 +95,10 @@ questions about the own website, answered from its report.
 - 15.1: a fixture website with every new fault, one without any; a page that cannot be measured does not fail the report;
   a cancelled report stops measuring; the measuring browser cannot reach private addresses; page phone numbers and e-mail addresses are
   not in the database; an old report compares without false "new" findings.
-- 15.2 and 15.3: specified in detail when they start.
+- 15.2: a website that goes down and comes back gives one outage with the right times; one failure alone gives none; a refusal, a gap or
+  StreamScale's own lost connection is never an outage; two API processes check once; nobody sees or switches another user's checks; a check
+  cannot reach private addresses, also after a redirect; the weekly report is made once per week, also after a restart, and names what got better and worse.
+- 15.3: specified in detail when it starts.
 
 ## 3. Not in Phase 15
 

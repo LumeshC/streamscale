@@ -107,6 +107,12 @@ type Extraction struct {
 	ReportMeasured int // pages per report that are measured in a browser (Phase 15.1); 0: none
 	ReportInterval time.Duration
 
+	// CheckInterval is the time between two regular checks of a website (Phase 15.2). They go through the egress
+	// proxy at CheckProxyURL; empty: no checks. CheckReferences tell a broken website from a broken connection.
+	CheckInterval   time.Duration
+	CheckProxyURL   string
+	CheckReferences []string
+
 	// CollectorURL is the public address of the visit collector (Phase 14); empty: none.
 	CollectorURL string
 	// VisitDays must be what the stream processor uses (SITE_VISITS_RETENTION_DAYS).
@@ -195,6 +201,10 @@ func Load() (Config, error) {
 		ReportMeasured: envcfg.Int("SITE_REPORT_MEASURED_PAGES", 3),
 		ReportTimeout:  time.Duration(envcfg.Int("SITE_REPORT_TIMEOUT_S", 3600)) * time.Second,
 		ReportInterval: ms("SITE_REPORT_INTERVAL_MS", 2*time.Second),
+
+		CheckInterval:   time.Duration(envcfg.Int("SITE_CHECK_INTERVAL_S", 300)) * time.Second,
+		CheckProxyURL:   envcfg.String("EGRESS_VISIT_PROXY_URL", ""),
+		CheckReferences: envcfg.CSV("SITE_CHECK_REFERENCE_URLS", "https://example.com/,https://www.cloudflare.com/"),
 
 		CollectorURL: strings.TrimSuffix(envcfg.String("COLLECTOR_PUBLIC_URL", ""), "/"),
 		VisitDays:    envcfg.Int("SITE_VISITS_RETENTION_DAYS", 7),
@@ -286,6 +296,8 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("SITE_REPORT_TIMEOUT_S must be 60..86400")
 	case e.ReportInterval < 100*time.Millisecond || e.ReportInterval > time.Minute:
 		return fmt.Errorf("SITE_REPORT_INTERVAL_MS must be 100..60000")
+	case e.CheckInterval < time.Minute || e.CheckInterval > time.Hour:
+		return fmt.Errorf("SITE_CHECK_INTERVAL_S must be 60..3600")
 	case e.VisitDays < 3 || e.VisitDays > 90:
 		return fmt.Errorf("SITE_VISITS_RETENTION_DAYS must be 3..90")
 	case e.CollectorURL != "" && !isOrigin(e.CollectorURL):

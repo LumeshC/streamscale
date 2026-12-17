@@ -46,6 +46,8 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats", Handler: r(h.stats)},
 		{Method: http.MethodDelete, Path: "/v1/sites/{site_id}/stats", Handler: r(h.deleteStats)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats/{dimension}", Handler: r(h.statsValues)},
+		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/reliability", Handler: r(h.reliability)},
+		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/weeks", Handler: r(h.listWeeks)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/reports", Handler: r(h.listReports)},
 		{Method: http.MethodPost, Path: "/v1/sites/{site_id}/reports", Handler: r(h.startReport)},
 		{Method: http.MethodGet, Path: "/v1/reports/{report_id}", Handler: r(h.getReport)},
@@ -76,16 +78,17 @@ type reportView struct {
 }
 
 type siteView struct {
-	SiteID       string      `json:"site_id"`
-	URL          string      `json:"url"`
-	Host         string      `json:"host"`
-	Name         string      `json:"name"`
-	CreatedAt    time.Time   `json:"created_at"`
-	LatestReport *reportView `json:"latest_report"`
-	PageLimit    pageLimits  `json:"page_limit"`
-	Tracking     bool        `json:"tracking"`
-	TimeZone     string      `json:"time_zone"`
-	LastVisitAt  *time.Time  `json:"last_visit_at"`
+	SiteID       string       `json:"site_id"`
+	URL          string       `json:"url"`
+	Host         string       `json:"host"`
+	Name         string       `json:"name"`
+	CreatedAt    time.Time    `json:"created_at"`
+	LatestReport *reportView  `json:"latest_report"`
+	PageLimit    pageLimits   `json:"page_limit"`
+	Tracking     bool         `json:"tracking"`
+	TimeZone     string       `json:"time_zone"`
+	LastVisitAt  *time.Time   `json:"last_visit_at"`
+	Monitoring   MonitorState `json:"monitoring"` // Phase 15.2
 }
 
 // pageLimits are the pages a report reads if nothing else is asked for, and the most that may be asked for.
@@ -145,7 +148,8 @@ func viewReport(r Report) reportView {
 func (h *Handler) viewSite(s Site) siteView {
 	v := siteView{SiteID: s.ID, URL: s.URL, Host: s.Host, Name: s.Name, CreatedAt: s.CreatedAt.UTC(),
 		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
-		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit}
+		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, Monitoring: s.Monitor}
+	v.Monitoring.settle(time.Now(), missedChecks*h.Settings.CheckEvery)
 	if s.Latest != nil {
 		r := viewReport(*s.Latest)
 		v.LatestReport = &r
@@ -199,6 +203,8 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		err = conflict("site_exists", "this website is already in your list")
 	case errors.Is(err, ErrTooManySites):
 		err = conflict("site_limit", fmt.Sprintf("at most %d websites per user", maxSites))
+	case errors.Is(err, ErrNoChecks):
+		err = conflict("checks_unavailable", "this StreamScale is not set up to check websites regularly")
 	case errors.Is(err, ErrReportRunning):
 		err = conflict("report_running", "a report for this website is already running")
 	case errors.Is(err, ErrTooManyReports):
@@ -317,14 +323,19 @@ func (h *Handler) changeSite(w http.ResponseWriter, r *http.Request) {
 		TimeZone *string `json:"time_zone"`
 		Tracking *bool   `json:"tracking"`
 		NewKey   bool    `json:"new_key"`
+		Monitor  *bool   `json:"monitoring"`
 	}
 	id, err := pathID(r, "site_id")
 	if err == nil {
 		err = readJSON(r, &body)
 	}
-	c := SiteChange{Name: body.Name, TimeZone: body.TimeZone, Tracking: body.Tracking, NewKey: body.NewKey}
+	c := SiteChange{Name: body.Name, TimeZone: body.TimeZone, Tracking: body.Tracking, NewKey: body.NewKey,
+		Monitor: body.Monitor}
 	if err == nil {
 		err = c.check()
+	}
+	if err == nil && c.Monitor != nil && *c.Monitor && h.Settings.CheckEvery <= 0 {
+		err = ErrNoChecks
 	}
 	if err == nil {
 		err = h.Store.ChangeSite(r.Context(), owner(r), id, c, h.Settings.VisitDays)
@@ -341,7 +352,7 @@ var badZone = httpx.FieldError{Field: "time_zone", Reason: "must be a time zone 
 // check validates a change and tidies the name.
 func (c *SiteChange) check() error {
 	var errs []httpx.FieldError
-	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && !c.NewKey {
+	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && c.Monitor == nil && !c.NewKey {
 		errs = append(errs, httpx.FieldError{Field: "body", Reason: "nothing to change"})
 	}
 	if c.Name != nil {

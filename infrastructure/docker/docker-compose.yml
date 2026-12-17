@@ -259,6 +259,11 @@ services:
       SITE_REPORT_MAX_PAGES: ${SITE_REPORT_MAX_PAGES:-500}
       SITE_REPORT_MEASURED_PAGES: ${SITE_REPORT_MEASURED_PAGES:-3}
       SITE_REPORT_TIMEOUT_S: ${SITE_REPORT_TIMEOUT_S:-3600}
+      # Phase 15.2: regular checks of websites, through the proxy's entrance for visits. The reference addresses
+      # are asked only if a website does not answer, to tell its outage from a lost connection of this computer.
+      EGRESS_VISIT_PROXY_URL: http://egress-proxy:3129
+      SITE_CHECK_INTERVAL_S: ${SITE_CHECK_INTERVAL_S:-300}
+      SITE_CHECK_REFERENCE_URLS: ${SITE_CHECK_REFERENCE_URLS:-https://example.com/,https://www.cloudflare.com/}
       EXTRACTION_CONFIG_VERSION: ${EXTRACTION_CONFIG_VERSION:-extraction-config/1}
       RETENTION_RAW_DAYS: ${RETENTION_RAW_DAYS:-0}
       RETENTION_RESULTS_DAYS: ${RETENTION_RESULTS_DAYS:-0}

@@ -28,6 +28,8 @@ var (
 	ErrTooManyReports = errors.New("too many running reports")
 	// ErrReportRunning: the website already has a running report.
 	ErrReportRunning = errors.New("a report is already running")
+	// ErrNoChecks: this StreamScale cannot check websites regularly.
+	ErrNoChecks = errors.New("regular checks are not set up")
 )
 
 // Site is a sites row with its latest report.
@@ -41,6 +43,8 @@ type Site struct {
 	TimeZone  string
 	LastVisit *time.Time
 	Key       string
+
+	Monitor MonitorState // Phase 15.2
 }
 
 // Report is a site_reports row with its page counts.
@@ -128,9 +132,9 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
 // Sites returns the owner's websites by name, or only the one with the given ID.
 func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.site_id::text, s.url, s.host, s.name, s.created_at,
-			s.tracking, s.time_zone, s.last_visit_at, s.tracking_key,
+			s.tracking, s.time_zone, s.last_visit_at, s.tracking_key, `+monitorCols+`,
 			(SELECT r.report_id::text FROM site_reports r WHERE r.site_id = s.site_id ORDER BY r.created_at DESC LIMIT 1)
-		FROM sites s WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
+		FROM sites s LEFT JOIN site_monitors m USING (site_id) WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
 		ORDER BY lower(s.name), s.site_id`, owner, id)
 	if err != nil {
 		return nil, err
@@ -139,7 +143,8 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Site, error) {
 		var s Site
 		var rep *string
-		err := r.Scan(&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone, &s.LastVisit, &s.Key, &rep)
+		err := r.Scan(append(append([]any{&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone,
+			&s.LastVisit, &s.Key}, s.Monitor.fields()...), &rep)...)
 		if err == nil && rep != nil {
 			ids = append(ids, *rep)
 		}
@@ -168,6 +173,7 @@ type SiteChange struct {
 	TimeZone *string
 	Tracking *bool
 	NewKey   bool
+	Monitor  *bool // regular checks (Phase 15.2)
 }
 
 // ChangeSite changes the settings of a website. After NewKey, visits with the old key no longer count.
@@ -188,8 +194,20 @@ func (p *Postgres) ChangeSite(ctx context.Context, owner, id string, c SiteChang
 			WHERE site_id = $1`, id, c.Name, c.TimeZone, c.Tracking, c.NewKey); err != nil {
 			return err
 		}
+		if c.Monitor != nil {
+			z := zone
+			if c.TimeZone != nil {
+				z = *c.TimeZone
+			}
+			if err := setMonitoring(ctx, tx, id, z, *c.Monitor, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
 		if c.TimeZone == nil || *c.TimeZone == zone {
 			return nil
+		}
+		if err := moveWeekly(ctx, tx, id, *c.TimeZone, time.Now().UTC()); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO site_days_changed (site_id, day)
 			SELECT $1, (now() AT TIME ZONE $2)::date - n FROM generate_series(0, $3::int - 2) n ORDER BY 2
@@ -318,6 +336,12 @@ func (p *Postgres) Pages(ctx context.Context, owner, reportID, kind, status stri
 // StartReport creates a running report with its first addresses and drops the website's oldest ones.
 func (p *Postgres) StartReport(ctx context.Context, owner, siteID, requestID string, policy netguard.Policy,
 	pages int, now time.Time, timeout time.Duration) (string, error) {
+	return p.startReport(ctx, owner, siteID, requestID, policy, pages, now, timeout, nil)
+}
+
+// startReport also runs also in the same transaction, if given.
+func (p *Postgres) startReport(ctx context.Context, owner, siteID, requestID string, policy netguard.Policy, pages int,
+	now time.Time, timeout time.Duration, also func(tx pgx.Tx, report string) error) (string, error) {
 	id := uuid.NewString()
 	return id, p.inTx(ctx, func(tx pgx.Tx) error {
 		if err := ownerLock(ctx, tx, owner); err != nil {
@@ -365,6 +389,9 @@ func (p *Postgres) StartReport(ctx context.Context, owner, siteID, requestID str
 		_, err = tx.Exec(ctx, `DELETE FROM site_reports WHERE site_id = $1 AND status <> 'running' AND report_id NOT IN (
 			SELECT report_id FROM site_reports WHERE site_id = $1 ORDER BY created_at DESC, report_id LIMIT $2)`,
 			siteID, reportsPerSite)
+		if err == nil && also != nil {
+			err = also(tx, id)
+		}
 		return err
 	})
 }

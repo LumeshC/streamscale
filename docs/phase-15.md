@@ -1,7 +1,7 @@
 # Phase 15: a website's guide
 
-Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). **15.1 is done** (below); 15.2 (reliability) and
-15.3 (AI guide) follow. For website owners: [guide](guides/website-reports.md).
+Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). **15.1 and 15.2 are done**
+(below); 15.3 (AI guide) follows. For website owners: [reports](guides/website-reports.md), [reliability](guides/website-reliability.md).
 
 ## More information about the website (15.1)
 
@@ -88,9 +88,93 @@ and the complete end-to-end suites of the API (505 s), the processor (247 s) and
 
 ### Known limits
 
-- Not yet tried on the live stack or on a real website; every number so far comes from small fixture pages.
+- Live on the Compose stack since 2026-12-17. Two real pages were measured there directly with the renderer (example.com 5 s, books.toscrape.com 8 s for
+  both devices; renderer peak 679 MiB, no memory kill). A complete report of a real website has not been made yet.
 - A worker handles one page at a time, also while it is measured. With a single worker, other extraction jobs wait meanwhile (up to 90 s per
   page at the default). `SITE_REPORT_MEASURED_PAGES=0` avoids that; more workers shorten it.
 - In the tests the renderer used up to 639 MiB while measuring (its limit in Compose is 1 GiB). Large pages rendered at the same time need
   more; this was not measured.
 - A website whose certificate browsers reject cannot be measured.
+
+## Reliability (15.2)
+
+The owner switches regular checks on for a website (tab **Reliability**, or `PATCH /v1/sites/{id}` with `monitoring: true`); they are
+off by default. Then the API process opens the start page every 5 minutes, records outages, and starts a weekly report.
+
+### What a check says
+
+| Result | When |
+|---|---|
+| Up | the last address, after at most 5 redirects, answers below 400 |
+| Down | 404, 410, 5xx and other errors; no answer within 20 s; unknown host; refused or lost connection; endless redirect; expired or wrong certificate |
+| Unknown | 401, 403, 407 or 429 (the website answers, but not to StreamScale); certificate of an unknown issuer; StreamScale's own limits, address rules or connection |
+
+- A failed check is repeated after 20 s. Only the second failure counts.
+- If there is no proper answer at all, the reference addresses are asked. If none of them answers, StreamScale itself is offline: unknown.
+- Unknown checks count neither as up nor as down. **Uptime = up / (up + down)**, rounded down, so 100 % means no failed check.
+- Times without checks (computer asleep, StreamScale stopped) are gaps. The dashboard shows how many possible checks were not made,
+  counted from the website's first check that is still kept; that includes times when the owner had switched the checks off.
+- An outage begins with the first failed check and ends with the next successful one. If more than three checks are missing in between,
+  or the checks are switched off, its end is unknown: "at least" is then written before its length.
+
+### The week
+
+Every Monday between 3 and 5 in the website's time zone (always at the same minute for a website) an ordinary report starts, with the
+page limit of the last one. If StreamScale is not running then, it starts as soon as it runs again. If a report is already running, it
+waits 5 minutes. When it has ended, the last complete week, Monday to Sunday, is compared with the one before:
+
+| Item | Better or worse from (StreamScale's own limits) |
+|---|---|
+| Uptime | 0.1 percentage points |
+| Median answer time | 20 % and 100 ms |
+| Main content of the start page visible on a phone | 20 % and 500 ms |
+| Findings | one new or resolved |
+
+After the checks are switched on, the first weekly report comes at least a day later.
+
+### How it works
+
+`internal/sites`: `probe.go` (one check), `monitor.go` (the loop), `monitor_store.go` (checks, outages, uptime), `weeks.go` (weekly report), `reliability.go` (API).
+Migration 0019 adds `site_monitors`, `site_checks`, `site_outages` and `site_weeks`. Every API process looks for due checks every 5 s and claims them
+with `FOR UPDATE SKIP LOCKED`, so a check is made once however many processes run; at most 16 run at a time per process. A check that is running while
+the process stops is dropped and leaves a gap.
+
+Checks go through the egress proxy's entrance for visits (port 3129), with the same address rules as every page read, also after a redirect. They
+identify themselves as `StreamScaleBot` and send no data. The reference addresses see only that this StreamScale asks for them, and only if a website fails.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SITE_CHECK_INTERVAL_S` | 300 | time between two checks, 60 to 3600 |
+| `SITE_CHECK_REFERENCE_URLS` | `https://example.com/,https://www.cloudflare.com/` | asked if a website does not answer |
+| `EGRESS_VISIT_PROXY_URL` | set by Compose and Helm | without it there are no checks, and switching them on answers `409 checks_unavailable` |
+
+API: `GET /v1/sites/{id}/reliability?period=24h|7d|30d`, `GET /v1/sites/{id}/weeks`, and `monitoring` in every website (OpenAPI 1.13.0).
+Kept: checks 35 days, outages and weekly summaries 13 months. They are deleted with the website or the account.
+Metrics: `streamscale_site_checks_total`, `streamscale_site_check_errors_total`, `streamscale_site_checks_overdue`; alert
+[SiteChecksStopped](phase-11.md#sitechecksstopped).
+
+### Upgrading to 15.2
+
+Database migration 0019 (stream-processor), then API, then dashboard. Nothing else changes. Nothing is checked until an owner switches it on.
+
+### Tests of 15.2
+
+| Where | What |
+|---|---|
+| API unit | every result through a proxy with real TLS: certificates, redirects, cookies, refusals, time-outs, own connection lost, proxy gone; week limits; time zones and daylight saving; states |
+| e2e `phase 15.2` | off by default; other users; two API processes check once; outage begins and ends; refusal, redirect to a private address, pause and own lost connection are no outage; switched off during an outage; deletion; one weekly report also after a restart, its numbers, time zone change, waiting for a running report |
+| Monitoring | the alert fires after 15 minutes and not while catching up |
+| Dashboard | switching on, outages, gaps, weekly summaries, texts, warnings in the list and on the report |
+
+Run on 2026-12-17 in the test VM: Go unit tests, lint, staticcheck, chart and monitoring checks, dashboard 125, and the complete end-to-end suites of
+the API (549 s and 53 s) and the processor (251 s) pass. Single checks of real websites through the egress proxy (example.com, github.com,
+books.toscrape.com, an unknown host, certificates of badssl.com) gave the right results.
+
+### Known limits of 15.2
+
+- Not live on the Compose stack yet. No website has been watched for days, and no weekly report has come at its real time; the tests set the date.
+- All checks come from one place. A problem of only some visitors or countries is not seen, and while this computer sleeps nothing is checked.
+- Only the start page is checked, and only whether it answers: a page that says "Sorry, out of order" with status 200 counts as up.
+- Outages are shown in the dashboard only (decision A3); nobody is called.
+- With one process, 16 checks at a time and the longest possible check (two attempts of 20 s and 20 s between them, while the reference addresses answer at once),
+  about 80 websites that are all down fit into 5 minutes. This is calculated, not measured.

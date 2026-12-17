@@ -84,6 +84,8 @@ type xenv struct {
 	build       func(dockerfile, target string) testcontainers.FromDockerfile
 	public      string // network of the fixture websites
 	runReports  func(measured int)
+	siteStore   *sites.Postgres
+	visitProxy  string // the egress proxy's entrance for visits, from the test process
 }
 
 func containerIP(t *testing.T, ctx context.Context, c testcontainers.Container, netName string) string {
@@ -267,7 +269,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	px, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: build("egress-proxy/Dockerfile", ""),
-			ExposedPorts:   []string{"8083/tcp"},
+			ExposedPorts:   []string{"8083/tcp", "3129/tcp"},
 			Env:            pxEnv,
 			Networks:       []string{pub.Name, egress.Name},
 			NetworkAliases: map[string][]string{pub.Name: {"egress-proxy"}, egress.Name: {"egress-proxy"}},
@@ -455,13 +457,19 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	routes = append(routes, aiH.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
 		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour,
-			CollectorURL: "http://collector.test:8084", VisitDays: 7}}).Routes()...)
+			CollectorURL: "http://collector.test:8084", VisitDays: 7, CheckEvery: checkEvery}}).Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes, Protect: authSvc.RequireOperator,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
 	t.Cleanup(srv.Close)
 
-	e := &xenv{build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+	pxHost, _ := px.Host(ctx)
+	pxPort, err := px.MappedPort(ctx, "3129/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := &xenv{siteStore: siteStore, visitProxy: "http://" + pxHost + ":" + pxPort.Port(), build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
 		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, runReports: runReports, mc: mc, objects: objects, svc: svc, pub: pub0}
 	t.Cleanup(func() {
@@ -971,6 +979,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase132Subtests(t, ctx, e)
 	phase133Subtests(t, ctx, e)
 	phase151Subtests(t, ctx, e)
+	phase152Subtests(t, ctx, e)
 	phase141Subtests(t, ctx, e)
 	phase142Subtests(t, ctx, e)
 

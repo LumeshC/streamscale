@@ -60,6 +60,8 @@ Fix something, start another report, and look at **Changes**:
 For a clear comparison use the same number of pages both times. The last 10 reports are kept; pick an earlier one
 under **Report**.
 
+If you switch on regular checks, a report is made every Monday by itself: [reliability](website-reliability.md).
+
 ## What a report does not tell you
 
 - **What your visitors experienced.** The load time is one simulated visit per device; real connections and phones differ.

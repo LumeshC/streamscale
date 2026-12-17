@@ -44,6 +44,10 @@ config:
     reportMaxPages: 500
     reportMeasuredPages: 3 # opened in a browser to measure their load time (Phase 15.1)
     reportTimeoutSeconds: 3600
+    # Regular checks of watched websites (Phase 15.2). The reference addresses are asked only if a website does not
+    # answer, to tell its outage from a lost connection of the cluster.
+    checkIntervalSeconds: 300
+    checkReferenceUrls: [https://example.com/, https://www.cloudflare.com/]
     configVersion: extraction-config/1
     staleJobSeconds: 3600
     maxAttempts: 3

@@ -18,6 +18,7 @@ import { Expander } from "../components/sites/Expander";
 import { errorText, findingText, linkedFrom, SEVERITY } from "../components/sites/findings";
 import { Appearance, Customers, LoadTime } from "../components/sites/Insights";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
+import { DownNotice } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
@@ -63,6 +64,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
       <div className="span-12">
         <BackLink />
         <SiteTabs siteId={siteId} current="report" />
+        <DownNotice site={site} />
         <SiteCard
           site={site}
           reports={reports}

@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// watchState is how watch.test answers: an HTTP status, "private" or anything else for well.
+var watchState atomic.Value
+
 // Whole websites for the Phase 13 reports, told apart by host.
 func siteFor(host string) http.HandlerFunc {
 	switch host {
@@ -79,6 +82,23 @@ func siteFor(host string) http.HandlerFunc {
 				page(w, "Traps", "/a", "/b", "/c", "http://internal-db.test/linked")
 			case to != "":
 				http.Redirect(w, r, to, http.StatusFound)
+			default:
+				http.NotFound(w, r)
+			}
+		}
+	case "watch.test": // Phase 15.2: a website that can break
+		return func(w http.ResponseWriter, r *http.Request) {
+			state, _ := watchState.Load().(string)
+			code, err := strconv.Atoi(state)
+			switch {
+			case state == "private":
+				http.Redirect(w, r, "http://internal-db.test/", http.StatusFound)
+			case err == nil:
+				w.WriteHeader(code)
+			case r.URL.Path == "/":
+				page(w, "Watched", "/a")
+			case r.URL.Path == "/a":
+				page(w, "Page", "/")
 			default:
 				http.NotFound(w, r)
 			}

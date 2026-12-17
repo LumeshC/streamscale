@@ -13,6 +13,9 @@ type Metrics struct {
 	endedTotal   *prometheus.CounterVec
 	steps        *prometheus.CounterVec
 	seconds      prometheus.Histogram
+	checks       *prometheus.CounterVec
+	checkErrors  prometheus.Counter
+	late         prometheus.Gauge
 }
 
 // NewMetrics registers the report metrics.
@@ -29,7 +32,16 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Help:    "Time from the start of a report to its end (cancelled reports excluded).",
 			Buckets: []float64{5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400}}),
 	}
-	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds)
+	m.checks = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "site_checks_total",
+		Help: "Regular checks of websites by result (up, down, unknown)."}, []string{"result"})
+	m.checkErrors = prometheus.NewCounter(prometheus.CounterOpts{Namespace: ns, Name: "site_check_errors_total",
+		Help: "Failed steps of the checks themselves, for example without the database."})
+	m.late = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "site_checks_overdue",
+		Help: "Watched websites whose check is more than three intervals late."})
+	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds, m.checks, m.checkErrors, m.late)
+	for _, r := range []string{checkUp, checkDown, checkUnknown} {
+		m.checks.WithLabelValues(r)
+	}
 	// Start the known series at 0: a counter that first appears at 3 shows no increase.
 	for _, r := range []string{endAllRead, endPageLimit, endTimeLimit, endCancelled, endStartPage} {
 		m.endedTotal.WithLabelValues(r)
@@ -66,5 +78,23 @@ func (m *Metrics) step(err error) {
 func (m *Metrics) took(d time.Duration) {
 	if m != nil {
 		m.seconds.Observe(d.Seconds())
+	}
+}
+
+func (m *Metrics) checked(result string) {
+	if m != nil {
+		m.checks.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *Metrics) checkError() {
+	if m != nil {
+		m.checkErrors.Inc()
+	}
+}
+
+func (m *Metrics) overdue(n int) {
+	if m != nil {
+		m.late.Set(float64(n))
 	}
 }

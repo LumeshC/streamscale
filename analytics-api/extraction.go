@@ -135,6 +135,19 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval,
 			Measured: ec.ReportMeasured, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
 	}
+	checkEvery := time.Duration(0)
+	if ec.CheckProxyURL != "" { // Phase 15.2
+		prober, err := sites.NewProber(ec.CheckProxyURL, ec.CheckReferences, policy)
+		if err != nil {
+			cancelSweep()
+			return nil, nil, nil, nil, err
+		}
+		checkEvery = ec.CheckInterval
+		go (&sites.Monitor{Store: siteStore, Prober: prober, Policy: policy, Every: checkEvery, Pages: ec.ReportPages,
+			Timeout: ec.ReportTimeout, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
+	} else {
+		log.Warn("regular checks of websites disabled: EGRESS_VISIT_PROXY_URL is not set")
+	}
 	go func() { // expired sessions
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
@@ -182,7 +195,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	routes = append(routes, ai.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: limiter, Policy: policy, Metrics: siteMetrics,
 		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout,
-			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays}}).Routes()...)
+			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays, CheckEvery: checkEvery}}).Routes()...)
 	return routes, authSvc.RequireOperator, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()
