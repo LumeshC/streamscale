@@ -119,9 +119,23 @@ metadata:
 EOF
 }
 
+roles_secret() {
+	# P0-3: one database role per service, each with its own random password (never printed). The setup job creates
+	# the roles from these addresses.
+	if k -n "$NS" get secret streamscale-database-roles >/dev/null 2>&1; then return; fi
+	local args=() r
+	for r in processor api worker intelligence backup; do
+		args+=(--from-literal="$r=postgres://ss_$r:$(openssl rand -hex 24)@$RELEASE-postgres.$NS.svc.cluster.local:5432/streamscale?sslmode=disable")
+	done
+	k -n "$NS" create secret generic streamscale-database-roles "${args[@]}" \
+		--dry-run=client -o yaml | k label --local -f - streamscale.io/local-only=true -o yaml | k apply -f - >/dev/null
+	echo "database role secret created"
+}
+
 secrets() {
 	# Random passwords, created once and never printed. Labelled local-only: the chart's
 	# production setting refuses them.
+	roles_secret
 	if k -n "$NS" get secret streamscale-database >/dev/null 2>&1; then echo "secrets exist"; return; fi
 	local pg redis s3
 	pg=$(openssl rand -hex 24); redis=$(openssl rand -hex 24); s3=$(openssl rand -hex 24)

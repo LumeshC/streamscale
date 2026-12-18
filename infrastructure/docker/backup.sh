@@ -36,9 +36,10 @@ backup)
 	stamp=$(date -u +%Y%m%d-%H%M%SZ)
 	work=.incomplete-$stamp
 	t0=$(date +%s)
-	# Dev credentials, the same as docker-compose.yml.
-	run "$pg_image" --entrypoint bash \
-		-e DATABASE_URL="postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable" \
+	# The backup role (P0-3): reads every table, changes nothing. Its password as docker-compose.yml takes it.
+	pw=${DB_BACKUP_PASSWORD:-$(sed -n 's/^DB_BACKUP_PASSWORD=//p' .env 2>/dev/null | tail -1)}
+	export DATABASE_URL="postgres://ss_backup:${pw:-local-backup-db-password}@postgres:5432/streamscale?sslmode=disable"
+	run "$pg_image" --entrypoint bash -e DATABASE_URL \
 		-- /scripts/backup-db.sh "/backups/$work" || { echo "backup failed; $root/$work left for inspection" >&2; exit 1; }
 	run "$py_image" --entrypoint python \
 		-e S3_ENDPOINT=http://objectstore:7070 -e S3_BUCKET=streamscale-extraction \

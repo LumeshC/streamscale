@@ -91,12 +91,8 @@ func setup(t *testing.T, ctx context.Context) *env {
 	t.Cleanup(admin.Close)
 	applyProcessorMigrations(t, ctx, admin)
 
-	// Read-only pool exactly as production builds it.
-	pool, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 5, StatementTimeout: 10 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	// Read-only pool exactly as production builds it, with the API's own database role (P0-3).
+	pool := apiPool(t, ctx, pgURL, serviceRoles(t, ctx, admin), false)
 
 	e := &env{pool: pool, pgURL: pgURL, redisAddr: ru.Host, now: time.Now().UTC().Truncate(time.Minute)}
 	seed(t, ctx, admin, e.now)

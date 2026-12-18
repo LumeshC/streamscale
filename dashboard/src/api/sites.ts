@@ -119,7 +119,35 @@ export interface Site {
   expected_text?: string | null; // what regular checks look for on the start page
   visits_limited_at?: string | null; // when the daily limit last left out a visit
   business?: string | null; // what the business is, in the owner's words (Phase 15.3)
+  verification?: SiteVerification; // P0-2; missing from an older API
 }
+
+/** P0-2: whether the user has shown that they control the website. */
+export interface SiteVerification {
+  status: "verified" | "grace" | "pending";
+  method: "dns" | "meta" | "file" | "operator" | null;
+  verified_at: string | null;
+  grace_until: string | null;
+  checked_at: string | null;
+  check_error: string | null;
+  report_pages: number;
+  free_report_used: boolean;
+  token: string;
+  dns_name: string;
+  dns_value: string;
+  meta_tag: string;
+  file_url: string;
+  file_content: string;
+}
+
+export interface VerifyAttempt {
+  method: "dns" | "meta" | "file";
+  found: boolean;
+  reason: string;
+}
+
+/** Whether the website has every feature (older APIs know no verification). */
+export const fullRights = (s: Site) => !s.verification || s.verification.status !== "pending";
 
 export interface Monitoring {
   enabled: boolean;
@@ -353,6 +381,8 @@ export const sitesApi = {
   get: (id: string, signal?: AbortSignal) => request<Site>(`/v1/sites/${id}`, { signal }),
   change: (id: string, change: SiteChange) => request<Site>(`/v1/sites/${id}`, { method: "PATCH", body: change }),
   installation: (id: string, signal?: AbortSignal) => request<Installation>(`/v1/sites/${id}/installation`, { signal }),
+  verify: (id: string) =>
+    request<{ site: Site; attempts: VerifyAttempt[] | null }>(`/v1/sites/${id}/verify`, { method: "POST" }),
   stats: (id: string, query: Query, signal?: AbortSignal) => request<VisitStats>(`/v1/sites/${id}/stats`, { query, signal }),
   values: (id: string, dimension: VisitDimension, query: Query, signal?: AbortSignal) =>
     request<VisitValues>(`/v1/sites/${id}/stats/${dimension}`, { query, signal }),

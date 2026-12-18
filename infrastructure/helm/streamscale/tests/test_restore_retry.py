@@ -32,8 +32,18 @@ if verb == "get" and kind == "deploy":
 elif verb == "get" and kind == "configmap":
     print(s["configmaps"].get(a[2], ""), end="")
 elif verb == "get" and kind == "cronjob":
-    c = {"initContainers": [{}], "containers": [{}]}
+    c = {"initContainers": [{"env": [{"name": "DATABASE_URL", "value": "backup-role"}, {"name": "TZ", "value": "UTC"}]}],
+         "containers": [{}]}
     print(json.dumps({"spec": {"jobTemplate": {"metadata": {"labels": {}}, "spec": {"template": {"spec": c}}}}}))
+elif verb == "get" and kind == "jobs":
+    def migrate(url, created):
+        return {"metadata": {"labels": {"app": "setup"}, "creationTimestamp": created},
+                "spec": {"template": {"metadata": {"labels": {"streamscale.io/setup-job": "migrate", "job-name": "old"}},
+                                      "spec": {"containers": [{"env": [{"name": "DATABASE_URL", "value": url}]}]}}}}
+    other = {"metadata": {"creationTimestamp": "2026-12-18T00:00:00Z"},
+             "spec": {"template": {"metadata": {"labels": {}}, "spec": {"containers": [{"env": []}]}}}}
+    items = [migrate("old-owner", "2026-12-01T00:00:00Z"), migrate("owner", "2026-12-10T00:00:00Z"), other]
+    print(json.dumps({"items": items if s.get("migrate_job", True) else [other]}))
 elif verb == "get" and kind == "job":
     print("0" if "backoffLimit" in out else "/1" if s["restore_fails"] else "1/", end="")
 elif verb == "create" and kind == "configmap":
@@ -43,8 +53,15 @@ elif verb == "apply":
     d = json.load(sys.stdin)
     if d["kind"] == "ConfigMap":
         s["configmaps"][d["name"]] = d["replicas"]
+    elif d["metadata"]["name"].endswith("-roles"):
+        tpl = d["spec"]["template"]
+        s["regrants"] = s.get("regrants", 0) + 1
+        s["regrant_url"] = tpl["spec"]["containers"][0]["env"][0]["value"]
+        s["regrant_labels"] = tpl["metadata"]["labels"]
+        s["copies_during_regrant"] = sum(s["deploy"].values())
     else:
         s["restores"] += 1
+        s["restore_env"] = d["spec"]["template"]["spec"]["initContainers"][0]["env"]
         s["copies_during_restore"] = sum(s["deploy"].values())
 elif verb == "delete" and kind == "configmap":
     del s["configmaps"][a[2]]
@@ -91,13 +108,30 @@ class RestoreRetry(unittest.TestCase):
     def test_restore(self):
         r = self.restore()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.load()["copies_during_restore"], 0)
+        s = self.load()
+        self.assertEqual(s["copies_during_restore"], 0)
+        # The backup role only reads: the restore writes as the schema owner of the newest migration Job.
+        self.assertEqual(s["restore_env"], [{"name": "DATABASE_URL", "value": "owner"}, {"name": "TZ", "value": "UTC"}])
+        # Afterwards the migration Job runs again, before the applications start, to grant the roles.
+        self.assertEqual(s["regrants"], 1)
+        self.assertEqual(s["regrant_url"], "owner")
+        self.assertEqual(s["regrant_labels"], {"streamscale.io/setup-job": "migrate"})
+        self.assertEqual(s["copies_during_regrant"], 0)
         self.assert_back()
+
+    def test_no_migration_job(self):
+        self.save({**self.load(), "migrate_job": False})
+        r = self.restore()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no migration job", r.stderr)
+        self.assertEqual(self.load()["restores"], 0)
+        self.assertEqual(sum(self.load()["deploy"].values()), 0)
 
     def test_repeated_after_failures(self):
         for _ in range(2):
             r = self.restore(fails=True)
             self.assertEqual(r.returncode, 1)
+            self.assertNotIn("regrants", self.load())
             self.assertIn("stay stopped", r.stderr)
             self.assertEqual(sum(self.load()["deploy"].values()), 0)
         r = self.restore()

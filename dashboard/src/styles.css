@@ -683,6 +683,13 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
   border-radius: 8px;
 }
 .secret strong { flex-basis: 100%; font-size: 13px; }
+/* P0-2: website verification. The warning colour marks the border only; the text keeps the text inks. */
+.notice.warning { border-color: var(--warning); border-left-width: 4px; }
+.verify-results { list-style: none; padding: 0; margin: 12px 0 0; font-size: 13px; }
+.verify-results li { padding: 4px 0 4px 10px; border-left: 3px solid var(--border); margin-bottom: 4px; }
+.verify-results li.ok { border-left-color: var(--good-text); }
+.url-cell small.verify-tag { color: var(--ink-2); }
+.url-cell small.verify-tag.warning { font-weight: 600; }
 .secret code { font-size: 12.5px; overflow-wrap: anywhere; flex: 1 1 280px; }
 
 @media (max-width: 720px) {

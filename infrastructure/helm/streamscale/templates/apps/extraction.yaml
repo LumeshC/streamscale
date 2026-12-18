@@ -129,7 +129,7 @@ spec:
           env:
             {{- include "ss.env.common" $ | nindent 12 }}
             {{- include "ss.env.kafka" $ | nindent 12 }}
-            {{- include "ss.env.db" $ | nindent 12 }}
+            {{- include "ss.env.db" (dict "root" $ "role" "worker") | nindent 12 }}
             {{- include "ss.env.redis" $ | nindent 12 }}
             {{- include "ss.env.s3" $ | nindent 12 }}
             - {name: EXTRACTION_WORKLOADS, value: {{ if eq $kind "pages" }}web{{ else }}documents{{ end }}}
@@ -172,7 +172,7 @@ spec:
           env:
             {{- include "ss.env.common" . | nindent 12 }}
             {{- include "ss.env.kafka" . | nindent 12 }}
-            {{- include "ss.env.db" . | nindent 12 }}
+            {{- include "ss.env.db" (dict "root" . "role" "intelligence") | nindent 12 }}
             - {name: AI_HEALTH_ADDR, value: ":8086"}
             - {name: AI_PROVIDER, value: {{ .Values.config.ai.provider | quote }}}
             - {name: AI_OLLAMA_URL, value: {{ required "config.ai.ollamaUrl is required with the AI worker" .Values.config.ai.ollamaUrl | quote }}}

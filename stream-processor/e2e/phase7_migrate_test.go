@@ -47,7 +47,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		DROP TABLE site_guide_runs;
+		DROP TABLE site_guide_runs, site_verifications;
 		DROP TABLE site_watches, site_weeks, site_outages, site_checks, site_monitors;
 		DROP VIEW site_event_values;
 		DROP TABLE site_events, site_daily, site_days_changed;
@@ -56,7 +56,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		DROP TABLE extracted_links, extraction_results, extraction_attempts, extraction_sources, extraction_jobs,
 			extraction_documents;
 		DROP FUNCTION extraction_recompute_job(UUID);
-		DROP TABLE api_keys, sessions, users;
+		DROP TABLE account_tokens, api_keys, sessions, users;
 		DELETE FROM schema_migrations WHERE version >= 5;
 		INSERT INTO events (event_id, event_type, user_id, ts, region)
 		VALUES ('11111111-1111-4111-8111-111111111111','LOGIN','22222222-2222-4222-8222-222222222222', now(), 'us-east-1');`); err != nil {

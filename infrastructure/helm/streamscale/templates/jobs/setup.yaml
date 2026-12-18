@@ -55,7 +55,8 @@ containers:
     securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
     env:
       {{- include "ss.env.common" . | nindent 6 }}
-      {{- include "ss.env.db" . | nindent 6 }}
+      {{- include "ss.env.db" (dict "root" .) | nindent 6 }}
+      {{- include "ss.env.dbRoles" . | nindent 6 }}
       - {name: MIGRATE_ONLY, value: "true"}
       - {name: REDIS_ENABLED, value: "false"}
     resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}

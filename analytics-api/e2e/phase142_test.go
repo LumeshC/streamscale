@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LumeshC/streamscale/analytics-api/internal/auth"
+	"github.com/LumeshC/streamscale/pkg/dbroles"
 	"github.com/LumeshC/streamscale/pkg/visit"
 	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
@@ -66,11 +67,18 @@ func phase142Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		ContainerRequest: testcontainers.ContainerRequest{
 			FromDockerfile: e.build("stream-processor/Dockerfile", ""),
 			Env: map[string]string{"KAFKA_BROKERS": "kafka:9092", "REDIS_ENABLED": "false",
-				"DATABASE_URL": "postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable"},
+				// Its own role, which cannot change the schema: it waits for the migrations, as in production (P0-3).
+				"DATABASE_URL": inNetwork(e.roles[dbroles.Processor]) + "?sslmode=disable", "DATABASE_MIGRATE": "false"},
 			Networks:   []string{e.public},
 			WaitingFor: wait.ForHTTP("/healthz").WithPort("8081/tcp"), ExposedPorts: []string{"8081/tcp"},
 		}, Started: true})
 	if err != nil {
+		if proc != nil {
+			if r, lerr := proc.Logs(context.Background()); lerr == nil {
+				b, _ := io.ReadAll(r)
+				t.Logf("---- stream-processor logs ----\n%s", b)
+			}
+		}
 		t.Fatalf("processor: %v", err)
 	}
 	defer func() { _ = proc.Terminate(context.Background()) }()

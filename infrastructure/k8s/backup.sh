@@ -107,12 +107,27 @@ start_apps() {
 	log "applications started: $(tr '\n' ' ' <"$TMP/replicas")"
 }
 
+# The newest migration Job of the chart's setup (the only one with the schema owner's address, P0-3).
+migrate_job_json() {
+	k get jobs -o json | python3 -c '
+import json, sys
+jobs = [j for j in json.load(sys.stdin)["items"]
+        if j["spec"]["template"]["metadata"].get("labels", {}).get("streamscale.io/setup-job") == "migrate"]
+if not jobs:
+    sys.exit("no migration job of the chart in this namespace")
+print(json.dumps(max(jobs, key=lambda j: j["metadata"]["creationTimestamp"])))'
+}
+
 # A Job like the backup CronJob's, but restoring STAMP: the database container runs restore-db.sh,
-# the objects container uploads the objects. Same images, credentials, volumes and network rules.
+# the objects container uploads the objects. Same images, volumes and network rules; the database container
+# gets the schema owner's address of the migration Job (the backup role only reads, P0-3).
 restore_job() { # stamp, job name
+	local migrate
+	migrate=$(migrate_job_json) || return 1
 	k get cronjob "$REL-backup" -o json | python3 -c '
 import json, sys
-stamp, name = sys.argv[1], sys.argv[2]
+stamp, name, migrate = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+owner = next(e for e in migrate["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "DATABASE_URL")
 cj = json.load(sys.stdin)
 job = {"apiVersion": "batch/v1", "kind": "Job",
        "metadata": {"name": name, "labels": cj["spec"]["jobTemplate"]["metadata"]["labels"]},
@@ -120,9 +135,26 @@ job = {"apiVersion": "batch/v1", "kind": "Job",
 job["spec"]["backoffLimit"] = 0
 pod = job["spec"]["template"]["spec"]
 pod["initContainers"][0]["args"] = [f"bash /scripts/restore-db.sh /backups/{stamp}"]
+pod["initContainers"][0]["env"] = [owner if e["name"] == "DATABASE_URL" else e for e in pod["initContainers"][0]["env"]]
 pod["containers"][0]["args"] = [f"python /scripts/objects.py restore /backups/{stamp}"]
-print(json.dumps(job))' "$1" "$2" | k apply -f - >/dev/null
-	wait_job "$2"
+print(json.dumps(job))' "$1" "$2" "$migrate" | k apply -f - >/dev/null
+	wait_job "$2" || return 1
+	regrant_job "$2-roles"
+}
+
+# The restore leaves the tables without grants: the migration Job, run again, gives the services' roles theirs.
+regrant_job() { # job name
+	migrate_job_json | python3 -c '
+import json, sys
+name, m = sys.argv[1], json.load(sys.stdin)
+tpl = m["spec"]["template"]
+for k in ("controller-uid", "batch.kubernetes.io/controller-uid", "job-name", "batch.kubernetes.io/job-name"):
+    tpl["metadata"].get("labels", {}).pop(k, None)
+job = {"apiVersion": "batch/v1", "kind": "Job",
+       "metadata": {"name": name, "labels": m["metadata"].get("labels", {})},
+       "spec": {"backoffLimit": 3, "activeDeadlineSeconds": 900, "template": tpl}}
+print(json.dumps(job))' "$1" | k apply -f - >/dev/null
+	wait_job "$1"
 }
 
 case ${1:-} in

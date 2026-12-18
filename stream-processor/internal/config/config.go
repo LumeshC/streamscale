@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LumeshC/streamscale/pkg/envcfg"
@@ -21,7 +22,13 @@ type Config struct {
 	GroupID       string
 	DatabaseURL   string
 	// MigrateOnly applies the migrations and exits: the Kubernetes migration job (Phase 12.3).
-	MigrateOnly      bool
+	MigrateOnly bool
+	// Migrate applies the migrations at start (DATABASE_MIGRATE, default true). With one role per service (P0-3) the
+	// processor's own role cannot change the schema: the setup job migrates and the processor waits for it.
+	Migrate bool
+	// RoleURLs are the database addresses of the services' own roles (DB_ROLE_<PURPOSE>_URL), which the migration
+	// step creates and grants (P0-3). Only the setup job is given them.
+	RoleURLs         map[string]string
 	HTTPAddr         string
 	MaxRetries       int
 	RetryBase        time.Duration
@@ -113,6 +120,8 @@ func Load() (Config, error) {
 		RedisEnabled:     envcfg.String("REDIS_ENABLED", "true") != "false",
 		Redis:            loadRedis(),
 		MigrateOnly:      envcfg.String("MIGRATE_ONLY", "false") == "true",
+		Migrate:          envcfg.String("DATABASE_MIGRATE", "true") != "false",
+		RoleURLs:         roleURLs(),
 		VisitsTopic:      envcfg.String("SITE_VISITS_TOPIC", visit.Topic),
 		VisitsDLQTopic:   envcfg.String("SITE_VISITS_DLQ_TOPIC", visit.DLQTopic),
 		VisitsGroupID:    envcfg.String("SITE_VISITS_GROUP_ID", "streamscale-visits"),
@@ -122,6 +131,12 @@ func Load() (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	if c.MigrateOnly && !c.Migrate {
+		return Config{}, fmt.Errorf("MIGRATE_ONLY needs DATABASE_MIGRATE")
+	}
+	if len(c.RoleURLs) > 0 && !c.Migrate {
+		return Config{}, fmt.Errorf("DB_ROLE_*_URL are for the migration step (DATABASE_MIGRATE=true)")
 	}
 	days, err := strictInt("EVENTS_RETENTION_DAYS", 0)
 	if err != nil {
@@ -160,4 +175,15 @@ func Load() (Config, error) {
 		c.MaxRetries = 1
 	}
 	return c, nil
+}
+
+// roleURLs reads DB_ROLE_PROCESSOR_URL, DB_ROLE_API_URL … (P0-3); unset ones are left out.
+func roleURLs() map[string]string {
+	out := map[string]string{}
+	for _, p := range []string{"processor", "api", "worker", "intelligence", "backup", "monitor"} {
+		if v := os.Getenv("DB_ROLE_" + strings.ToUpper(p) + "_URL"); v != "" {
+			out[p] = v
+		}
+	}
+	return out
 }

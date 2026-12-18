@@ -305,6 +305,9 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `KAFKA_TOPIC` / `KAFKA_DLQ_TOPIC` | `events` / `events.dlq` |
 | `ANALYTICS_ALLOWED_LATENESS_MS` | `30000` |
 | `PROCESSOR_MAX_RETRIES` | `3` |
+| `DATABASE_MIGRATE` (processor) | `true`; Compose and Kubernetes: `false`, the setup step migrates ([P0-3](docs/p0-roles.md)) |
+| `DB_ROLE_<PURPOSE>_URL` (setup step) | none; the services' own database roles, created by the migration step ([P0-3](docs/p0-roles.md)) |
+| `DB_<PURPOSE>_PASSWORD` (Compose `.env`) | local-only defaults; the password of each service's database role |
 | `REDIS_ENABLED` / `REDIS_ADDR` | `true` / `localhost:6379` |
 | `API_HTTP_ADDR` | `:8082` |
 | `API_REQUEST_TIMEOUT_MS` | `5000` |
@@ -317,6 +320,11 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
 | `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
 | `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
+| `API_PUBLIC_URL` | `http://localhost:3000`: the dashboard's address, used in emailed links (P0-1) |
+| `API_SIGNUP_ENABLED` | `true`: people may create accounts (needs a mail server) |
+| `API_SIGNUPS_PER_HOUR` / `API_EMAILS_PER_ADDRESS_PER_HOUR` | `60` (all sign-ups together) / `5` (notices of a changed password are always sent) |
+| `API_SMTP_ADDR` / `API_SMTP_TLS` / `API_SMTP_FROM` | empty (no emails: no sign-up or reset) / `starttls` / `StreamScale <no-reply@localhost>`; Compose: `mailpit:1025`, `none` |
+| `API_SMTP_USERNAME` / `API_SMTP_PASSWORD` | empty; set in `.env` or a Secret, never in source control |
 | `AI_PROVIDER` / `AI_OLLAMA_URL` | `ollama` / `http://host.docker.internal:11434` (`fake` = no model, for tests) |
 | `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
 | `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |

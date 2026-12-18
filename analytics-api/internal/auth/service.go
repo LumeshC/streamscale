@@ -79,6 +79,7 @@ type Service struct {
 	Env      *EnvKeys // Phase 7 service keys (may be empty)
 	Throttle Throttle
 	Settings Settings
+	Life     *Lifecycle // P0-1: sign-up, verification, password reset (nil: off)
 	Log      *slog.Logger
 	Now      func() time.Time
 }
@@ -265,6 +266,9 @@ func (s *Service) Login(ctx context.Context, email, password, userAgent string) 
 	if s.Throttle != nil {
 		s.Throttle.Reset(ctx, throttleKey)
 	}
+	if u.EmailVerifiedAt == nil { // told only after the right password: no hint about other addresses
+		return nil, ErrNotVerified
+	}
 	token, err := randomToken(32)
 	if err != nil {
 		return nil, err
@@ -306,7 +310,9 @@ func (s *Service) CreateUser(ctx context.Context, email, password, role string) 
 	if err != nil {
 		return nil, err
 	}
-	u := User{ID: uuid.NewString(), Email: email, PasswordHash: h, Role: role, CreatedAt: s.now()}
+	now := s.now()
+	// An admin creates the account for a known person: the address counts as verified.
+	u := User{ID: uuid.NewString(), Email: email, PasswordHash: h, Role: role, CreatedAt: now, EmailVerifiedAt: &now}
 	if err := s.Store.CreateUser(ctx, u); err != nil {
 		return nil, err
 	}

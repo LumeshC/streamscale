@@ -4,6 +4,7 @@ import {
   type ChangeKind,
   type CheckGroup,
   type Comparison,
+  fullRights,
   type PageChanges,
   type Report,
   type ReportSummary,
@@ -21,6 +22,7 @@ import { Appearance, Customers, LoadTime } from "../components/sites/Insights";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { DownNotice } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
+import { VerifyCard } from "../components/sites/Verification";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
 import { StatusBadge } from "../components/StatusBadge";
@@ -34,6 +36,7 @@ const toApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(Str
 /** One website: start a report, follow it, and read its results. ?report= selects an earlier one. */
 export function WebsitePage({ siteId }: { siteId: string }) {
   const { location, navigate } = useRouter();
+  const [verifiedBy, setVerifiedBy] = useState<string | null>(null);
   const state = useResource(
     async (signal) => {
       const [site, reports] = await Promise.all([sitesApi.get(siteId, signal), sitesApi.reports(siteId, signal)]);
@@ -66,6 +69,19 @@ export function WebsitePage({ siteId }: { siteId: string }) {
         <BackLink />
         <SiteTabs siteId={siteId} current="report" />
         <DownNotice site={site} />
+        {verifiedBy ? (
+          <div className="notice" role="status">
+            Verified by {verifiedBy}. Reports can read up to {site.page_limit.max} pages, and regular checks are available.
+          </div>
+        ) : null}
+        <VerifyCard
+          site={site}
+          onVerified={(s) => {
+            const m = s.verification?.method;
+            if (s.verification?.status === "verified" && m) setVerifiedBy(m === "dns" ? "DNS record" : m === "meta" ? "meta tag" : "file");
+            if (s.verification?.status !== site.verification?.status) state.reload();
+          }}
+        />
         <SiteCard
           site={site}
           reports={reports}
@@ -109,8 +125,11 @@ function SiteCard({
   onStarted: () => void;
 }) {
   const { navigate } = useRouter();
-  const { max } = site.page_limit;
-  const [pages, setPages] = useState(String(site.page_limit.default));
+  const v = site.verification;
+  const limited = !fullRights(site);
+  const max = limited && v ? v.report_pages : site.page_limit.max;
+  const used = limited && Boolean(v?.free_report_used);
+  const [pages, setPages] = useState(String(Math.min(site.page_limit.default, max)));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<"start" | "delete" | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -180,13 +199,20 @@ function SiteCard({
             aria-describedby={problem ? "pages-problem" : undefined}
           />
         </label>
-        <button className="btn btn-primary" onClick={() => void start()} disabled={busy !== null || running}>
+        <button className="btn btn-primary" onClick={() => void start()} disabled={busy !== null || running || used}>
           {busy === "start" ? "Starting…" : running ? "Report running" : "Start report"}
         </button>
         <button className="btn btn-danger-outline" onClick={() => setConfirming(true)} disabled={busy !== null}>
           Delete website
         </button>
       </div>
+      {limited ? (
+        <p className="muted">
+          {used
+            ? "An unverified website gets one report. Verify it above to run more."
+            : `Not verified yet: one report of at most ${max} pages.`}
+        </p>
+      ) : null}
       {problem ? (
         <p id="pages-problem" className="field-error" role="alert">
           {problem}

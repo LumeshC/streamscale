@@ -21,7 +21,7 @@ GET  /v1/reports/{report_id}/download  ?format=json, or ?format=csv&table=findin
 POST /v1/reports/{report_id}/cancel
 ```
 
-`authorized` confirms that the user may have the website scanned. All routes are in
+`authorized` confirms that the user may have the website scanned. Since P0-2 the website must also be verified for more than one report of 25 pages ([p0-sites](p0-sites.md)). All routes are in
 [openapi.yaml](../analytics-api/api/openapi.yaml) (API 1.8.0).
 
 | Page state | Meaning |

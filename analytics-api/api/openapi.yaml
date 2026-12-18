@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.15.1
+  version: 1.17.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -948,7 +948,7 @@ paths:
                   type: boolean
                   description: |
                     Regular checks and the weekly report (Phase 15.2); off for a new website. `409 checks_unavailable` if
-                    this StreamScale is not set up for them.
+                    this StreamScale is not set up for them; `403 site_unverified` for a website that is not verified (P0-2).
                 expected_text:
                   type: string
                   maxLength: 200
@@ -1017,6 +1017,42 @@ paths:
                   last_visit_at: { type: string, format: date-time, nullable: true }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/sites/{site_id}/verify:
+    post:
+      tags: [sites]
+      summary: Check now whether the website carries its verification code (P0-2)
+      description: |
+        Looks at the same time for a DNS TXT record `streamscale-verify=<code>` at `verification.dns_name`, a
+        `<meta name="streamscale-verify" content="<code>">` in the head of the start page, and the file
+        `/.well-known/streamscale-verify.txt` containing the code. Pages and files are fetched through the egress
+        proxy and count only if they come from the website's own host. One way is enough; a verified website stays
+        verified (no attempts are made then). Counts as a submission for the rate limit while unverified.
+      operationId: verifySite
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: site_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "200":
+          description: The website after the check, and what each way found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  site: { $ref: "#/components/schemas/Site" }
+                  attempts:
+                    type: array
+                    nullable: true
+                    description: Null if the website was already verified.
+                    items: { $ref: "#/components/schemas/VerifyAttempt" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/sites/{site_id}/stats:
@@ -1233,6 +1269,8 @@ paths:
         sitemaps. `robots.txt`, the per-website request limits and the block on private addresses
         apply. One report per website (`409 report_running`) and three per user
         (`409 report_limit`) can run at once. A report counts as one submission for the rate limit.
+        A website that is not verified (P0-2, `verification.status` `pending`) gets one report of at most
+        `verification.report_pages` pages; more pages or another report answer `403 site_unverified`.
       operationId: createSiteReport
       security: [{ bearerAuth: [] }, { cookieAuth: [] }]
       parameters:
@@ -1246,7 +1284,7 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                page_limit: { type: integer, minimum: 1, maximum: 500, default: 100, description: "Pages to read (limits are configurable)." }
+                page_limit: { type: integer, minimum: 1, maximum: 500, default: 100, description: "Pages to read (limits are configurable). Without it: the default, at most 25 for an unverified website." }
       responses:
         "202":
           description: Started; poll the report
@@ -1665,6 +1703,191 @@ paths:
                   expires_at: { type: string, format: date-time }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The password is right but the email address was never confirmed (`email_not_verified`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/options:
+    get:
+      tags: [auth]
+      summary: What the sign-in page may offer (P0-1)
+      description: |
+        `signup` is true when people may create accounts; `password_reset` when emails can be sent.
+        Both need a mail server (`API_SMTP_ADDR`).
+      operationId: authOptions
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signup: { type: boolean }
+                  password_reset: { type: boolean }
+
+  /v1/auth/signup:
+    post:
+      tags: [auth]
+      summary: Create an account (P0-1)
+      description: |
+        Creates an unconfirmed account and emails a link to `/verify` that works once, for 24 hours. Until
+        the address is confirmed, sign-in answers `403 email_not_verified`; unconfirmed accounts are removed
+        after 7 days. The answer is the same `202` whether or not the address already has an account: its
+        owner gets an email that says so instead. Sign-ups are limited for the whole server
+        (`API_SIGNUPS_PER_HOUR`, then `503 signup_closed`) and emails per address
+        (`API_EMAILS_PER_ADDRESS_PER_HOUR`; more are not sent).
+      operationId: signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503":
+          description: No mail server is configured (`unavailable`), or sign-up is off or at its limit (`signup_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /v1/auth/verify:
+    post:
+      tags: [auth]
+      summary: Confirm an email address with the emailed link's token (P0-1)
+      operationId: verifyEmail
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Confirmed; the account can sign in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verified: { type: boolean }
+                  email: { type: string }
+        "400": { $ref: "#/components/responses/InvalidToken" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/verify/resend:
+    post:
+      tags: [auth]
+      summary: Send a new confirmation link (P0-1)
+      description: Same `202` for every address; only an unconfirmed account gets an email.
+      operationId: resendVerification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailOnly" }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Email a link that resets the password (P0-1)
+      description: |
+        Same `202` for every address. An active account gets a link to `/reset` that works once, for 30
+        minutes; a newer link replaces an older one.
+      operationId: forgotPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailOnly" }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Set a new password with the emailed link's token (P0-1)
+      description: |
+        Every session of the account ends (this browser's cookies are cleared too); API keys keep working.
+        The address counts as confirmed. The owner gets an email that the password was changed.
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Password set; sign in with it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reset: { type: boolean }
+        "400": { $ref: "#/components/responses/InvalidToken" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change the password of the signed-in account (P0-1)
+      description: |
+        Session only (an API key gets `403`). Needs the current password; failures count towards the
+        sign-in limit. Every other session of the account ends; API keys keep working.
+      operationId: changePassword
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -2218,7 +2441,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     Forbidden:
-      description: Missing/invalid CSRF token for a session request (`csrf_failed`), or not allowed for this principal (`forbidden`).
+      description: Missing/invalid CSRF token for a session request (`csrf_failed`), not allowed for this principal (`forbidden`), or a website that is not verified (`site_unverified`, P0-2).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -2231,7 +2454,7 @@ components:
       description: |
         `idempotency_conflict` (Idempotency-Key reused with a different body),
         `nothing_to_retry` or `retry_limit` (retry); for websites `site_exists`, `site_limit`,
-        `report_running` or `report_limit`.
+        `report_running`, `report_limit`, `checks_unavailable` or `verification_unavailable`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -2267,6 +2490,19 @@ components:
             request_id: 3f9c0a6d2b1e4c5f8a7b6c5d
     Internal:
       description: Unexpected server error (`internal`). Details are logged, not returned.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    EmailAccepted:
+      description: Accepted; an email is on its way if the address qualifies
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string }
+    InvalidToken:
+      description: Bad input, or the link is unknown, used or expired (`invalid_token`)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -2310,6 +2546,39 @@ components:
         expected_text: { type: string, nullable: true, description: Text that regular checks look for. }
         monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
         business: { type: string, nullable: true, description: "What the business is, in the owner's words (Phase 15.3)." }
+        verification: { $ref: "#/components/schemas/SiteVerification" }
+    SiteVerification:
+      type: object
+      description: |
+        Whether the user has shown that they control the website (P0-2). `pending`: one report of at most
+        `report_pages` pages and no regular checks until verified. `grace`: added before verification existed;
+        everything until `grace_until`, then as `pending` (regular checks are switched off). Admins' and service
+        keys' websites count as verified (`method: operator`). The code is public: it goes on the website.
+      properties:
+        status: { type: string, enum: [verified, grace, pending] }
+        method: { type: string, nullable: true, enum: [dns, meta, file, operator] }
+        verified_at: { type: string, format: date-time, nullable: true }
+        grace_until: { type: string, format: date-time, nullable: true }
+        checked_at: { type: string, format: date-time, nullable: true, description: The last check that found nothing or succeeded. }
+        check_error: { type: string, nullable: true, description: "What the last check found, for example `dns: missing, meta: http_404, file: missing`." }
+        report_pages: { type: integer, description: The most pages a report may read now. }
+        free_report_used: { type: boolean, description: The one report of an unverified website was started. }
+        token: { type: string, description: The code, 32 hexadecimal digits. }
+        dns_name: { type: string, description: Where the TXT record goes. }
+        dns_value: { type: string, example: streamscale-verify=0123456789abcdef0123456789abcdef }
+        meta_tag: { type: string, description: Goes into the head of the start page. }
+        file_url: { type: string, description: "The file's address: /.well-known/streamscale-verify.txt next to the start page." }
+        file_content: { type: string, description: The file contains this code. }
+    VerifyAttempt:
+      type: object
+      properties:
+        method: { type: string, enum: [dns, meta, file] }
+        found: { type: boolean }
+        reason:
+          type: string
+          description: |
+            `found`, `missing`, `wrong_value` (another code), `other_host` (the answer came from another website),
+            `http_<status>`, `dns_failed`, `unreachable`, or a refusal of the egress proxy such as `blocked_destination`.
     GuideRun:
       type: object
       description: |
@@ -2603,6 +2872,12 @@ components:
         redirects: { type: integer, nullable: true, description: "Redirects followed." }
         links_in: { type: integer, description: "Pages of the website that link here." }
         facts: { type: object, nullable: true, description: "What the checks looked at (title, description, headings, images, headers, ...)." }
+    EmailOnly:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email }
     User:
       type: object
       properties:
@@ -2962,7 +3237,8 @@ components:
               type: string
               enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
                      unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited, busy,
-                     csrf_failed, forbidden, nothing_to_retry, retry_limit]
+                     csrf_failed, forbidden, nothing_to_retry, retry_limit, email_not_verified, invalid_token,
+                     signup_closed, site_unverified]
             message: { type: string }
             details:
               type: array

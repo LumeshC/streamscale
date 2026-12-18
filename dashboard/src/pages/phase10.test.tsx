@@ -136,7 +136,7 @@ describe("deleting the account", () => {
       }
       return undefined;
     });
-    renderAt("/keys");
+    renderAt("/account"); // P0-1: account settings moved from the API keys page
     await user.click(await screen.findByRole("button", { name: "Delete my account…" }));
     const submit = screen.getByRole("button", { name: "Delete my account" });
     expect(submit).toBeDisabled();

@@ -26,6 +26,7 @@ ingress: {host: "streamscale.example", collectorHost: "stats.example", collector
 workloads: {collector: {enabled: true, trustedProxies: ["10.1.0.0/16"]}}
 networkPolicy: {externalBackends: [{cidr: "10.9.0.0/16", ports: [5432, 9094, 6379, 443]}]}
 backup: {enabled: true}
+config: {accounts: {publicUrl: "https://streamscale.example", smtp: {addr: "smtp.example:587", from: "StreamScale <no-reply@streamscale.example>", secret: {name: smtp}}}}
 EOF
 i=0
 jq -r '.[].name' "$ROOT/infrastructure/images.json" | while read -r name; do
@@ -64,6 +65,26 @@ deployment=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-collector
 grep -q KAFKA_BROKERS <<<"$deployment" || fail "no collector in the production render"
 if grep -E 'DATABASE|REDIS|S3_|API_KEYS' <<<"$deployment"; then fail "the collector has settings it must not know"; fi
 
+# The API sends account emails: it gets the SMTP settings, its login from the Secret, and a way to the mail server.
+api=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-analytics-api\n/' "$OUT/production.out")
+for v in API_PUBLIC_URL API_SMTP_ADDR API_SMTP_FROM; do grep -q "$v" <<<"$api" || fail "the API lacks $v"; done
+grep -A1 'name: API_SMTP_PASSWORD' <<<"$api" | grep -q 'secretKeyRef' || fail "the SMTP password is not from a Secret"
+mailpolicy=$(helm template ss /chart -n streamscale "${production[@]}" --set networkPolicy.mailServer.cidr=203.0.113.0/24 |
+	awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-analytics-api\n/')
+grep -A1 '203.0.113.0/24' <<<"$mailpolicy" | grep -q 'port: 587' || fail "the API may not reach the mail server: $mailpolicy"
+
+# P0-3: every service logs in with its own database role; only the setup job gets the owner's address.
+for svc in stream-processor:processor analytics-api:api extraction-pages:worker extraction-documents:worker; do
+	d=$(awk -v n="name: ss-${svc%%:*}" 'BEGIN {RS = "---\n"} /kind: Deployment/ && index($0, n "\n")' "$OUT/production.out")
+	grep -A1 'name: DATABASE_URL' <<<"$d" | grep -q "name: streamscale-database-roles, key: ${svc#*:}}" ||
+		fail "${svc%%:*} does not use its own database role"
+done
+grep -A1 'name: DATABASE_URL' "$OUT/production.out" | grep -c 'name: streamscale-database, key: url' | grep -qx 1 ||
+	fail "the owner's database address is given to more than the setup job"
+grep -q 'name: DB_ROLE_BACKUP_URL' "$OUT/production.out" || fail "the setup job does not create the roles"
+awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-stream-processor\n/' "$OUT/production.out" |
+	grep -A1 'name: DATABASE_MIGRATE' | grep -q '"false"' || fail "the processor would migrate with its own role"
+
 # The production guard and the digest script refuse what they should, with the expected message.
 refused() { # expected message, helm arguments...
 	local want=$1 got; shift
@@ -73,9 +94,15 @@ refused() { # expected message, helm arguments...
 }
 refused "built-in infrastructure" --set infra.builtin=true
 refused "config.cookieSecure" --set config.cookieSecure=false
+refused "database.roles.enabled" --set database.roles.enabled=false
+ai=$(helm template ss /chart -n streamscale "${production[@]}" --set workloads.intelligenceWorker.enabled=true --set config.ai.ollamaUrl=http://ollama.example:11434 |
+	awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-intelligence-worker\n/')
+grep -A1 'name: DATABASE_URL' <<<"$ai" | grep -q 'key: intelligence}' || fail "the AI worker does not use its own database role"
 refused "event generator" --set workloads.eventGenerator.enabled=true
 refused "ingress.tlsSecret" --set ingress.tlsSecret=
 refused "test clusters only" --set testing.enabled=true
+refused "config.accounts.publicUrl with https://" --set config.accounts.publicUrl=http://streamscale.example
+refused "config.accounts.smtp.tls=none" --set config.accounts.smtp.tls=none
 refused "ingress.collectorHost and ingress.collectorTlsSecret" --set ingress.collectorTlsSecret=
 refused "must not be the dashboard" --set ingress.collectorHost=streamscale.example
 refused "workloads.collector.trustedProxies" --set workloads.collector.trustedProxies=null

@@ -157,6 +157,32 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic events.dlq
 
+  # P0-3: the schema owner applies the migrations and gives every service a database role of its own, with only the
+  # tables it needs; then it exits. The services never see the owner's password. Passwords: .env (DB_*_PASSWORD);
+  # the defaults are for this local stack only.
+  db-setup:
+    <<: *hardened
+    mem_limit: 128m
+    logging: *default-logging
+    build:
+      context: ../..
+      dockerfile: stream-processor/Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MIGRATE_ONLY: "true"
+      REDIS_ENABLED: "false"
+      DATABASE_URL: postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_PROCESSOR_URL: postgres://ss_processor:${DB_PROCESSOR_PASSWORD:-local-processor-db-password}@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_API_URL: postgres://ss_api:${DB_API_PASSWORD:-local-api-db-password}@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_WORKER_URL: postgres://ss_worker:${DB_WORKER_PASSWORD:-local-worker-db-password}@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_INTELLIGENCE_URL: postgres://ss_intelligence:${DB_INTELLIGENCE_PASSWORD:-local-intelligence-db-password}@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_BACKUP_URL: postgres://ss_backup:${DB_BACKUP_PASSWORD:-local-backup-db-password}@postgres:5432/streamscale?sslmode=disable
+      DB_ROLE_MONITOR_URL: postgres://ss_monitor:${DB_MONITOR_PASSWORD:-local-monitor-db-password}@postgres:5432/streamscale?sslmode=disable
+    networks: [ss-backend]
+
   stream-processor:
     <<: *hardened
     mem_limit: 256m
@@ -166,8 +192,8 @@ services:
       context: ../..
       dockerfile: stream-processor/Dockerfile
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       kafka-init:
@@ -186,7 +212,8 @@ services:
       KAFKA_DLQ_TOPIC: events.dlq
       KAFKA_DLQ_PARTITIONS: "3"
       KAFKA_GROUP_ID: streamscale-processor
-      DATABASE_URL: postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
+      DATABASE_URL: postgres://ss_processor:${DB_PROCESSOR_PASSWORD:-local-processor-db-password}@postgres:5432/streamscale?sslmode=disable
+      DATABASE_MIGRATE: "false" # db-setup migrates; this role cannot change the schema
       HTTP_ADDR: ":8081"
       PROCESSOR_MAX_RETRIES: "3"
       PROCESSOR_RETRY_BASE_MS: "100"
@@ -224,6 +251,8 @@ services:
       context: ../..
       dockerfile: analytics-api/Dockerfile
     depends_on:
+      mailpit:
+        condition: service_started
       postgres:
         condition: service_healthy
       # The processor owns the schema (migrations); wait until it is healthy.
@@ -235,7 +264,7 @@ services:
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       API_HTTP_ADDR: ":8082"
-      DATABASE_URL: postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
+      DATABASE_URL: postgres://ss_api:${DB_API_PASSWORD:-local-api-db-password}@postgres:5432/streamscale?sslmode=disable
       API_DB_MAX_CONNS: "10"
       API_REQUEST_TIMEOUT_MS: "5000"
       REDIS_ENABLED: "true"
@@ -280,6 +309,18 @@ services:
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only
       S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
+      # P0-1: sign-up, address confirmation and password reset send emails. Locally they go to Mailpit
+      # (http://localhost:8025), which keeps them and delivers nothing. For real email set API_SMTP_ADDR,
+      # API_SMTP_TLS=starttls (or tls), API_SMTP_USERNAME, API_SMTP_PASSWORD and API_SMTP_FROM in .env.
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:3000}
+      API_SIGNUP_ENABLED: ${API_SIGNUP_ENABLED:-true}
+      API_SIGNUPS_PER_HOUR: ${API_SIGNUPS_PER_HOUR:-60}
+      API_EMAILS_PER_ADDRESS_PER_HOUR: ${API_EMAILS_PER_ADDRESS_PER_HOUR:-5}
+      API_SMTP_ADDR: ${API_SMTP_ADDR:-mailpit:1025}
+      API_SMTP_TLS: ${API_SMTP_TLS:-none}
+      API_SMTP_USERNAME: ${API_SMTP_USERNAME:-}
+      API_SMTP_PASSWORD: ${API_SMTP_PASSWORD:-}
+      API_SMTP_FROM: ${API_SMTP_FROM:-StreamScale <no-reply@localhost>}
     ports:
       - "8082:8082"
     healthcheck:
@@ -288,6 +329,23 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+
+  # P0-1: a local mail catcher for account emails (sign-up, password reset). It delivers nothing; open
+  # http://localhost:8025 to read what the API sent.
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,uid=65534,gid=65534"] # its message store: the emails go when it restarts
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: *default-logging
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:8025:8025"
 
   dashboard:
     <<: *hardened
@@ -523,7 +581,7 @@ services:
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       KAFKA_BROKERS: kafka:9092
-      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      DATABASE_URL: postgresql://ss_worker:${DB_WORKER_PASSWORD:-local-worker-db-password}@postgres:5432/streamscale
       S3_ENDPOINT: http://objectstore:7070
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only
@@ -558,7 +616,7 @@ services:
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       KAFKA_BROKERS: kafka:9092
-      DATABASE_URL: postgresql://streamscale:streamscale@postgres:5432/streamscale
+      DATABASE_URL: postgresql://ss_intelligence:${DB_INTELLIGENCE_PASSWORD:-local-intelligence-db-password}@postgres:5432/streamscale
       AI_PROVIDER: ${AI_PROVIDER:-ollama}
       AI_OLLAMA_URL: ${AI_OLLAMA_URL:-http://host.docker.internal:11434}
       AI_TEXT_MODEL: ${AI_TEXT_MODEL:-llama3.2:3b}
@@ -684,9 +742,12 @@ services:
     image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
     logging: *default-logging
     restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
     environment:
-      # The local development credentials already used by the stack (dev only).
-      DATA_SOURCE_NAME: postgresql://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable
+      # Its own role (P0-3): statistics only, no table.
+      DATA_SOURCE_NAME: postgresql://ss_monitor:${DB_MONITOR_PASSWORD:-local-monitor-db-password}@postgres:5432/streamscale?sslmode=disable
     networks: [default]
 
   redis-exporter:

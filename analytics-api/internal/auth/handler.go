@@ -24,6 +24,14 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/auth/keys", Handler: h.Svc.Require(h.listKeys)},
 		{Method: http.MethodPost, Path: "/v1/auth/keys", Handler: h.Svc.Require(h.createKey)},
 		{Method: http.MethodDelete, Path: "/v1/auth/keys/{key_id}", Handler: h.Svc.Require(h.revokeKey)},
+		// P0-1: account lifecycle.
+		{Method: http.MethodGet, Path: "/v1/auth/options", Handler: h.options},
+		{Method: http.MethodPost, Path: "/v1/auth/signup", Handler: h.signup},
+		{Method: http.MethodPost, Path: "/v1/auth/verify", Handler: h.verify},
+		{Method: http.MethodPost, Path: "/v1/auth/verify/resend", Handler: h.resend},
+		{Method: http.MethodPost, Path: "/v1/auth/password/forgot", Handler: h.forgot},
+		{Method: http.MethodPost, Path: "/v1/auth/password/reset", Handler: h.reset},
+		{Method: http.MethodPost, Path: "/v1/auth/password", Handler: h.Svc.Require(h.changePassword)},
 	}
 }
 
@@ -86,6 +94,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteError(w, r, httpx.NewError(http.StatusUnauthorized, httpx.CodeUnauthorized,
 			"invalid email or password"))
+		return
+	case errors.Is(err, ErrNotVerified):
+		httpx.WriteError(w, r, httpx.NewError(http.StatusForbidden, httpx.CodeEmailNotVerified,
+			"confirm your email address first: open the link we sent you"))
 		return
 	case err != nil:
 		httpx.WriteError(w, r, httpx.Unavailable("sign-in is unavailable", err))

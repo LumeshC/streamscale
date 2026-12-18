@@ -10,6 +10,18 @@ threat model (SSRF, hostile documents, browser isolation) is in
   token for every write ([phase-8](../phase-8.md)). Set `config.cookieSecure: true` behind HTTPS;
   production refuses otherwise. Admins can disable or delete users; users can delete themselves
   ([phase-10](../phase-10.md#deleting-a-user-decision-d3)).
+- **Accounts** ([p0-accounts](../p0-accounts.md)): anyone may sign up; the account can't sign in until
+  the address is confirmed by a single-use link (24 hours). Unconfirmed accounts go after 7 days.
+  A forgotten password is reset by a single-use link (30 minutes), which ends every session. A
+  password change ends every other session and sends the owner a notice. Passwords are 12–256
+  characters. Links are stored as SHA-256 hashes only. The answers never tell whether an address has
+  an account (the owner gets an email instead). Limits: sign-ups per hour in total, emails per address
+  and hour, and the sign-in limit for the current password. Without a mail server there is no sign-up
+  and no reset; admins create accounts. Emails, addresses and links are never logged.
+- **Websites** ([p0-sites](../p0-sites.md)): StreamScale reads a whole website and watches it only after its owner has shown
+  control of it: a DNS TXT record, a meta tag in the start page's head, or a file at `/.well-known/`, each with a code
+  of their own. Pages and files are fetched through the egress proxy and count only if they come from the website's own
+  host. An unverified website gets one report of at most 25 pages and no regular checks. Admins and service keys are trusted.
 - **Service clients** use API keys (`EXTRACTION_API_KEYS`, stored as SHA-256 hashes, compared in
   constant time). Every job belongs to its owner; others get 404.
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
@@ -30,7 +42,12 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - Kubernetes: every password comes from an existing Secret ([deployment guide](deployment.md#one-time-setup)).
   `local.sh` creates random ones for the test cluster, never printed and labelled `local-only`, which
   the production guard refuses.
+- Every service logs in to PostgreSQL with a role of its own, granted only the tables it needs; only the setup step
+  has the schema owner's password ([P0-3](../p0-roles.md)).
 - Compose: `.env` is git-ignored; the credentials in `docker-compose.yml` are development values.
+  Account emails go to the local Mailpit (http://localhost:8025), which delivers nothing.
+- The SMTP login comes from `.env` (Compose) or the Secret in `config.accounts.smtp.secret` (Kubernetes).
+  A login is refused without TLS, and production refuses `smtp.tls: none`.
 - Logs never contain passwords, API keys, cookies, URL queries or page content: URLs are logged as
   `scheme://host/path?<redacted>` and keys by ID.
 
@@ -81,11 +98,14 @@ threat model (SSRF, hostile documents, browser isolation) is in
 
 | Gap | Effect | Mitigation now |
 |---|---|---|
-| One database user for all services | a compromised service can read all tables | network policies; least-privilege roles are future work |
 | Parser sandbox has rlimits but no seccomp filter | a parser exploit runs as the worker user | the worker container (non-root, no internet except via the proxy) is the outer boundary |
 | `EGRESS_ALLOW_CIDRS` re-opens addresses | meant for tests only | the proxy logs it at ERROR; the production guard refuses `testing.enabled` |
 | Kafka has one login for all services | a taken-over collector could read and write other topics | network policies; access rules per service are future work |
 | Monitoring images with known vulnerabilities | local only | bound to 127.0.0.1 |
+| No two-factor sign-in | a guessed or leaked password is enough | sign-in limits, 12-character passwords, notices of changes; two-factor is planned (P0 decision) |
+| Sign-up is open | automated accounts | sign-ups per hour, confirmation by email, unconfirmed accounts deleted after 7 days |
+| One small report of any website | each account may read 25 pages of a website it does not own | one per account and website; sign-up limits; the per-website request limits of the egress proxy |
+| Verification is not repeated | a website that changes hands stays verified for its old owner | the new owner can verify it for their own account; the old owner's checks see only what any visitor sees |
 
 ## Reporting a problem
 

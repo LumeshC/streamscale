@@ -109,13 +109,14 @@ func (m *Monitor) weekly(ctx context.Context) error {
 		if pages == 0 {
 			pages = m.Pages
 		}
-		id, err := m.Store.startReport(ctx, d.owner, d.site, "", m.Policy, pages, now, m.Timeout,
+		id, err := m.Store.startReport(ctx, d.owner, d.site, "", m.Policy, pages, m.Pages, false, now, m.Timeout,
 			func(tx pgx.Tx, report string) error { return planWeek(ctx, tx, d.site, d.zone, report, now) })
 		switch {
 		case err == nil:
 			m.Metrics.start()
 			m.Log.Info("weekly site report started", "report_id", id, "site_id", d.site)
-		case errors.Is(err, errNotDue), errors.Is(err, ErrNotFound), errors.Is(err, extraction.ErrOwnerGone):
+		case errors.Is(err, errNotDue), errors.Is(err, ErrNotFound), errors.Is(err, extraction.ErrOwnerGone),
+			errors.Is(err, ErrFreeReportUsed), errors.Is(err, ErrUnverified): // P0-2: the checks are about to be switched off
 		case errors.Is(err, ErrReportRunning), errors.Is(err, ErrTooManyReports):
 			if err := m.Store.postponeWeek(ctx, d.site, now); err != nil {
 				return err

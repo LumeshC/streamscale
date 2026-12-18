@@ -6,7 +6,8 @@ better or worse. Background: [phase-15](../phase-15.md#reliability-152).
 ## Switch it on
 
 1. Sign in, open **Websites** and choose your website.
-2. Open **Reliability** and choose **Check regularly**.
+2. Open **Reliability** and choose **Check regularly**. The website must be verified first
+   ([how](website-reports.md#verify-that-it-is-your-website)).
 
 The first result appears within a few seconds. Do this only for websites that are yours. **Stop checking** ends it; what was recorded stays.
 

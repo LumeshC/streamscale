@@ -1,2 +1,4 @@
 # A made-up API key in a unit test ("test-key-" and a digit sequence); it opens nothing.
 370c15f080555d15cf519b7e694a599955f8e7af:analytics-api/internal/extraction/extraction_test.go:generic-api-key:25
+# A made-up website verification code in a dashboard unit test (P0-2); it verifies nothing.
+8da4280353d8ecf2594c0804be24df2f74101749:dashboard/src/pages/p0sites.test.tsx:generic-api-key:10

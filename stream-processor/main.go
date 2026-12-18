@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/LumeshC/streamscale/pkg/analytics"
 	"github.com/LumeshC/streamscale/pkg/conn"
+	"github.com/LumeshC/streamscale/pkg/dbroles"
 	"github.com/LumeshC/streamscale/pkg/health"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/pkg/logging"
@@ -66,11 +68,10 @@ func main() {
 	defer pool.Close()
 	reg.MustRegister(obs.NewPoolCollector(pool, "main"))
 
-	if err := store.Migrate(ctx, pool); err != nil {
-		log.Error("migrate", "err", err)
+	if err := setupSchema(ctx, pool, cfg, log); err != nil {
+		log.Error("database setup", "err", err)
 		os.Exit(1)
 	}
-	log.Info("migrations applied")
 	if cfg.MigrateOnly {
 		return
 	}
@@ -205,6 +206,50 @@ func main() {
 	<-closerDone
 	visitsDone.Wait()
 	log.Info("shutdown complete")
+}
+
+// setupSchema applies the migrations and the services' roles (P0-3), or, when another step does that, waits until the
+// schema this binary needs is there.
+func setupSchema(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log *slog.Logger) error {
+	if !cfg.Migrate {
+		err := store.WaitForSchema(ctx, pool, func() {
+			log.Info("waiting for the database migrations")
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		})
+		if err == nil {
+			log.Info("database schema ready")
+		}
+		return err
+	}
+	if err := store.Migrate(ctx, pool); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	log.Info("migrations applied")
+	if len(cfg.RoleURLs) == 0 {
+		return nil
+	}
+	var roles []dbroles.Role
+	for _, p := range dbroles.Purposes {
+		if u, ok := cfg.RoleURLs[p]; ok {
+			ro, err := dbroles.FromURL(p, u)
+			if err != nil {
+				return err
+			}
+			roles = append(roles, ro)
+		}
+	}
+	if err := dbroles.Apply(ctx, pool, roles); err != nil {
+		return fmt.Errorf("database roles: %w", err)
+	}
+	names := make([]string, len(roles))
+	for i, ro := range roles {
+		names[i] = ro.User
+	}
+	log.Info("database roles applied", "roles", strings.Join(names, ","))
+	return nil
 }
 
 func connectDB(ctx context.Context, url string, tracer *obs.QueryTracer, log *slog.Logger) (*pgxpool.Pool, error) {

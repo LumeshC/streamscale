@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Installation } from "../../api/sites";
 
 /** Code to copy into the website. */
-function Snippet({ label, code }: { label: string; code: string }) {
+export function Snippet({ label, code }: { label: string; code: string }) {
   const [copied, setCopied] = useState<boolean | null>(null);
   const copy = async () => {
     try {

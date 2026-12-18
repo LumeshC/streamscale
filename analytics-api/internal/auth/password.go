@@ -29,10 +29,19 @@ const (
 // ErrWeakPassword is returned for passwords outside the length policy.
 var ErrWeakPassword = fmt.Errorf("password must be %d-%d characters", MinPasswordLen, MaxPasswordLen)
 
+// passwordOK checks the length policy (also used to answer forms before any hashing).
+func passwordOK(password string) (int, error) {
+	n := utf8.RuneCountInString(password)
+	if n < MinPasswordLen || len(password) > MaxPasswordLen || !utf8.ValidString(password) {
+		return n, ErrWeakPassword
+	}
+	return n, nil
+}
+
 // HashPassword returns a PHC-format Argon2id hash.
 func HashPassword(password string) (string, error) {
-	if n := utf8.RuneCountInString(password); n < MinPasswordLen || len(password) > MaxPasswordLen {
-		return "", ErrWeakPassword
+	if _, err := passwordOK(password); err != nil {
+		return "", err
 	}
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
