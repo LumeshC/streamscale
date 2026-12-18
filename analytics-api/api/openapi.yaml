@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.15.1
+  version: 1.16.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -1665,6 +1665,191 @@ paths:
                   expires_at: { type: string, format: date-time }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The password is right but the email address was never confirmed (`email_not_verified`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/options:
+    get:
+      tags: [auth]
+      summary: What the sign-in page may offer (P0-1)
+      description: |
+        `signup` is true when people may create accounts; `password_reset` when emails can be sent.
+        Both need a mail server (`API_SMTP_ADDR`).
+      operationId: authOptions
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signup: { type: boolean }
+                  password_reset: { type: boolean }
+
+  /v1/auth/signup:
+    post:
+      tags: [auth]
+      summary: Create an account (P0-1)
+      description: |
+        Creates an unconfirmed account and emails a link to `/verify` that works once, for 24 hours. Until
+        the address is confirmed, sign-in answers `403 email_not_verified`; unconfirmed accounts are removed
+        after 7 days. The answer is the same `202` whether or not the address already has an account: its
+        owner gets an email that says so instead. Sign-ups are limited for the whole server
+        (`API_SIGNUPS_PER_HOUR`, then `503 signup_closed`) and emails per address
+        (`API_EMAILS_PER_ADDRESS_PER_HOUR`; more are not sent).
+      operationId: signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503":
+          description: No mail server is configured (`unavailable`), or sign-up is off or at its limit (`signup_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /v1/auth/verify:
+    post:
+      tags: [auth]
+      summary: Confirm an email address with the emailed link's token (P0-1)
+      operationId: verifyEmail
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Confirmed; the account can sign in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verified: { type: boolean }
+                  email: { type: string }
+        "400": { $ref: "#/components/responses/InvalidToken" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/verify/resend:
+    post:
+      tags: [auth]
+      summary: Send a new confirmation link (P0-1)
+      description: Same `202` for every address; only an unconfirmed account gets an email.
+      operationId: resendVerification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailOnly" }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Email a link that resets the password (P0-1)
+      description: |
+        Same `202` for every address. An active account gets a link to `/reset` that works once, for 30
+        minutes; a newer link replaces an older one.
+      operationId: forgotPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailOnly" }
+      responses:
+        "202": { $ref: "#/components/responses/EmailAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Set a new password with the emailed link's token (P0-1)
+      description: |
+        Every session of the account ends (this browser's cookies are cleared too); API keys keep working.
+        The address counts as confirmed. The owner gets an email that the password was changed.
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Password set; sign in with it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reset: { type: boolean }
+        "400": { $ref: "#/components/responses/InvalidToken" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change the password of the signed-in account (P0-1)
+      description: |
+        Session only (an API key gets `403`). Needs the current password; failures count towards the
+        sign-in limit. Every other session of the account ends; API keys keep working.
+      operationId: changePassword
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -2270,6 +2455,19 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
+    EmailAccepted:
+      description: Accepted; an email is on its way if the address qualifies
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string }
+    InvalidToken:
+      description: Bad input, or the link is unknown, used or expired (`invalid_token`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     Unavailable:
       description: PostgreSQL is unreachable (`unavailable`).
       content:
@@ -2603,6 +2801,12 @@ components:
         redirects: { type: integer, nullable: true, description: "Redirects followed." }
         links_in: { type: integer, description: "Pages of the website that link here." }
         facts: { type: object, nullable: true, description: "What the checks looked at (title, description, headings, images, headers, ...)." }
+    EmailOnly:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email }
     User:
       type: object
       properties:
@@ -2962,7 +3166,8 @@ components:
               type: string
               enum: [invalid_parameter, not_found, method_not_allowed, timeout, unavailable, internal,
                      unauthorized, payload_too_large, unsupported_media_type, idempotency_conflict, rate_limited, busy,
-                     csrf_failed, forbidden, nothing_to_retry, retry_limit]
+                     csrf_failed, forbidden, nothing_to_retry, retry_limit, email_not_verified, invalid_token,
+                     signup_closed]
             message: { type: string }
             details:
               type: array

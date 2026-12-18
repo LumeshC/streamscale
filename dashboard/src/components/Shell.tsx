@@ -39,9 +39,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="who">
           {status === "authenticated" && me ? (
             <>
-              <span className="who-email" title={me.principal}>
+              <Link
+                to="/account"
+                className="who-email"
+                title={`Account: ${me.email ?? me.principal}`}
+                aria-current={location.path === "/account" ? "page" : undefined}
+              >
                 {me.email ?? me.principal}
-              </span>
+              </Link>
               <button className="btn btn-ghost" onClick={() => void logout()}>
                 Sign out
               </button>

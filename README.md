@@ -317,6 +317,11 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `API_COOKIE_SECURE` | `true` (Compose sets `false` for http://localhost) |
 | `API_SESSION_TTL_H` / `API_SESSION_IDLE_MIN` | `12` / `120` |
 | `API_LOGIN_MAX_FAILURES` / `API_LOGIN_WINDOW_MIN` | `5` / `15` |
+| `API_PUBLIC_URL` | `http://localhost:3000`: the dashboard's address, used in emailed links (P0-1) |
+| `API_SIGNUP_ENABLED` | `true`: people may create accounts (needs a mail server) |
+| `API_SIGNUPS_PER_HOUR` / `API_EMAILS_PER_ADDRESS_PER_HOUR` | `60` (all sign-ups together) / `5` (notices of a changed password are always sent) |
+| `API_SMTP_ADDR` / `API_SMTP_TLS` / `API_SMTP_FROM` | empty (no emails: no sign-up or reset) / `starttls` / `StreamScale <no-reply@localhost>`; Compose: `mailpit:1025`, `none` |
+| `API_SMTP_USERNAME` / `API_SMTP_PASSWORD` | empty; set in `.env` or a Secret, never in source control |
 | `AI_PROVIDER` / `AI_OLLAMA_URL` | `ollama` / `http://host.docker.internal:11434` (`fake` = no model, for tests) |
 | `AI_TEXT_MODEL` / `AI_EMBED_MODEL` | `llama3.2:3b` / `nomic-embed-text` |
 | `AI_DAILY_TOKEN_LIMIT` | `2000000` (0 = unlimited) |

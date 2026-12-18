@@ -18,8 +18,14 @@ ingress:
   # Visitor statistics of websites: turn on workloads.collector and fill these in (docs/guides/deployment.md).
   # collectorHost: stats.example.com
   # collectorTlsSecret: streamscale-collector-tls
+config:
+  # P0-1: links in account emails, and the mail server (its login in the Secret named in values.yaml).
+  accounts:
+    publicUrl: ""          # https://<ingress.host>
+    smtp: {addr: "", from: ""}   # e.g. smtp.example.com:587, StreamScale <no-reply@example.com>
 networkPolicy:
   ingressNamespace: ingress-nginx
   externalBackends: []
+  mailServer: {cidr: ""}   # the mail server's addresses, e.g. 203.0.113.0/24
 priorityClasses:
   heavyQuota: {cpu: "12", memory: 24Gi}

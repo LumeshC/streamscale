@@ -109,6 +109,23 @@ spec:
             - {name: EXTRACTION_CONFIG_VERSION, value: {{ .Values.config.extraction.configVersion | quote }}}
             - {name: EXTRACTION_STALE_JOB_S, value: {{ .Values.config.extraction.staleJobSeconds | quote }}}
             - {name: API_DLQ_RECORDER, value: "true"}
+            {{- with .Values.config.accounts }}
+            - {name: API_PUBLIC_URL, value: {{ required "config.accounts.publicUrl is required (the dashboard's address)" .publicUrl | quote }}}
+            - {name: API_SIGNUP_ENABLED, value: {{ .signupEnabled | quote }}}
+            - {name: API_SIGNUPS_PER_HOUR, value: {{ .signupsPerHour | quote }}}
+            - {name: API_EMAILS_PER_ADDRESS_PER_HOUR, value: {{ .emailsPerAddressPerHour | quote }}}
+            {{- if .smtp.addr }}
+            - {name: API_SMTP_ADDR, value: {{ .smtp.addr | quote }}}
+            - {name: API_SMTP_TLS, value: {{ .smtp.tls | quote }}}
+            - {name: API_SMTP_FROM, value: {{ required "config.accounts.smtp.from is required with smtp.addr" .smtp.from | quote }}}
+            {{- with .smtp.secret.name }}
+            - name: API_SMTP_USERNAME
+              valueFrom: {secretKeyRef: {name: {{ . }}, key: {{ $.Values.config.accounts.smtp.secret.usernameKey }}}}
+            - name: API_SMTP_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ . }}, key: {{ $.Values.config.accounts.smtp.secret.passwordKey }}}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.apiKeysSecret.name }}
             - name: EXTRACTION_API_KEYS
               valueFrom: {secretKeyRef: {name: {{ . }}, key: {{ $.Values.apiKeysSecret.key }}}}

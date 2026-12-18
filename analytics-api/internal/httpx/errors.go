@@ -35,6 +35,11 @@ const (
 	// Phase 10.3.
 	CodeAlreadyResolved = "already_resolved"
 	CodeNotReplayable   = "not_replayable"
+
+	// P0-1: account lifecycle.
+	CodeEmailNotVerified = "email_not_verified"
+	CodeInvalidToken     = "invalid_token"
+	CodeSignupClosed     = "signup_closed"
 )
 
 // MethodRoute is a method-qualified route (Phase 7+ /v1 API). The OpenAPI sync

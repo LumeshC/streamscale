@@ -26,6 +26,7 @@ ingress: {host: "streamscale.example", collectorHost: "stats.example", collector
 workloads: {collector: {enabled: true, trustedProxies: ["10.1.0.0/16"]}}
 networkPolicy: {externalBackends: [{cidr: "10.9.0.0/16", ports: [5432, 9094, 6379, 443]}]}
 backup: {enabled: true}
+config: {accounts: {publicUrl: "https://streamscale.example", smtp: {addr: "smtp.example:587", from: "StreamScale <no-reply@streamscale.example>", secret: {name: smtp}}}}
 EOF
 i=0
 jq -r '.[].name' "$ROOT/infrastructure/images.json" | while read -r name; do
@@ -64,6 +65,14 @@ deployment=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-collector
 grep -q KAFKA_BROKERS <<<"$deployment" || fail "no collector in the production render"
 if grep -E 'DATABASE|REDIS|S3_|API_KEYS' <<<"$deployment"; then fail "the collector has settings it must not know"; fi
 
+# The API sends account emails: it gets the SMTP settings, its login from the Secret, and a way to the mail server.
+api=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-analytics-api\n/' "$OUT/production.out")
+for v in API_PUBLIC_URL API_SMTP_ADDR API_SMTP_FROM; do grep -q "$v" <<<"$api" || fail "the API lacks $v"; done
+grep -A1 'name: API_SMTP_PASSWORD' <<<"$api" | grep -q 'secretKeyRef' || fail "the SMTP password is not from a Secret"
+mailpolicy=$(helm template ss /chart -n streamscale "${production[@]}" --set networkPolicy.mailServer.cidr=203.0.113.0/24 |
+	awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-analytics-api\n/')
+grep -A1 '203.0.113.0/24' <<<"$mailpolicy" | grep -q 'port: 587' || fail "the API may not reach the mail server: $mailpolicy"
+
 # The production guard and the digest script refuse what they should, with the expected message.
 refused() { # expected message, helm arguments...
 	local want=$1 got; shift
@@ -76,6 +85,8 @@ refused "config.cookieSecure" --set config.cookieSecure=false
 refused "event generator" --set workloads.eventGenerator.enabled=true
 refused "ingress.tlsSecret" --set ingress.tlsSecret=
 refused "test clusters only" --set testing.enabled=true
+refused "config.accounts.publicUrl with https://" --set config.accounts.publicUrl=http://streamscale.example
+refused "config.accounts.smtp.tls=none" --set config.accounts.smtp.tls=none
 refused "ingress.collectorHost and ingress.collectorTlsSecret" --set ingress.collectorTlsSecret=
 refused "must not be the dashboard" --set ingress.collectorHost=streamscale.example
 refused "workloads.collector.trustedProxies" --set workloads.collector.trustedProxies=null

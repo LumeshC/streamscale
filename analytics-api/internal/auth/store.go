@@ -24,6 +24,8 @@ type User struct {
 	Disabled     bool
 	CreatedAt    time.Time
 	LastLoginAt  *time.Time
+	// EmailVerifiedAt is nil until the person opened the link sent at sign-up (P0-1).
+	EmailVerifiedAt *time.Time
 }
 
 type Session struct {
@@ -85,11 +87,13 @@ type Postgres struct{ pool *pgxpool.Pool }
 
 func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 
-const userCols = `u.user_id::text, u.email, u.password_hash, u.role, u.disabled, u.created_at, u.last_login_at`
+const userCols = `u.user_id::text, u.email, u.password_hash, u.role, u.disabled, u.created_at, u.last_login_at,
+	u.email_verified_at`
 
 func scanUser(row pgx.Row, extra ...any) (*User, error) {
 	var u User
-	dest := append([]any{&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt}, extra...)
+	dest := append([]any{&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt,
+		&u.EmailVerifiedAt}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
@@ -100,8 +104,8 @@ func scanUser(row pgx.Row, extra ...any) (*User, error) {
 }
 
 func (p *Postgres) CreateUser(ctx context.Context, u User) error {
-	_, err := p.pool.Exec(ctx, `INSERT INTO users (user_id, email, password_hash, role, created_at)
-		VALUES ($1, $2, $3, $4, $5)`, u.ID, u.Email, u.PasswordHash, u.Role, u.CreatedAt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO users (user_id, email, password_hash, role, created_at, email_verified_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, u.ID, u.Email, u.PasswordHash, u.Role, u.CreatedAt, u.EmailVerifiedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return ErrConflict

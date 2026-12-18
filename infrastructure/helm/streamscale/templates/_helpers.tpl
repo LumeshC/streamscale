@@ -158,6 +158,10 @@ readinessProbe:
 {{- if not .Values.workloads.collector.trustedProxies -}}{{ fail "production needs workloads.collector.trustedProxies: behind the ingress all visitors would share one address" }}{{- end -}}
 {{- end -}}
 {{- if .Values.testing.enabled -}}{{ fail "testing.enabled opens the egress proxy to a fixture server: test clusters only" }}{{- end -}}
+{{- with .Values.config.accounts -}}
+{{- if not (hasPrefix "https://" .publicUrl) -}}{{ fail "production needs config.accounts.publicUrl with https:// (links in account emails)" }}{{- end -}}
+{{- if and .smtp.addr (eq .smtp.tls "none") -}}{{ fail "production refuses config.accounts.smtp.tls=none: account emails carry sign-in links" }}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

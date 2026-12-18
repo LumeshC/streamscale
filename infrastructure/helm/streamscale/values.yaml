@@ -34,6 +34,18 @@ config:
   # Session cookie over HTTPS. Only the local cluster (plain HTTP through a port-forward) turns it off.
   cookieSecure: true
   eventsRetentionDays: 0
+  # P0-1: sign-up, address confirmation and password reset by email. Without smtp.addr there is no sign-up
+  # and no reset (admins create accounts with streamscale-admin). The SMTP login comes from a Secret.
+  accounts:
+    publicUrl: ""            # the dashboard's address for links in emails, e.g. https://app.example.com (required)
+    signupEnabled: true
+    signupsPerHour: 60       # all sign-ups together
+    emailsPerAddressPerHour: 5
+    smtp:
+      addr: ""               # host:port, e.g. smtp.example.com:587
+      tls: starttls          # starttls (587) or tls (465); none only for a mail catcher in a test cluster
+      from: ""               # e.g. StreamScale <no-reply@example.com>
+      secret: {name: "", usernameKey: username, passwordKey: password}
   # Visitor statistics (Phase 14): days that single visits are kept (3-90), months of daily totals (4-120).
   siteVisitsRetentionDays: 7
   siteTotalsRetentionMonths: 13
@@ -233,6 +245,8 @@ networkPolicy:
   # The collector is public, so of these it gets only the ports named in kafka.brokers.
   # The model server the AI worker calls.
   modelServer: {cidr: "", port: 11434}
+  # The mail server the API sends account emails through (P0-1).
+  mailServer: {cidr: "", port: 587}
   # Address ranges the egress proxy may never reach directly (its own checks run too).
   privateRanges: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
 

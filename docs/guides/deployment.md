@@ -74,6 +74,7 @@ template, so they run again only when they change.
    | `streamscale-s3` | `access-key`, `secret-key` | object-store credentials |
    | `kafka.saslSecret.name` (optional) | `username`, `password` | Kafka SASL login |
    | `apiKeysSecret.name` (optional) | `keys` | API keys for service clients |
+   | `config.accounts.smtp.secret.name` (optional) | `username`, `password` | the mail server's login for account emails |
    | `ingress.tlsSecret` | `tls.crt`, `tls.key` | the site's certificate |
 
    The production guard refuses the secrets made by `local.sh` and the Compose development keys.
@@ -81,6 +82,9 @@ template, so they run again only when they change.
    `s3.endpoint`, `ingress.host`), the TLS settings of each service
    ([secure connections](../phase-12.md#secure-connections)), and `networkPolicy.externalBackends`
    (the CIDRs and ports of the managed services).
+   For sign-up and password reset, set `config.accounts.publicUrl` (`https://<ingress.host>`),
+   `config.accounts.smtp.addr` and `.from`, and `networkPolicy.mailServer.cidr` (the mail server's
+   addresses). Without `smtp.addr` admins create every account ([p0-accounts](../p0-accounts.md)).
 4. Turn on backups: `backup.enabled: true`, with a `storageClass` whose volumes are snapshotted or
    replicated, and copy the backups off the cluster ([backup guide](backup.md)).
 

@@ -224,6 +224,8 @@ services:
       context: ../..
       dockerfile: analytics-api/Dockerfile
     depends_on:
+      mailpit:
+        condition: service_started
       postgres:
         condition: service_healthy
       # The processor owns the schema (migrations); wait until it is healthy.
@@ -280,6 +282,18 @@ services:
       S3_BUCKET: streamscale-extraction
       S3_ACCESS_KEY_ID: streamscale-dev # dev only
       S3_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
+      # P0-1: sign-up, address confirmation and password reset send emails. Locally they go to Mailpit
+      # (http://localhost:8025), which keeps them and delivers nothing. For real email set API_SMTP_ADDR,
+      # API_SMTP_TLS=starttls (or tls), API_SMTP_USERNAME, API_SMTP_PASSWORD and API_SMTP_FROM in .env.
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:3000}
+      API_SIGNUP_ENABLED: ${API_SIGNUP_ENABLED:-true}
+      API_SIGNUPS_PER_HOUR: ${API_SIGNUPS_PER_HOUR:-60}
+      API_EMAILS_PER_ADDRESS_PER_HOUR: ${API_EMAILS_PER_ADDRESS_PER_HOUR:-5}
+      API_SMTP_ADDR: ${API_SMTP_ADDR:-mailpit:1025}
+      API_SMTP_TLS: ${API_SMTP_TLS:-none}
+      API_SMTP_USERNAME: ${API_SMTP_USERNAME:-}
+      API_SMTP_PASSWORD: ${API_SMTP_PASSWORD:-}
+      API_SMTP_FROM: ${API_SMTP_FROM:-StreamScale <no-reply@localhost>}
     ports:
       - "8082:8082"
     healthcheck:
@@ -288,6 +302,23 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
+
+  # P0-1: a local mail catcher for account emails (sign-up, password reset). It delivers nothing; open
+  # http://localhost:8025 to read what the API sent.
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,uid=65534,gid=65534"] # its message store: the emails go when it restarts
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: *default-logging
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:8025:8025"
 
   dashboard:
     <<: *hardened

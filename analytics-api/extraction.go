@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/extraction"
 	"github.com/LumeshC/streamscale/analytics-api/internal/httpx"
 	"github.com/LumeshC/streamscale/analytics-api/internal/intelligence"
+	"github.com/LumeshC/streamscale/analytics-api/internal/mail"
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
 	"github.com/LumeshC/streamscale/analytics-api/internal/sites"
 	"github.com/LumeshC/streamscale/pkg/conn"
@@ -113,6 +115,39 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	authSvc := &auth.Service{Store: authStore, Env: envKeys, Throttle: throttle, Log: log,
 		Settings: auth.Settings{CookieSecure: cfg.Auth.CookieSecure, SessionTTL: cfg.Auth.SessionTTL,
 			SessionIdle: cfg.Auth.SessionIdle}}
+	// P0-1: sign-up, email verification and password reset.
+	life := &auth.Lifecycle{Accounts: authStore, PublicURL: cfg.Auth.PublicURL, SignupEnabled: cfg.Auth.SignupEnabled}
+	newThrottle := func(max int) auth.Throttle {
+		local := &auth.MemoryThrottle{MaxFailures: max, Window: time.Hour}
+		if rc, ok := throttle.(*auth.RedisThrottle); ok {
+			return &auth.RedisThrottle{Client: rc.Client, MaxFailures: max, Window: time.Hour, Local: local, Log: log}
+		}
+		return local
+	}
+	life.Signups, life.Emails = newThrottle(cfg.Auth.SignupsPerHour), newThrottle(cfg.Auth.EmailsPerHour)
+	var mailQueue *mail.Queue
+	if cfg.Auth.SMTPAddr != "" {
+		sender := &mail.SMTP{Addr: cfg.Auth.SMTPAddr, Username: cfg.Auth.SMTPUsername, Password: cfg.Auth.SMTPPassword,
+			From: cfg.Auth.SMTPFrom, TLS: cfg.Auth.SMTPTLS}
+		if err := sender.Validate(); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("API_SMTP_*: %w", err)
+		}
+		mailQueue = mail.NewQueue(sender, log, 1000)
+		sent := prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: obs.Namespace, Name: "account_emails_total",
+			Help: "Account emails (verification, password reset, notices) by result: sent or failed."}, []string{"result"})
+		ob.reg.MustRegister(sent)
+		mailQueue.OnResult = func(ok bool) {
+			if ok {
+				sent.WithLabelValues("sent").Inc()
+			} else {
+				sent.WithLabelValues("failed").Inc()
+			}
+		}
+		life.Mail = mailQueue
+	} else {
+		log.Warn("email disabled (API_SMTP_ADDR is not set): no sign-up and no password reset by email")
+	}
+	authSvc.Life = life
 
 	svc := &extraction.Service{
 		Store: store, Publisher: pub, Objects: objects, Log: log, Metrics: metrics,
@@ -130,6 +165,9 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	}
 	sweepCtx, cancelSweep := context.WithCancel(ctx)
 	go svc.RunSweeper(sweepCtx, store) // dispatch/lease recovery needs Kafka; job purge does not
+	if mailQueue != nil {
+		go mailQueue.Run(sweepCtx)
+	}
 	siteStore, siteMetrics := sites.NewPostgres(pool), sites.NewMetrics(ob.reg)
 	if pub != nil { // Phase 13: without Kafka nothing can be read, so reports wait
 		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval,
@@ -161,6 +199,11 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 				} else if n > 0 {
 					log.Info("expired sessions removed", "sessions", n)
 				}
+				if links, users, err := authSvc.CleanUp(sweepCtx); err != nil {
+					log.Warn("account cleanup failed", "err", err)
+				} else if links+users > 0 {
+					log.Info("expired links and unconfirmed accounts removed", "links", links, "accounts", users)
+				}
 			}
 		}
 	}()
@@ -172,7 +215,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	stops = append([]func(){cancelSweep}, stops...)
 
 	log.Info("extraction routes enabled", "env_keys", envKeys.Configured(), "kafka", pub != nil, "s3", objects != nil,
-		"cookie_secure", cfg.Auth.CookieSecure)
+		"cookie_secure", cfg.Auth.CookieSecure, "email", mailQueue != nil, "signup", authSvc.SignupOpen())
 
 	h := &extraction.Handler{
 		Service: svc, Auth: authSvc, Limiter: limiter, Objects: objects, Policy: policy,

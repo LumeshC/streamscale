@@ -62,6 +62,17 @@ type Auth struct {
 	SessionIdle      time.Duration
 	LoginMaxFailures int
 	LoginWindow      time.Duration
+
+	// P0-1: sign-up and emails. SMTP.Addr empty: no emails, so no sign-up or password reset.
+	PublicURL      string // the dashboard's address, used in emailed links
+	SignupEnabled  bool
+	SignupsPerHour int // all sign-ups together
+	EmailsPerHour  int // per address
+	SMTPAddr       string
+	SMTPUsername   string
+	SMTPPassword   string
+	SMTPFrom       string
+	SMTPTLS        string
 }
 
 // Extraction holds Phase 7 settings for the /v1/extractions routes.
@@ -235,6 +246,22 @@ func Load() (Config, error) {
 		SessionIdle:      time.Duration(envcfg.Int("API_SESSION_IDLE_MIN", 120)) * time.Minute,
 		LoginMaxFailures: envcfg.Int("API_LOGIN_MAX_FAILURES", 5),
 		LoginWindow:      time.Duration(envcfg.Int("API_LOGIN_WINDOW_MIN", 15)) * time.Minute,
+		PublicURL:        envcfg.String("API_PUBLIC_URL", "http://localhost:3000"),
+		SignupEnabled:    envcfg.String("API_SIGNUP_ENABLED", "true") != "false",
+		SignupsPerHour:   envcfg.Int("API_SIGNUPS_PER_HOUR", 60),
+		EmailsPerHour:    envcfg.Int("API_EMAILS_PER_ADDRESS_PER_HOUR", 5),
+		SMTPAddr:         envcfg.String("API_SMTP_ADDR", ""),
+		SMTPUsername:     envcfg.String("API_SMTP_USERNAME", ""),
+		SMTPPassword:     envcfg.String("API_SMTP_PASSWORD", ""),
+		SMTPFrom:         envcfg.String("API_SMTP_FROM", "StreamScale <no-reply@localhost>"),
+		SMTPTLS:          envcfg.String("API_SMTP_TLS", "starttls"),
+	}
+	if u, err := url.Parse(c.Auth.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.RawQuery != "" || u.Fragment != "" {
+		return Config{}, fmt.Errorf("API_PUBLIC_URL must be an http(s) address without query, e.g. https://app.example.com")
+	}
+	if c.Auth.SignupsPerHour < 1 || c.Auth.SignupsPerHour > 100000 || c.Auth.EmailsPerHour < 1 || c.Auth.EmailsPerHour > 100 {
+		return Config{}, fmt.Errorf("API_SIGNUPS_PER_HOUR must be 1..100000 and API_EMAILS_PER_ADDRESS_PER_HOUR 1..100")
 	}
 	if c.Auth.SessionTTL <= 0 || c.Auth.SessionIdle <= 0 || c.Auth.SessionIdle > c.Auth.SessionTTL ||
 		c.Auth.LoginMaxFailures < 1 || c.Auth.LoginWindow <= 0 {

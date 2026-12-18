@@ -10,6 +10,8 @@ infra:
 config:
   # Plain HTTP through `kubectl port-forward`.
   cookieSecure: false
+  # No mail server in the test cluster: no sign-up or password reset; accounts come from streamscale-admin.
+  accounts: {publicUrl: http://localhost:3000}
   egress:
     # The load tests' single fixture host; real websites keep the default per-site limits.
     domainLimits: "fixtures.test=200/32"

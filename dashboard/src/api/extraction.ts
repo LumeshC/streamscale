@@ -398,6 +398,12 @@ export interface StorageReport {
   last_cleanup: { at: string; objects_deleted: number; bytes_freed: number; error?: string } | null;
 }
 
+/** What the sign-in page may offer (P0-1). */
+export interface AuthOptions {
+  signup: boolean;
+  password_reset: boolean;
+}
+
 export const api = {
   me: (signal?: AbortSignal) => request<Me>("/v1/auth/me", { signal }),
   login: (email: string, password: string) =>
@@ -406,6 +412,20 @@ export const api = {
       body: { email, password },
     }),
   logout: () => request<void>("/v1/auth/logout", { method: "POST" }),
+  // P0-1: account lifecycle.
+  authOptions: (signal?: AbortSignal) => request<AuthOptions>("/v1/auth/options", { signal }),
+  signup: (email: string, password: string) =>
+    request<{ message: string }>("/v1/auth/signup", { method: "POST", body: { email, password } }),
+  verifyEmail: (token: string) =>
+    request<{ verified: boolean; email: string }>("/v1/auth/verify", { method: "POST", body: { token } }),
+  resendVerification: (email: string) =>
+    request<{ message: string }>("/v1/auth/verify/resend", { method: "POST", body: { email } }),
+  forgotPassword: (email: string) =>
+    request<{ message: string }>("/v1/auth/password/forgot", { method: "POST", body: { email } }),
+  resetPassword: (token: string, password: string) =>
+    request<{ reset: boolean }>("/v1/auth/password/reset", { method: "POST", body: { token, password } }),
+  changePassword: (current: string, next: string) =>
+    request<void>("/v1/auth/password", { method: "POST", body: { current_password: current, new_password: next } }),
 
   listJobs: (query: Query, signal?: AbortSignal) => request<JobList>("/v1/extractions", { query, signal }),
   submit: (body: SubmitRequest) => request<Job>("/v1/extractions", { method: "POST", body }),

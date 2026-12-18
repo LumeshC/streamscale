@@ -52,6 +52,11 @@ var sampleParam = map[string]string{
 	"class":       "permanent",
 }
 
+// signedOut are the /v1 operations made for people who are not signed in: no 401.
+var signedOut = map[string]bool{"/v1/auth/login": true, "/v1/auth/options": true, "/v1/auth/signup": true,
+	"/v1/auth/verify": true, "/v1/auth/verify/resend": true, "/v1/auth/password/forgot": true,
+	"/v1/auth/password/reset": true}
+
 // TestOpenAPIMatchesRouter keeps the spec honest: same paths as the router,
 // every documented parameter is accepted, undocumented ones are rejected.
 func TestOpenAPIMatchesRouter(t *testing.T) {
@@ -101,7 +106,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 			if !success {
 				t.Errorf("%s %s: missing success response", m, p)
 			}
-			if _, ok := op.Responses["401"]; !ok && p != "/v1/auth/login" {
+			if _, ok := op.Responses["401"]; !ok && !signedOut[p] {
 				t.Errorf("%s %s: missing 401 response", m, p)
 			}
 		}

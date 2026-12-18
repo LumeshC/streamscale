@@ -92,8 +92,9 @@ spec:
 {{- end }}
 {{- $internet := eq $comp "egress-proxy" }}
 {{- $model := and (eq $comp "intelligence-worker") $np.modelServer.cidr }}
+{{- $mailOut := and (eq $comp "analytics-api") $np.mailServer.cidr }}
 {{- $external := and (not $.Values.infra.builtin) (has $comp (concat $db $kafka $redis $s3)) }}
-{{- if or $in $out $internet $model $external }}
+{{- if or $in $out $internet $model $mailOut $external }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -135,6 +136,10 @@ spec:
     {{- if $model }}
     - to: [{ipBlock: {cidr: {{ $np.modelServer.cidr }}}}]
       ports: [{protocol: TCP, port: {{ $np.modelServer.port }}}]
+    {{- end }}
+    {{- if $mailOut }}
+    - to: [{ipBlock: {cidr: {{ $np.mailServer.cidr }}}}]
+      ports: [{protocol: TCP, port: {{ $np.mailServer.port }}}]
     {{- end }}
     {{- if $external }}
     {{- range $b := $np.externalBackends }}

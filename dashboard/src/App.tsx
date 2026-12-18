@@ -3,6 +3,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import { Shell } from "./components/Shell";
 import { matchPath, RouterProvider, useRouter } from "./lib/router";
 import { SignInGate } from "./pages/LoginPage";
+import { AccountPage } from "./pages/AccountPages";
 
 // Code-split: the pages with charts carry the chart library, the others load
 // separately; none loads until it is opened.
@@ -49,6 +50,7 @@ export function Routes() {
   if (path === "/extractions") return <ExtractionsPage />;
   if (path === "/search") return <SearchPage />;
   if (path === "/keys") return <KeysPage />;
+  if (path === "/account") return <AccountPage />;
   if (path === "/operations") return <OperationsPage />;
   let m = matchPath("/extractions/:jobId/sources/:sourceId", path);
   if (m) return <SourcePage jobId={m.jobId} sourceId={m.sourceId} />;
