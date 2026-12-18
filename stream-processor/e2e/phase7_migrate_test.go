@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
+		DROP TABLE site_guide_runs;
 		DROP TABLE site_watches, site_weeks, site_outages, site_checks, site_monitors;
 		DROP VIEW site_event_values;
 		DROP TABLE site_events, site_daily, site_days_changed;
@@ -89,8 +91,13 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*), max(version) FROM schema_migrations`).Scan(&versions, &maxV); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 20 || maxV != 20 {
-		t.Fatalf("schema_migrations: %d rows, max %d; want 20 rows, max 20", versions, maxV)
+	// Every migration file is applied once, so a new migration needs no change here.
+	files, err := filepath.Glob("../internal/store/migrations/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("migration files: %d, %v", len(files), err)
+	}
+	if versions != len(files) || maxV != len(files) {
+		t.Fatalf("schema_migrations: %d rows, max %d; want %d rows, max %d", versions, maxV, len(files), len(files))
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events); err != nil {
 		t.Fatal(err)
