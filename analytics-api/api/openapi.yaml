@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.15.0
+  version: 1.15.1
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -1452,6 +1452,7 @@ paths:
       summary: Ask for a plan or for suggested titles and descriptions
       description: |
         Made once per report and business line: asking again returns the same run (`200`), a failed one is made again (`202`).
+        Making or remaking one counts against `SITE_GUIDE_RUNS_PER_DAY` per user and UTC day (`429 guide_limit`).
         `409 report_not_ended` while the report runs; `409 nothing_to_guide` without findings, or without pages whose title or
         description needs work.
       operationId: askReportGuide

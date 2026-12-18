@@ -329,6 +329,8 @@ type Settings struct {
 	CheckEvery   time.Duration // between two regular checks of a website (Phase 15.2); 0: there are none
 	// QuestionsPerDay a user may ask the AI guide about their reports per UTC day (Phase 15.3); 0: none.
 	QuestionsPerDay int
+	// GuidesPerDay is how many plans and suggestions a user may have made per UTC day; 0: none.
+	GuidesPerDay int
 }
 
 // Fixed limits per user and website.

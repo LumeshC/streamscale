@@ -40,14 +40,17 @@ export function Guide({ report, site, onSiteChanged }: { report: Report; site: S
   // An API from before Phase 15.3 has no guide: then there is nothing to show.
   const missing = state.error?.status === 404 && state.error.code === "not_found" && !state.data;
 
+  /** True if it worked; a failure is shown. */
   const act = async (name: string, fn: () => Promise<unknown>) => {
     setError(null);
     setBusy(name);
     try {
       await fn();
       state.reload();
+      return true;
     } catch (e) {
       setError(toApiError(e));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -60,7 +63,13 @@ export function Guide({ report, site, onSiteChanged }: { report: Report; site: S
       subtitle="What to do first, better titles, and answers about this report. Written by a local AI model from the report's findings; check before you use it."
       id="guide"
     >
-      <Business site={site} onSaved={onSiteChanged} />
+      <Business
+        site={site}
+        onSaved={() => {
+          onSiteChanged();
+          state.reload(); // a plan made for the old line is now stale
+        }}
+      />
       {state.loading ? <LoadingState height={120} label="Loading the guide" /> : null}
       {state.error && !state.data ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
       {error ? <ErrorState error={error} /> : null}
@@ -122,7 +131,7 @@ function GuideBody({
   data: GuideData;
   busy: string | null;
   onAsk: (kind: "plan" | "suggestions") => void;
-  onQuestion: (q: string) => Promise<void>;
+  onQuestion: (q: string) => Promise<boolean>;
 }) {
   return (
     <>
@@ -264,14 +273,13 @@ function Questions({
 }: {
   data: GuideData;
   busy: boolean;
-  onQuestion: (q: string) => Promise<void>;
+  onQuestion: (q: string) => Promise<boolean>;
 }) {
   const [q, setQ] = useState("");
   const waiting = data.questions.some(open);
   const left = data.questions_left_today;
   const ask = async () => {
-    await onQuestion(q.trim());
-    setQ("");
+    if (await onQuestion(q.trim())) setQ(""); // a refused question stays, to be asked again
   };
   return (
     <section className="guide-part" aria-labelledby="guide-questions">

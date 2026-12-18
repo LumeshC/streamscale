@@ -51,6 +51,8 @@ var (
 	ErrQuestionOpen = errors.New("question open")
 	// ErrQuestionLimit: the user asked the most questions allowed today.
 	ErrQuestionLimit = errors.New("question limit")
+	// ErrGuideLimit: the user had the most plans and suggestions made that are allowed today.
+	ErrGuideLimit = errors.New("guide limit")
 )
 
 // steps are StreamScale's repair steps, one per check. The model never writes them.
@@ -345,8 +347,8 @@ func (p *Postgres) suggestionPages(ctx context.Context, reportID string) ([]sugg
 }
 
 // AskGuide queues a plan or suggestions for a report, or returns the one already made for the same input.
-// A failed one is made again.
-func (p *Postgres) AskGuide(ctx context.Context, owner, reportID, kind string, now time.Time) (*GuideRun, bool, error) {
+// A failed one is made again. Making or remaking one counts against perDay; returning one does not.
+func (p *Postgres) AskGuide(ctx context.Context, owner, reportID, kind string, perDay int, now time.Time) (*GuideRun, bool, error) {
 	rep, err := p.GetReport(ctx, owner, reportID)
 	if err != nil {
 		return nil, false, err
@@ -361,16 +363,40 @@ func (p *Postgres) AskGuide(ctx context.Context, owner, reportID, kind string, n
 	}
 	var id string
 	var queued bool
-	err = p.pool.QueryRow(ctx, `INSERT INTO site_guide_runs (run_id, report_id, site_id, owner, kind, input, input_hash, max_attempts, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-		ON CONFLICT (report_id, kind, input_hash) WHERE kind <> 'answer' DO UPDATE
-		   SET status = CASE WHEN site_guide_runs.status = 'failed' THEN 'queued' ELSE site_guide_runs.status END,
-		       attempts = CASE WHEN site_guide_runs.status = 'failed' THEN 0 ELSE site_guide_runs.attempts END,
-		       next_attempt_at = CASE WHEN site_guide_runs.status = 'failed' THEN $9 ELSE site_guide_runs.next_attempt_at END,
-		       completed_at = CASE WHEN site_guide_runs.status = 'failed' THEN NULL ELSE site_guide_runs.completed_at END,
-		       updated_at = $9
-		RETURNING run_id::text, xmax = 0 OR status = 'queued'`,
-		uuid.NewString(), rep.ID, rep.SiteID, owner, kind, body, h, guideAttempts, now).Scan(&id, &queued)
+	err = p.inTx(ctx, func(tx pgx.Tx) error {
+		if err := ownerLock(ctx, tx, owner); err != nil {
+			return err
+		}
+		var status string
+		err := tx.QueryRow(ctx, `SELECT run_id::text, status FROM site_guide_runs WHERE report_id = $1 AND kind = $2 AND input_hash = $3
+			FOR UPDATE`, rep.ID, kind, h).Scan(&id, &status)
+		switch {
+		case err == nil && status != "failed":
+			queued = status == "queued"
+			return nil
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		var asked int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM site_guide_runs WHERE owner = $1 AND kind <> 'answer'
+				AND asked_at >= date_trunc('day', $2::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, owner, now).Scan(&asked); err != nil {
+			return err
+		}
+		if asked >= perDay {
+			return ErrGuideLimit
+		}
+		queued = true
+		if id != "" { // failed: made again
+			_, err := tx.Exec(ctx, `UPDATE site_guide_runs SET status = 'queued', attempts = 0, next_attempt_at = $2, completed_at = NULL,
+				asked_at = $2, updated_at = $2 WHERE run_id = $1`, id, now)
+			return err
+		}
+		id = uuid.NewString()
+		_, err = tx.Exec(ctx, `INSERT INTO site_guide_runs (run_id, report_id, site_id, owner, kind, input, input_hash, max_attempts,
+				created_at, updated_at, asked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $9)`,
+			id, rep.ID, rep.SiteID, owner, kind, body, h, guideAttempts, now)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -524,6 +550,8 @@ func guideFail(w http.ResponseWriter, r *http.Request, err error) {
 		err = conflict("question_open", "the last question about this report is not answered yet")
 	case errors.Is(err, ErrQuestionLimit):
 		err = httpx.NewError(http.StatusTooManyRequests, "question_limit", "you asked the most questions allowed today; ask again tomorrow (UTC)")
+	case errors.Is(err, ErrGuideLimit):
+		err = httpx.NewError(http.StatusTooManyRequests, "guide_limit", "you had the most plans and suggestions made that are allowed today; ask again tomorrow (UTC)")
 	}
 	fail(w, r, err)
 }
@@ -562,7 +590,7 @@ func (h *Handler) askGuide(w http.ResponseWriter, r *http.Request) {
 	var run *GuideRun
 	var queued bool
 	if err == nil {
-		run, queued, err = h.Store.AskGuide(r.Context(), owner(r), id, body.Kind, time.Now().UTC())
+		run, queued, err = h.Store.AskGuide(r.Context(), owner(r), id, body.Kind, h.Settings.GuidesPerDay, time.Now().UTC())
 	}
 	if err != nil {
 		guideFail(w, r, err)

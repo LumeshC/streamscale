@@ -130,6 +130,15 @@ func phase153Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		if len(pages) == 0 || len(pages) > 5 || pages["/"] == nil || !slices.Contains(pages["/"]["problems"].([]any), any("title_missing")) {
 			t.Errorf("pages: %v", pages)
 		}
+		// Three were made today (two plans, these suggestions); a fourth is refused, one already made is still returned.
+		paul.json(t, "PATCH", "/v1/sites/"+site, map[string]any{"business": "bakery and cafe"})
+		if code, m := paul.json(t, "POST", "/v1/reports/"+rep+"/guide", map[string]any{"kind": "plan"}); code != 429 || errCode(m) != "guide_limit" {
+			t.Errorf("a fourth plan today: %d %v", code, m)
+		}
+		paul.json(t, "PATCH", "/v1/sites/"+site, map[string]any{"business": "cake shop"})
+		if code, m := paul.json(t, "POST", "/v1/reports/"+rep+"/guide", map[string]any{"kind": "plan"}); code != 200 {
+			t.Errorf("the plan already made: %d %v", code, m)
+		}
 	})
 
 	t.Run("phase 15.3: questions are answered from the report, or not at all", func(t *testing.T) {

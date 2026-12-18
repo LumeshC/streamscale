@@ -107,9 +107,24 @@ _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯]")
 LEAD_CHARS = 300
 
 
+# For masking, more than _PHONE: a run of digit groups that looks like a number to call. Masking a date or an
+# order number by mistake costs little; a telephone number that stays costs privacy.
+_DIGIT_RUN = re.compile(r"(?<![\w.,])(?:\+|\(?0)?\d[\d\s()/.-]{5,20}\d(?![\w])")
+
+
+def _digit_run(m: re.Match[str]) -> str:
+    run = m.group(0)
+    digits = sum(c.isdigit() for c in run)
+    local = run.lstrip("(").startswith(("+", "0"))
+    # 7 digits from a "+" or "0" on (030 1234567), 9 otherwise (555 123 4567); a date has 8 and no leading 0 run.
+    if digits > 15 or digits < (7 if local else 9) or re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", run):
+        return run
+    return "[telephone]"
+
+
 def mask(text: str) -> str:
     """Text without e-mail addresses and telephone numbers: a report keeps only whether they are there."""
-    return _PHONE.sub("[telephone]", _EMAIL.sub("[e-mail]", text))
+    return _DIGIT_RUN.sub(_digit_run, _PHONE.sub("[telephone]", _EMAIL.sub("[e-mail]", text)))
 
 
 def lead(text: str) -> str | None:

@@ -26,13 +26,16 @@ const PLAN: PlanOutput = {
     how: "Restore each page, or redirect its address.", why: 'Customers see an error. <img src=x onerror="alert(1)">' }],
 };
 
-function show(start: Partial<Guide>, opts: { business?: string | null; guide404?: boolean } = {}) {
+function show(start: Partial<Guide>, opts: { business?: string | null; guide404?: boolean; refuse?: boolean } = {}) {
   let guide: Guide = { plan: null, suggestions: null, questions: [], questions_left_today: 30, ...start };
   let business = opts.business ?? null;
   const api = mockApi((c) => {
     if (c.path === "/v1/auth/me") return { body: { principal: "user:u1", user_id: "u1", email: "ada@example.com", role: "user", via: "session" } };
     if (c.path === `/v1/sites/${SITE}`) {
-      if (c.method === "PATCH") business = (c.body as { business: string }).business || null;
+      if (c.method === "PATCH") {
+        business = (c.body as { business: string }).business || null;
+        if (guide.plan) guide = { ...guide, plan: { ...guide.plan, stale: true } };
+      }
       return { body: { site_id: SITE, url: "https://shop.example/", host: "shop.example", name: "Shop", created_at: report.created_at,
         latest_report: report, page_limit: { default: 100, max: 500 }, tracking: true, time_zone: "UTC", last_visit_at: null, business } };
     }
@@ -50,6 +53,7 @@ function show(start: Partial<Guide>, opts: { business?: string | null; guide404?
       return { body: guide };
     }
     if (c.path === `/v1/reports/${R1}/questions`) {
+      if (opts.refuse) return { status: 429, body: { error: { code: "question_limit", message: "you asked the most questions allowed today" } } };
       const r = run<AnswerOutput>("answer", { question: (c.body as { question: string }).question });
       guide = { ...guide, questions: [r, ...guide.questions], questions_left_today: guide.questions_left_today - 1 };
       return { status: 202, body: r };
@@ -143,5 +147,26 @@ describe("guide", () => {
     show({}, { guide404: true });
     expect(await screen.findByRole("region", { name: "Findings" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Guide" })).not.toBeInTheDocument();
+  });
+
+  it("offers a new plan as soon as the business line is saved", async () => {
+    const user = userEvent.setup();
+    show({ plan: run<PlanOutput>("plan", { status: "succeeded", output: PLAN }) });
+    const g = await card();
+    await g.findByText("Page answers with an error");
+    expect(g.queryByRole("button", { name: "Make a new plan" })).not.toBeInTheDocument();
+    await user.type(g.getByLabelText(/Your business/), "bakery");
+    await user.click(g.getByRole("button", { name: "Save" }));
+    expect(await g.findByRole("button", { name: "Make a new plan" })).toBeInTheDocument();
+  });
+
+  it("keeps a refused question so that it can be asked again", async () => {
+    const user = userEvent.setup();
+    show({}, { refuse: true });
+    const g = await card();
+    const field = await g.findByLabelText("Your question");
+    await user.type(field, "Why is it slow?{Enter}");
+    expect(await g.findByText(/most questions allowed today/)).toBeInTheDocument();
+    expect(field).toHaveValue("Why is it slow?");
   });
 });

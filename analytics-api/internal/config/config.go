@@ -119,6 +119,8 @@ type Extraction struct {
 	VisitDays int
 	// GuideQuestionsPerDay a user may ask the AI guide per UTC day (Phase 15.3); 0 switches questions off.
 	GuideQuestionsPerDay int
+	// GuideRunsPerDay is how many plans and suggestions a user may have made per UTC day; 0 switches them off.
+	GuideRunsPerDay int
 
 	// Phase 10.2: retention (0 = keep, decision D2) and cleanup of unreferenced objects.
 	RetentionRawDays     int
@@ -212,6 +214,7 @@ func Load() (Config, error) {
 		VisitDays:    envcfg.Int("SITE_VISITS_RETENTION_DAYS", 7),
 
 		GuideQuestionsPerDay: envcfg.Int("SITE_GUIDE_QUESTIONS_PER_DAY", 30),
+		GuideRunsPerDay:      envcfg.Int("SITE_GUIDE_RUNS_PER_DAY", 20),
 
 		RetentionRawDays:     envcfg.Int("RETENTION_RAW_DAYS", 0),
 		RetentionResultsDays: envcfg.Int("RETENTION_RESULTS_DAYS", 0),
@@ -306,6 +309,8 @@ func (e *Extraction) validate() error {
 		return fmt.Errorf("SITE_VISITS_RETENTION_DAYS must be 3..90")
 	case e.GuideQuestionsPerDay < 0 || e.GuideQuestionsPerDay > 1000:
 		return fmt.Errorf("SITE_GUIDE_QUESTIONS_PER_DAY must be 0..1000")
+	case e.GuideRunsPerDay < 0 || e.GuideRunsPerDay > 1000:
+		return fmt.Errorf("SITE_GUIDE_RUNS_PER_DAY must be 0..1000")
 	case e.CollectorURL != "" && !isOrigin(e.CollectorURL):
 		return fmt.Errorf("COLLECTOR_PUBLIC_URL must be an address such as https://stats.example.com")
 	case e.RetentionRawDays < 0 || e.RetentionResultsDays < 0 || e.RetentionVersions < 0:

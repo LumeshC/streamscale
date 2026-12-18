@@ -110,7 +110,8 @@ questions about the own website, answered from its report.
   suggestions the pages' title, description, main heading and first 300 characters of text (recorded by the worker from 15.3 on).
   The intelligence worker claims runs like its `ai_runs` (lease, retries, daily token limit, rate limit, usage per day).
 - **One plan and one set of suggestions per report and business line;** asking again returns it, a failed one is made again.
-  Questions: one at a time per report, at most 30 per user per UTC day (`SITE_GUIDE_QUESTIONS_PER_DAY`).
+  Questions: one at a time per report, at most 30 per user per UTC day (`SITE_GUIDE_QUESTIONS_PER_DAY`). Plans and suggestions: at most 20
+  made per user per UTC day (`SITE_GUIDE_RUNS_PER_DAY`, added with the review of 2026-12-18); one already made is returned without counting.
 - **Validation:** every reply is checked against a schema and the rules above; one repair request, then the run fails with
   `invalid_model_output`. Nothing unchecked is stored. Website text is untrusted: it is wrapped in tags and the dashboard shows all model
   text as plain text.

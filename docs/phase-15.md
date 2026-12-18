@@ -95,8 +95,7 @@ and the complete end-to-end suites of the API (505 s), the processor (247 s) and
 - Fixed on 2026-12-17, found by the checks on GitHub: each measurement left dead browser processes behind, which counted towards the
   container's process limit (256). With the old image and one simple page the 8th measurement in a row failed; on GitHub one hung
   for 170 s and held up other reports. The renderer's image now starts with `tini`, which clears them (45 measurements in a row, no growth), and the limit
-  in Compose is 512, because normal use already peaked at 234. **The live stack needs the new renderer image and its container
-  recreated**; until then restarting the renderer clears the dead processes.
+  in Compose is 512, because normal use already peaked at 234. The live stack runs the new renderer image since 2026-12-18.
 - In the tests the renderer used up to 639 MiB while measuring (its limit in Compose is 1 GiB). Large pages rendered at the same time need
   more; this was not measured.
 - A website whose certificate browsers reject cannot be measured.
@@ -223,14 +222,16 @@ suggestions use to say why something matters to its customers.
   `ai_usage`. A worker that stops is replaced by the sweeper (every 30 s).
 - One plan and one set of suggestions per report and input: asking again returns it, a failed one is made again. A new business line makes them
   "stale" and the next request makes new ones.
-- One open question per report; `SITE_GUIDE_QUESTIONS_PER_DAY` (30) per user and UTC day.
+- One open question per report; `SITE_GUIDE_QUESTIONS_PER_DAY` (30) per user and UTC day. Plans and suggestions: `SITE_GUIDE_RUNS_PER_DAY` (20)
+  made per user and UTC day; one already made is shown again without counting (`429 guide_limit` beyond).
+- The intelligence worker takes guidance and document runs in turn, so that an owner does not wait behind a batch of documents.
 - Deleted with the report, the website and the account.
 - Without the AI service, runs wait; after a minute the dashboard says that the AI service is not answering. Reports are not affected.
 - Metrics: `streamscale_ai_runs_total{feature="guide_plan"|"guide_suggestions"|"guide_answer"}` and the other AI metrics.
 
 ### Upgrading to 15.3
 
-Stream processor first (migration 0021, additive), then the extraction worker (records heading and first words), the intelligence worker, the API
+Stream processor first (migrations 0021 and 0022, additive), then the extraction worker (records heading and first words), the intelligence worker, the API
 and the dashboard. Reports made before keep working; their suggestions have only the title and description to go by.
 
 ### Tests of 15.3
@@ -244,7 +245,24 @@ and the dashboard. Reports made before keep working; their suggestions have only
 | Dashboard | made only on request; AI text as text (an `<img onerror>` stays text); stale and failed runs; the AI service not answering; words to check; questions and the daily limit; the business line; hidden by an older API |
 
 Run on 2026-12-18 in the test VM: Go unit tests, lint, staticcheck, chart check, extraction worker unit (331), intelligence worker unit (105),
-dashboard (135) and its build, the egress proxy tests, and the complete extraction end-to-end suite (612.9 s, 57 subtests) pass. Not live yet.
+dashboard (135) and its build, the egress proxy tests, and the complete extraction end-to-end suite (612.9 s, 57 subtests) pass. Live on the Compose stack since 2026-12-18.
+
+### Review of 2026-12-18
+
+A review of the whole phase found nothing to fix in 15.1, 15.2 and the gap fixes. Fixed in 15.3 (migration 0022, additive; OpenAPI 1.15.1):
+
+| Found | Now |
+|---|---|
+| Saving the business line did not offer a new plan until the page was reloaded | the guide is read again at once |
+| A refused question was erased from its field | it stays, to be asked again |
+| The first word of every suggested description was marked "check before using" | a capital at the start of a text or sentence is not taken for a name |
+| Website text could close the `<report>` tag of the prompt | `<`, `>` and `&` in it are sent as JSON escapes |
+| Telephone numbers such as "Call us on 030 1234567" or "0161 496 0000" were not masked in the recorded first words | masked as well (runs of 7 digits from a `+` or `0`, otherwise 9) |
+| Plans and suggestions had no limit per user, so one user could use up the shared daily token limit | `SITE_GUIDE_RUNS_PER_DAY` |
+| Guidance waited until no document run was due | runs are taken in turn |
+
+Seen and left: since the daily visit limit (gap fixes), every stored batch of visits updates its website's row, not only once in 10
+seconds; with several stream processors the limit can be passed by a few visits of one batch.
 
 ### Known limits of 15.3
 

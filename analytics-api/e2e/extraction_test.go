@@ -458,7 +458,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
 		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour,
 			CollectorURL: "http://collector.test:8084", VisitDays: 7, CheckEvery: checkEvery,
-			QuestionsPerDay: 3}}).Routes()...)
+			QuestionsPerDay: 3, GuidesPerDay: 3}}).Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes, Protect: authSvc.RequireOperator,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
