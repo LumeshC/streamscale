@@ -39,10 +39,18 @@ infrastructure/k8s/tests.sh smoke
 ```
 
 `staging` checks every image's signature with `cosign verify` against `release.yml` on `main` (the same identity as the
-**deploy** workflow), writes the digests with `infrastructure/image-values.sh` and deploys them with
+**deploy** workflow) and takes each digest from the verified signature itself, writes the digests with `infrastructure/image-values.sh` and deploys them with
 `values-local.yaml` + [values-staging.yaml](../infrastructure/helm/streamscale/values-staging.yaml). If one signature
 fails, nothing is deployed. `make chart-check` renders staging and checks that every released image is pulled by its
 digest and only the never-released test images are local builds.
+
+## First release and staging run (2026-12-18)
+
+Version **0.12.7** (release run 50386973382) published all 13 images for amd64 and arm64, signed. On staging, every
+signature checked out (a wrong signer identity is refused), and `tests.sh smoke` passed: 2,000 events stored once with
+matching windows, 201 visits, 12 extraction sources (pages, a browser-rendered page, a PDF), the network policies, an
+unchanged second deploy, backup, restore check (36 tables) and a failed then repeated restore, after which the migration
+job granted the roles again (P0-3).
 
 ## Acceptance
 
