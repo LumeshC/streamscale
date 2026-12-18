@@ -177,11 +177,12 @@ staging() {
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' RETURN
 	for name in $(jq -r '.[].name' "$ROOT/infrastructure/images.json"); do
-		digest=$(docker buildx imagetools inspect "$REPO/$name:$version" --format '{{json .Manifest}}' | jq -er .digest) ||
-			{ echo "$name $version is not published" >&2; return 1; }
-		cosign verify "$REPO/$name@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-			--certificate-identity "$IDENTITY" >/dev/null 2>"$tmp/cosign" ||
-			{ cat "$tmp/cosign" >&2; echo "$name@$digest: signature check failed, nothing deployed" >&2; return 1; }
+		# The digest comes from the verified signature itself, so what is deployed is exactly what was signed.
+		cosign verify "$REPO/$name:$version" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+			--certificate-identity "$IDENTITY" >"$tmp/verified" 2>"$tmp/cosign" ||
+			{ cat "$tmp/cosign" >&2; echo "$name:$version: not published or signature check failed, nothing deployed" >&2; return 1; }
+		digest=$(jq -r '.[].critical.image."docker-manifest-digest"' "$tmp/verified" | sort -u)
+		[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$name:$version: no single signed digest, nothing deployed" >&2; return 1; }
 		echo "$name $digest" >>"$tmp/digests.txt"
 		echo "signed: $name@$digest"
 	done

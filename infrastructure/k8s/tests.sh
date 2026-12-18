@@ -694,7 +694,9 @@ sys.exit(bool(bad))' || smoke_fail "network policies"
 
 	step "a second deploy changes nothing"
 	deployed_state >"$TMP/before"
-	"$ROOT/infrastructure/k8s/local.sh" deploy >/dev/null
+	# The same values again, whatever was deployed: local builds, or a signed version on staging (P0-4).
+	helm --kube-context "$KCTX" -n "$NS" get values "${K8S_RELEASE:-ss}" -o yaml >"$TMP/values.yaml"
+	"$ROOT/infrastructure/k8s/local.sh" deploy -f "$TMP/values.yaml" >/dev/null
 	deployed_state >"$TMP/after"
 	[ "$(wc -l <"$TMP/before")" -gt 40 ] || smoke_fail "only $(wc -l <"$TMP/before") objects found"
 	diff "$TMP/before" "$TMP/after" || smoke_fail "the second deploy changed the objects above"
