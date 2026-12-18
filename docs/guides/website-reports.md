@@ -46,6 +46,23 @@ make smaller first; it is often an image.
 **Pages** lists every address with its state, response time and size. The **Export** buttons save the
 findings or pages as a table (CSV) or everything as JSON.
 
+## Ask the guide
+
+Under the overview of an ended report, the **Guide** card helps you decide what to do. It uses a free AI model that runs on the StreamScale
+computer; nothing is sent elsewhere, and it does nothing until you ask.
+
+- **Your business, in one line** (optional), for example "bakery in Leeds, orders by phone". The guide then says why a fault matters to
+  your customers.
+- **Make a plan** lists up to five findings to fix first, the most serious first. "Why it matters" is written by the AI; "How to fix it" is
+  StreamScale's own text.
+- **Suggest titles and descriptions** for pages whose title or description is missing, too long or used twice. Words the AI used that are
+  nowhere on the page are marked: check them before you copy a suggestion.
+- **Ask about this report**, for example "why is my start page slow on phones?". Answers come only from the report and say what they are
+  based on; if the report does not tell, the answer says so. 30 questions a day.
+
+The AI can be wrong in its wording. It cannot add a fault or a number that the report does not contain: such replies are refused.
+If the AI part of StreamScale is not running, the card says so after a minute.
+
 ## See what changed
 
 Fix something, start another report, and look at **Changes**:

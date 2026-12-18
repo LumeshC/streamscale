@@ -36,7 +36,7 @@ type Handler struct {
 // Routes returns the routes of this package.
 func (h *Handler) Routes() []httpx.MethodRoute {
 	r := h.Auth.Require
-	return []httpx.MethodRoute{
+	routes := []httpx.MethodRoute{
 		{Method: http.MethodGet, Path: "/v1/sites", Handler: r(h.listSites)},
 		{Method: http.MethodPost, Path: "/v1/sites", Handler: r(h.addSite)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}", Handler: r(h.getSite)},
@@ -57,6 +57,7 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodGet, Path: "/v1/reports/{report_id}/download", Handler: r(h.download)},
 		{Method: http.MethodPost, Path: "/v1/reports/{report_id}/cancel", Handler: r(h.cancelReport)},
 	}
+	return append(routes, h.guideRoutes()...)
 }
 
 // ---- response shapes ----
@@ -91,6 +92,7 @@ type siteView struct {
 	LimitedAt    *time.Time   `json:"visits_limited_at"`
 	Expected     *string      `json:"expected_text"` // Phase 15.2
 	Monitoring   MonitorState `json:"monitoring"`    // Phase 15.2
+	Business     *string      `json:"business"`      // Phase 15.3
 }
 
 // pageLimits are the pages a report reads if nothing else is asked for, and the most that may be asked for.
@@ -150,7 +152,7 @@ func viewReport(r Report) reportView {
 func (h *Handler) viewSite(s Site) siteView {
 	v := siteView{SiteID: s.ID, URL: s.URL, Host: s.Host, Name: s.Name, CreatedAt: s.CreatedAt.UTC(),
 		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
-		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, Expected: s.Expected, Monitoring: s.Monitor}
+		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, Expected: s.Expected, Monitoring: s.Monitor, Business: s.Business}
 	v.Monitoring.settle(time.Now(), missedChecks*h.Settings.CheckEvery)
 	if s.Latest != nil {
 		r := viewReport(*s.Latest)
@@ -327,13 +329,14 @@ func (h *Handler) changeSite(w http.ResponseWriter, r *http.Request) {
 		NewKey   bool    `json:"new_key"`
 		Monitor  *bool   `json:"monitoring"`
 		Expected *string `json:"expected_text"`
+		Business *string `json:"business"`
 	}
 	id, err := pathID(r, "site_id")
 	if err == nil {
 		err = readJSON(r, &body)
 	}
 	c := SiteChange{Name: body.Name, TimeZone: body.TimeZone, Tracking: body.Tracking, NewKey: body.NewKey,
-		Monitor: body.Monitor, Expected: body.Expected}
+		Monitor: body.Monitor, Expected: body.Expected, Business: body.Business}
 	if err == nil {
 		err = c.check()
 	}
@@ -355,7 +358,7 @@ var badZone = httpx.FieldError{Field: "time_zone", Reason: "must be a time zone 
 // check validates a change and tidies the name.
 func (c *SiteChange) check() error {
 	var errs []httpx.FieldError
-	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && c.Monitor == nil && c.Expected == nil && !c.NewKey {
+	if c.Name == nil && c.TimeZone == nil && c.Tracking == nil && c.Monitor == nil && c.Expected == nil && c.Business == nil && !c.NewKey {
 		errs = append(errs, httpx.FieldError{Field: "body", Reason: "nothing to change"})
 	}
 	if c.Name != nil {
@@ -373,6 +376,13 @@ func (c *SiteChange) check() error {
 		c.Expected = &text
 		if text != "" && (!httpx.ValidText(text) || utf8.RuneCountInString(text) > 200 || utf8.RuneCountInString(plain(text)) < 2) {
 			errs = append(errs, httpx.FieldError{Field: "expected_text", Reason: "must be 2 to 200 characters of text, or empty"})
+		}
+	}
+	if c.Business != nil {
+		text := strings.TrimSpace(*c.Business)
+		c.Business = &text
+		if text != "" && (!httpx.ValidText(text) || strings.ContainsAny(text, "\r\n\t") || utf8.RuneCountInString(text) > maxBusiness) {
+			errs = append(errs, httpx.FieldError{Field: "business", Reason: fmt.Sprintf("must be one line of at most %d characters, or empty", maxBusiness)})
 		}
 	}
 	if len(errs) > 0 {

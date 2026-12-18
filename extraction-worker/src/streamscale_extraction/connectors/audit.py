@@ -64,7 +64,14 @@ def page_facts(doc: Any, base: str, final_url: str) -> dict[str, Any]:
         elif equiv == "content-security-policy" and (content or "").strip():
             out["meta_csp"] = True
     out["lang"] = bool((doc.get("lang") or doc.get("xml:lang") or "").strip())
-    out["h1"] = sum(1 for _ in doc.iter("h1"))
+    h1 = list(doc.iter("h1"))
+    out["h1"] = len(h1)
+    # Phase 15.3: what the page is about, for suggested titles. Masked like the lead text (customer.lead).
+    heading = next((t for t in (_text(h.text_content()) for h in h1) if t), None)
+    if heading:
+        from .customer import mask
+
+        out["heading"] = mask(heading)[:200]
     images = [
         i for i in doc.iter("img") if i.get("role") not in ("presentation", "none") and i.get("aria-hidden") != "true"
     ]

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.14.0
+  version: 1.15.1
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -955,6 +955,12 @@ paths:
                   description: |
                     Text that the start page must contain to count as reachable, for example the name of the shop; empty: none. Case and
                     spaces do not matter. Text that a script adds later is not seen.
+                business:
+                  type: string
+                  maxLength: 120
+                  description: |
+                    What the business is, in one line (Phase 15.3), for example "bakery in Leeds, orders by phone"; empty: none.
+                    The AI guide uses it to say why something matters to customers.
       responses:
         "200":
           description: The website after the change
@@ -1415,6 +1421,99 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/guide:
+    get:
+      tags: [sites]
+      summary: The AI guide of a report (Phase 15.3)
+      description: The newest plan and suggestions, the newest 50 questions, and how many questions are left today (UTC).
+      operationId: getReportGuide
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Guide
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan: { allOf: [{ $ref: "#/components/schemas/GuideRun" }], nullable: true }
+                  suggestions: { allOf: [{ $ref: "#/components/schemas/GuideRun" }], nullable: true }
+                  questions: { type: array, items: { $ref: "#/components/schemas/GuideRun" } }
+                  questions_left_today: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [sites]
+      summary: Ask for a plan or for suggested titles and descriptions
+      description: |
+        Made once per report and business line: asking again returns the same run (`200`), a failed one is made again (`202`).
+        Making or remaking one counts against `SITE_GUIDE_RUNS_PER_DAY` per user and UTC day (`429 guide_limit`).
+        `409 report_not_ended` while the report runs; `409 nothing_to_guide` without findings, or without pages whose title or
+        description needs work.
+      operationId: askReportGuide
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties: { kind: { type: string, enum: [plan, suggestions] } }
+      responses:
+        "200":
+          description: Already asked for
+          content: { application/json: { schema: { $ref: "#/components/schemas/GuideRun" } } }
+        "202":
+          description: Queued
+          content: { application/json: { schema: { $ref: "#/components/schemas/GuideRun" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/reports/{report_id}/questions:
+    post:
+      tags: [sites]
+      summary: Ask the AI guide a question about a report
+      description: |
+        Answered only from the report's findings and numbers. One open question per report (`409 question_open`); at most
+        `SITE_GUIDE_QUESTIONS_PER_DAY` per user and UTC day (`429 question_limit`).
+      operationId: askReportQuestion
+      security: [{ bearerAuth: [] }, { cookieAuth: [] }]
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/CSRFToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties: { question: { type: string, minLength: 1, maxLength: 300 } }
+      responses:
+        "202":
+          description: Queued
+          content: { application/json: { schema: { $ref: "#/components/schemas/GuideRun" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/documents:
@@ -2210,6 +2309,36 @@ components:
         visits_limited_at: { type: string, format: date-time, nullable: true, description: "When a visit was last left out because of the daily limit (`SITE_VISITS_PER_DAY`)." }
         expected_text: { type: string, nullable: true, description: Text that regular checks look for. }
         monitoring: { $ref: "#/components/schemas/SiteMonitoring" }
+        business: { type: string, nullable: true, description: "What the business is, in the owner's words (Phase 15.3)." }
+    GuideRun:
+      type: object
+      description: |
+        A piece of AI guidance on a report (Phase 15.3), made by the local AI model when the owner asks. The model chooses,
+        orders and explains; repair steps, severities, counts and pages are StreamScale's. All text from the model is plain text.
+      properties:
+        run_id: { type: string, format: uuid }
+        kind: { type: string, enum: [plan, suggestions, answer] }
+        question: { type: string, nullable: true, description: The owner's question (answers only). }
+        status: { type: string, enum: [queued, running, succeeded, failed] }
+        attempts: { type: integer }
+        output:
+          type: object
+          nullable: true
+          description: |
+            Once succeeded. `plan`: `{steps: [{check, title, severity, count, examples, how, why}], findings_total, business}`;
+            `how` is StreamScale's, `why` the model's. `suggestions`: `{pages: [{page, problems, current_title,
+            current_description, title, description, check_words}]}`; `check_words` are names and numbers seen nowhere on the page.
+            `answer`: `{answerable, answer, based_on: [{id, title, kind}]}`; without support in the report the answer is
+            "The report does not say."
+        error:
+          type: object
+          nullable: true
+          properties: { code: { type: string }, message: { type: string } }
+        model: { type: string, nullable: true }
+        business: { type: string, nullable: true, description: The business line when it was asked for. }
+        stale: { type: boolean, description: The business line changed since; asking again makes a new one. }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time, nullable: true }
     SiteMonitoring:
       type: object
       description: Regular checks of a website (Phase 15.2).

@@ -5,7 +5,18 @@ from __future__ import annotations
 from prometheus_client import REGISTRY, CollectorRegistry, Counter, Histogram, generate_latest
 
 NS = "streamscale"
-FEATURES = {"summary", "entities", "classification", "topics", "keywords", "structured", "embeddings"}
+FEATURES = {
+    "summary",
+    "entities",
+    "classification",
+    "topics",
+    "keywords",
+    "structured",
+    "embeddings",
+    "guide_plan",
+    "guide_suggestions",
+    "guide_answer",
+}
 CODES = {
     "embedding_dimension",
     "invalid_model_output",

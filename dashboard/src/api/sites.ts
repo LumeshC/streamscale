@@ -118,6 +118,7 @@ export interface Site {
   monitoring?: Monitoring; // missing from an older API
   expected_text?: string | null; // what regular checks look for on the start page
   visits_limited_at?: string | null; // when the daily limit last left out a visit
+  business?: string | null; // what the business is, in the owner's words (Phase 15.3)
 }
 
 export interface Monitoring {
@@ -191,6 +192,66 @@ export interface SiteChange {
   time_zone?: string;
   tracking?: boolean;
   new_key?: boolean;
+  business?: string;
+}
+
+// ---- Phase 15.3: the AI guide of a report ----
+
+export type GuideKind = "plan" | "suggestions" | "answer";
+export type GuideStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface PlanStep {
+  check: string;
+  title: string;
+  severity: Severity;
+  count: number;
+  examples: string[];
+  how: string; // StreamScale's repair steps
+  why: string; // written by the AI
+}
+
+export interface PlanOutput {
+  steps: PlanStep[];
+  findings_total: number;
+  business: boolean;
+}
+
+export interface Suggestion {
+  page: string;
+  problems: string[];
+  current_title: string | null;
+  current_description: string | null;
+  title: string;
+  description: string;
+  check_words: string[]; // names and numbers that were seen nowhere on the page
+}
+
+export interface AnswerOutput {
+  answerable: boolean;
+  answer: string;
+  based_on: { id: string; title: string; kind: "finding" | "fact" }[];
+}
+
+export interface GuideRun<O = unknown> {
+  run_id: string;
+  kind: GuideKind;
+  question: string | null;
+  status: GuideStatus;
+  attempts: number;
+  output: O | null;
+  error: { code: string; message: string } | null;
+  model: string | null;
+  business: string | null;
+  stale: boolean; // the business line changed since
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface Guide {
+  plan: GuideRun<PlanOutput> | null;
+  suggestions: GuideRun<{ pages: Suggestion[] }> | null;
+  questions: GuideRun<AnswerOutput>[];
+  questions_left_today: number;
 }
 
 export interface Installation {
@@ -310,4 +371,9 @@ export const sitesApi = {
     request<Paged<Finding>>(`/v1/reports/${id}/findings`, { query, signal }),
   compare: (id: string, signal?: AbortSignal) => request<Comparison>(`/v1/reports/${id}/compare`, { signal }),
   exportHref: (id: string, query: string) => apiHref(`/v1/reports/${id}/download?${query}`),
+  guide: (id: string, signal?: AbortSignal) => request<Guide>(`/v1/reports/${id}/guide`, { signal }),
+  askGuide: (id: string, kind: "plan" | "suggestions") =>
+    request<GuideRun>(`/v1/reports/${id}/guide`, { method: "POST", body: { kind } }),
+  ask: (id: string, question: string) =>
+    request<GuideRun<AnswerOutput>>(`/v1/reports/${id}/questions`, { method: "POST", body: { question } }),
 };

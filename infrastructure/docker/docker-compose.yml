@@ -260,6 +260,8 @@ services:
       SITE_REPORT_MAX_PAGES: ${SITE_REPORT_MAX_PAGES:-500}
       SITE_REPORT_MEASURED_PAGES: ${SITE_REPORT_MEASURED_PAGES:-3}
       SITE_REPORT_TIMEOUT_S: ${SITE_REPORT_TIMEOUT_S:-3600}
+      SITE_GUIDE_QUESTIONS_PER_DAY: ${SITE_GUIDE_QUESTIONS_PER_DAY:-30} # Phase 15.3: per user; 0 = no questions
+      SITE_GUIDE_RUNS_PER_DAY: ${SITE_GUIDE_RUNS_PER_DAY:-20} # plans and suggestions per user; 0 = none
       # Phase 15.2: regular checks of websites, through the proxy's entrance for visits. The reference addresses
       # are asked only if a website does not answer, to tell its outage from a lost connection of this computer.
       EGRESS_VISIT_PROXY_URL: http://egress-proxy:3129

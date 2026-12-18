@@ -100,6 +100,8 @@ spec:
             - {name: SITE_REPORT_PAGES, value: {{ .Values.config.extraction.reportPages | quote }}}
             - {name: SITE_REPORT_MAX_PAGES, value: {{ .Values.config.extraction.reportMaxPages | quote }}}
             - {name: SITE_REPORT_MEASURED_PAGES, value: {{ .Values.config.extraction.reportMeasuredPages | quote }}}
+            - {name: SITE_GUIDE_QUESTIONS_PER_DAY, value: {{ .Values.config.extraction.guideQuestionsPerDay | quote }}}
+            - {name: SITE_GUIDE_RUNS_PER_DAY, value: {{ .Values.config.extraction.guideRunsPerDay | quote }}}
             - {name: EGRESS_VISIT_PROXY_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "egress-proxy") }}:3129"}
             - {name: SITE_CHECK_INTERVAL_S, value: {{ .Values.config.extraction.checkIntervalSeconds | quote }}}
             - {name: SITE_CHECK_REFERENCE_URLS, value: {{ join "," .Values.config.extraction.checkReferenceUrls | quote }}}

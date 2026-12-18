@@ -37,6 +37,10 @@ type facts struct {
 	Customer *customerFacts          `json:"customer,omitempty"`
 	Share    *shareFacts             `json:"share,omitempty"`
 	Browser  map[string]*Measurement `json:"browser,omitempty"` // by device; only in rows of kind browser
+
+	// Phase 15.3: the first main heading and the first words of the text, e-mail addresses and telephone numbers masked.
+	Heading *string `json:"heading,omitempty"`
+	Lead    *string `json:"lead,omitempty"`
 }
 
 // Severities: a problem hurts visitors now; a warning should be fixed; info is worth knowing.

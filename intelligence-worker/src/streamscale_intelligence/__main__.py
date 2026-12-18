@@ -62,13 +62,22 @@ def main() -> None:
             publish=publish,
         )
         next_sweep = 0.0
+        guide_first = True
         while not stop.is_set():
             try:
                 if n == 0 and time.monotonic() >= next_sweep:
                     for t in db.reclaim_expired():
                         publish(t)
+                    db.reclaim_guide_expired()
                     next_sweep = time.monotonic() + SWEEP_EVERY_S
-                if not runner.run_once():
+                # Turn about, so that guidance an owner waits for does not queue behind a batch of documents.
+                first, second = (
+                    (runner.run_guide_once, runner.run_once)
+                    if guide_first
+                    else (runner.run_once, runner.run_guide_once)
+                )
+                guide_first = not guide_first
+                if not first() and not second():
                     stop.wait(IDLE_SLEEP_S)
                 state["infra_ok"] = True
             except InfraError as exc:
