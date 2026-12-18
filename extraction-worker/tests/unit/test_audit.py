@@ -22,7 +22,7 @@ def facts(html: str, url: str = URL) -> dict[str, object]:
 
 def test_bare_page() -> None:
     f = facts("<html><body><p>text</p></body></html>")
-    assert f["title"] is None and f["description"] is None and f["h1"] == 0
+    assert f["title"] is None and f["description"] is None and f["h1"] == 0 and "heading" not in f
     assert not (f["lang"] or f["viewport"] or f["noindex"]) and f["images"] == 0 and f["insecure_content"] == 0
 
 
@@ -34,7 +34,7 @@ def test_complete_page() -> None:
         '<body><nav><h1>One</h1></nav><h1>Two</h1><img src="a" alt=""><img src="b"><img src="c" role="presentation">'
         "<svg><title>icon</title></svg></body></html>"
     )
-    assert f["title"] == "A title" and f["description"] == "About" and f["h1"] == 2
+    assert f["title"] == "A title" and f["description"] == "About" and f["h1"] == 2 and f["heading"] == "One"
     assert f["lang"] and f["viewport"] and f["meta_csp"] and f["meta_referrer"]
     assert f["images"] == 2 and f["images_without_alt"] == 1
 
@@ -130,3 +130,9 @@ def test_worker_records_what_customers_look_for(site: Site, harness: Harness) ->
     assert a["customer"]["has"] == ["phone"] and a["customer"]["links"] == {"contact": "https://site.example/contact"}
     assert a["customer"]["words_known"] and a["words"] == 60 and "1234567" not in json.dumps(a)
     assert a["share"] == {"title": "Boats", "description": None, "image": True}
+    assert a["lead"].startswith("We have the boats") and len(a["lead"]) <= 300
+
+
+def test_heading_skips_empty_ones_and_hides_numbers() -> None:
+    f = facts("<html><body><h1> </h1><h1>Bakery, Tel: 030 / 123 45 67</h1></body></html>")
+    assert f["heading"] == "Bakery, [telephone]"

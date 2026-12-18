@@ -327,6 +327,8 @@ type Settings struct {
 	CollectorURL string        // public address of the visit collector (Phase 14); empty: none
 	VisitDays    int           // single visits are kept this many days, today included
 	CheckEvery   time.Duration // between two regular checks of a website (Phase 15.2); 0: there are none
+	// QuestionsPerDay a user may ask the AI guide about their reports per UTC day (Phase 15.3); 0: none.
+	QuestionsPerDay int
 }
 
 // Fixed limits per user and website.

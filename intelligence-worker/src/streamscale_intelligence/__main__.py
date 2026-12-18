@@ -67,8 +67,9 @@ def main() -> None:
                 if n == 0 and time.monotonic() >= next_sweep:
                     for t in db.reclaim_expired():
                         publish(t)
+                    db.reclaim_guide_expired()
                     next_sweep = time.monotonic() + SWEEP_EVERY_S
-                if not runner.run_once():
+                if not runner.run_once() and not runner.run_guide_once():
                     stop.wait(IDLE_SLEEP_S)
                 state["infra_ok"] = True
             except InfraError as exc:

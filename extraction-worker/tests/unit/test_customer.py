@@ -157,3 +157,13 @@ def test_visible_text_is_complete_and_bounded() -> None:
     assert visible_text(doc).split() == ["a", "b", "c", "d", "e"]
     deep = lxml.html.document_fromstring("<body>" + "<div>x" * 50_000)
     assert len(visible_text(deep)) <= 200_000
+
+
+def test_lead_has_no_addresses_or_numbers_and_ends_at_a_word() -> None:
+    from streamscale_extraction.connectors.customer import LEAD_CHARS, lead
+
+    s = lead("Fresh  bread\nevery day. Call +44 20 7946 0958 or write to boss@shop.example. " + "Sourdough rye " * 40)
+    assert s is not None and s.startswith("Fresh bread every day. Call [telephone] or write to [e-mail].")
+    assert "7946" not in s and "boss" not in s
+    assert len(s) <= LEAD_CHARS and s.endswith(("Sourdough", "rye"))
+    assert lead("   ") is None

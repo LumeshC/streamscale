@@ -1,6 +1,6 @@
 # Phase 15 — A website's guide: specification
 
-Status: **plan approved 2026-12-17; 15.1 done ([result](../phase-15.md)), 15.2 done, 15.3 not started**
+Status: **plan approved 2026-12-17; 15.1 done ([result](../phase-15.md)), 15.2 done, 15.3 done 2026-12-18**
 Implementer: Claude Code, milestone by milestone (15.1 → 15.3), each reviewed before the next.
 Needs: the reports of [Phase 13](phase-13-spec.md).
 
@@ -90,6 +90,34 @@ content is visible on a phone (20 % and 500 ms), new and resolved findings. The 
 A short list of what to do first, why it matters to customers and how, each linked to its finding; suggestions for titles and descriptions;
 questions about the own website, answered from its report.
 
+| # | Question | Decision (2026-12-18) | Consequence |
+|---|---|---|---|
+| C1 | What may answers to the owner's questions use? | **The report only**: its findings and numbers | Every answer names the findings or facts it rests on; otherwise it says "the report does not say". Page text is not given to the model. |
+| C2 | How free are suggested titles and descriptions? | **Free wording** | Only the length is enforced (title 10 to 60, description 70 to 160 characters). Names and numbers that are on none of the facts StreamScale has of the page are marked "check this"; the owner decides. |
+| C3 | Language | **English** | Like the dashboard. |
+| C4 | Business | **An optional line per website** ("bakery in Leeds, orders by phone"), at most 120 characters | Stored with the website, deleted with it. Without it the advice is general. |
+
+**Three kinds of guidance, each made on request (A4), for one ended report:**
+
+| Kind | The model | StreamScale |
+|---|---|---|
+| `plan` — what to do first | chooses up to 5 findings, orders them, and writes for each why it matters to customers (one or two sentences) | gives the findings; writes the repair steps (`how`), severities, counts and example pages; rejects a choice that names an unknown finding, puts a warning before a problem, or uses a number that is not in the report |
+| `suggestions` — titles and descriptions | writes a title and a description for up to 5 pages whose title or description is missing, too long or used twice | picks the pages, checks the lengths, marks words to check |
+| `answer` — a question of the owner (at most 300 characters) | answers from the report's facts, naming them, or says it cannot | rejects an answer that names nothing, names something unknown or uses a number that is not in the report |
+
+- **Queue:** the API stores a run in `site_guide_runs` with everything the model may see (`input`): website name, business line,
+  the report's findings by check with counts and up to 3 example addresses, its summary numbers (pages, speed, customers, sharing), and for
+  suggestions the pages' title, description, main heading and first 300 characters of text (recorded by the worker from 15.3 on).
+  The intelligence worker claims runs like its `ai_runs` (lease, retries, daily token limit, rate limit, usage per day).
+- **One plan and one set of suggestions per report and business line;** asking again returns it, a failed one is made again.
+  Questions: one at a time per report, at most 30 per user per UTC day (`SITE_GUIDE_QUESTIONS_PER_DAY`).
+- **Validation:** every reply is checked against a schema and the rules above; one repair request, then the run fails with
+  `invalid_model_output`. Nothing unchecked is stored. Website text is untrusted: it is wrapped in tags and the dashboard shows all model
+  text as plain text.
+- **Kept and deleted** with the report (and the website, the account).
+- **Without the AI service** runs stay queued; the dashboard says the AI service is not answering after a minute. Reports are unaffected.
+- **Not:** advice nobody asked for, page text in prompts for questions, other languages, changes to the website.
+
 ## 2. Tests that must pass
 
 - 15.1: a fixture website with every new fault, one without any; a page that cannot be measured does not fail the report;
@@ -98,7 +126,10 @@ questions about the own website, answered from its report.
 - 15.2: a website that goes down and comes back gives one outage with the right times; one failure alone gives none; a refusal, a gap or
   StreamScale's own lost connection is never an outage; two API processes check once; nobody sees or switches another user's checks; a check
   cannot reach private addresses, also after a redirect; the weekly report is made once per week, also after a restart, and names what got better and worse.
-- 15.3: specified in detail when it starts.
+- 15.3: a plan names only findings of its report, problems first, with StreamScale's repair steps; an invented finding or number is
+  rejected; suggestions keep the lengths and mark words to check; a question gets an answer naming its facts or "the report does not say";
+  nobody sees or asks about another user's report; the question limit; runs survive a worker restart; deleting the report deletes its guidance;
+  model text is shown as text.
 
 ## 3. Not in Phase 15
 

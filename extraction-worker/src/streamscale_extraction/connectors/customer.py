@@ -104,6 +104,23 @@ _HIDDEN = {"script", "style", "noscript", "template", "svg"}
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯]")
 
 
+LEAD_CHARS = 300
+
+
+def mask(text: str) -> str:
+    """Text without e-mail addresses and telephone numbers: a report keeps only whether they are there."""
+    return _PHONE.sub("[telephone]", _EMAIL.sub("[e-mail]", text))
+
+
+def lead(text: str) -> str | None:
+    """The first words of a page's text (Phase 15.3: material for suggested titles and descriptions)."""
+    s = mask(" ".join(text.split()))
+    if len(s) > LEAD_CHARS:
+        cut = s.rfind(" ", 0, LEAD_CHARS)
+        s = s[: cut if cut > LEAD_CHARS // 2 else LEAD_CHARS]
+    return s or None
+
+
 def word_count(text: str) -> int:
     """Words of a text; in Chinese, Japanese and Korean two characters count as one."""
     rest, signs = _CJK.subn(" ", text)

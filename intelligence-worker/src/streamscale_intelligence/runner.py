@@ -14,8 +14,9 @@ from typing import Protocol
 from opentelemetry import trace
 
 from . import metrics, tracing
-from .db import ClaimedRun, SourceText, Terminal
+from .db import ClaimedRun, GuideRun, SourceText, Terminal
 from .errors import AIError, InfraError, LeaseLost, Usage
+from .features import guide as guide_feature
 from .providers.base import Chunk, Document, FeatureResult, Toolkit
 
 log = logging.getLogger("intelligence-worker")
@@ -36,6 +37,13 @@ class RunStore(Protocol):
     ) -> Terminal | None: ...
     def skip(self, run: ClaimedRun, worker_id: str, reason: str) -> None: ...
     def save_chunks(self, run: ClaimedRun, worker_id: str, chunks: list[Chunk]) -> None: ...
+    def claim_guide(self, worker_id: str, lease_s: int, provider: str, model: str, version: str) -> GuideRun | None: ...
+    def succeed_guide(
+        self, run: GuideRun, worker_id: str, output: dict[str, object], usage: Usage, duration_ms: int
+    ) -> None: ...
+    def fail_guide(
+        self, run: GuideRun, worker_id: str, err: AIError, retry_at: datetime | None, duration_ms: int
+    ) -> None: ...
 
 
 class RateLimiter:
@@ -122,6 +130,88 @@ class Runner:
                 self._execute(run, started)
         except LeaseLost:
             log.warning("run lease lost; outcome dropped", extra={"run_id": run.run_id, "feature": run.feature})
+        return True
+
+    def run_guide_once(self) -> bool:
+        """Claim and make one piece of guidance on a website report (Phase 15.3). False when none was due."""
+        if self.kit.guide is None:
+            return False
+        run = self.store.claim_guide(
+            self.worker_id, self.lease_s, self.kit.provider, self.kit.text_model, guide_feature.VERSION
+        )
+        if run is None:
+            return False
+        started = time.monotonic()
+        feature = f"guide_{run.kind}"
+        parent = tracing.extract_headers({"traceparent": run.trace_parent} if run.trace_parent else None)
+        mx = metrics.active()
+        try:
+            with tracing.tracer().start_as_current_span(
+                f"ai {feature}", context=parent, attributes={"report_id": run.report_id, "ai.attempt": run.attempts}
+            ):
+                try:
+                    if self.limit > 0 and self.store.tokens_today() >= self.limit:
+                        raise AIError(
+                            "usage_limit", f"the daily AI token limit ({self.limit}) is reached; ask again tomorrow"
+                        )
+                    self.limiter.acquire()
+                    result = self.kit.guide.run(run.kind, run.input, run.question)
+                except AIError as err:
+                    tracing.error(trace.get_current_span(), err.code)
+                    retry_at = None
+                    if err.retryable and run.attempts < run.max_attempts:
+                        retry_at = self.now() + backoff(run.attempts, self.retry_base_s)
+                    self.store.fail_guide(run, self.worker_id, err, retry_at, self._ms(started))
+                    if mx is not None:
+                        mx.failed(feature, err.code, retry_at is not None, time.monotonic() - started)
+                    log.warning(
+                        "guide run failed" if retry_at is None else "guide run will retry",
+                        extra={
+                            "run_id": run.run_id,
+                            "report_id": run.report_id,
+                            "kind": run.kind,
+                            "code": err.code,
+                            "attempt": run.attempts,
+                            "duration_ms": self._ms(started),
+                        },
+                    )
+                    return True
+                except InfraError:
+                    raise
+                except Exception as exc:  # a bug must fail the run, not the worker
+                    log.exception("guide crashed", extra={"run_id": run.run_id, "kind": run.kind})
+                    self.store.fail_guide(
+                        run,
+                        self.worker_id,
+                        AIError("internal", f"internal error ({type(exc).__name__})"),
+                        None,
+                        self._ms(started),
+                    )
+                    return True
+                self.store.succeed_guide(run, self.worker_id, result.output, result.usage, self._ms(started))
+                if mx is not None:
+                    mx.succeeded(
+                        feature,
+                        run.model,
+                        time.monotonic() - started,
+                        result.usage.input_tokens,
+                        result.usage.output_tokens,
+                    )
+                log.info(
+                    "guide run succeeded",
+                    extra={
+                        "run_id": run.run_id,
+                        "report_id": run.report_id,
+                        "kind": run.kind,
+                        "model": run.model,
+                        "calls": result.usage.calls,
+                        "input_tokens": result.usage.input_tokens,
+                        "output_tokens": result.usage.output_tokens,
+                        "duration_ms": self._ms(started),
+                    },
+                )
+        except LeaseLost:
+            log.warning("guide lease lost; outcome dropped", extra={"run_id": run.run_id, "kind": run.kind})
         return True
 
     def _ms(self, started: float) -> int:

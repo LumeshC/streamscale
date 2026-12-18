@@ -15,6 +15,7 @@ import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { ExternalLink } from "../components/extraction/ResultView";
 import { Expander } from "../components/sites/Expander";
+import { Guide } from "../components/sites/Guide";
 import { errorText, findingText, linkedFrom, SEVERITY } from "../components/sites/findings";
 import { Appearance, Customers, LoadTime } from "../components/sites/Insights";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
@@ -81,7 +82,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
         ) : null}
       </div>
       {report ? (
-        <ReportView key={report.report_id} report={report} onCancelled={state.reload} />
+        <ReportView key={report.report_id} report={report} site={site} onCancelled={state.reload} />
       ) : (
         <div className="span-12">
           <Card title="No report yet" id="site-empty">
@@ -206,7 +207,7 @@ function SiteCard({
   );
 }
 
-function ReportView({ report, onCancelled }: { report: Report; onCancelled: () => void }) {
+function ReportView({ report, site, onCancelled }: { report: Report; site: Site; onCancelled: () => void }) {
   if (report.status === "running") {
     return (
       <div className="span-12">
@@ -219,6 +220,11 @@ function ReportView({ report, onCancelled }: { report: Report; onCancelled: () =
       <div className="span-12">
         <Overview report={report} />
       </div>
+      {report.summary ? (
+        <div className="span-12">
+          <Guide report={report} site={site} onSiteChanged={onCancelled} />
+        </div>
+      ) : null}
       {report.summary?.speed?.length ? (
         <div className="span-12">
           <LoadTime pages={report.summary.speed} />

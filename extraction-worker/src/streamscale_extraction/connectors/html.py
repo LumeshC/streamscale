@@ -181,6 +181,8 @@ class HtmlConnector:
         out.text = visible or None
         if ctx.audit:
             meta["audit"]["words"] = customer.word_count(visible)
+            if lead := customer.lead(visible):
+                meta["audit"]["lead"] = lead
 
         detected = profiles.detect(jsonld, og.get("type"), {str(m.get("@type")) for m in md})
         meta["detected_profile"] = detected

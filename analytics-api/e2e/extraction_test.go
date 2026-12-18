@@ -457,7 +457,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	routes = append(routes, aiH.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: extraction.NoLimit{},
 		Policy: netguard.DefaultPolicy(), Settings: sites.Settings{DefaultPages: 100, MaxPages: 500, Timeout: time.Hour,
-			CollectorURL: "http://collector.test:8084", VisitDays: 7, CheckEvery: checkEvery}}).Routes()...)
+			CollectorURL: "http://collector.test:8084", VisitDays: 7, CheckEvery: checkEvery,
+			QuestionsPerDay: 3}}).Routes()...)
 	a := handler.New(handler.Options{Repo: repo.NewPostgres(ro), MethodRoutes: routes, Protect: authSvc.RequireOperator,
 		SkipTimeout: extraction.IsArtifactRequest, Log: log})
 	srv := httptest.NewServer(a.Router(log, 5*time.Second))
@@ -980,6 +981,7 @@ print(os.getuid(), caps["CapEff"].strip(), caps["CapBnd"].strip(), nosandbox, di
 	phase133Subtests(t, ctx, e)
 	phase151Subtests(t, ctx, e)
 	phase152Subtests(t, ctx, e)
+	phase153Subtests(t, ctx, e)
 	gapsSubtests(t, ctx, e)
 	phase141Subtests(t, ctx, e)
 	phase142Subtests(t, ctx, e)

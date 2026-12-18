@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .config import Config
 from .features.embeddings import EmbeddingFeature, HashingEmbeddingModel
+from .features.guide import Guide, HeuristicGuide
 from .features.keywords import StatisticalKeywords
 from .features.model_features import ModelFeatures
 from .features.structured import ModelStructured
@@ -26,6 +27,7 @@ def build_toolkit(cfg: Config) -> Toolkit:
             HeuristicStructured(),
             EmbeddingFeature(emb, cfg.embed_dim),
             emb.model,
+            HeuristicGuide(),
         )
     if cfg.provider == "ollama":
         # Context window: the input budget plus room for the instructions and the reply.
@@ -44,5 +46,6 @@ def build_toolkit(cfg: Config) -> Toolkit:
             st,
             EmbeddingFeature(emb_model, cfg.embed_dim),
             cfg.embed_model,
+            Guide(model, cfg.max_output_tokens),
         )
     raise ValueError(f"unknown AI provider {cfg.provider!r}")

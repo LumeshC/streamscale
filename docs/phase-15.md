@@ -1,7 +1,7 @@
 # Phase 15: a website's guide
 
-Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). **15.1 and 15.2 are done**
-(below); 15.3 (AI guide) follows. For website owners: [reports](guides/website-reports.md), [reliability](guides/website-reliability.md).
+Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). **15.1, 15.2 and 15.3 are done**
+(below). For website owners: [reports](guides/website-reports.md), [reliability](guides/website-reliability.md).
 
 ## More information about the website (15.1)
 
@@ -186,6 +186,72 @@ books.toscrape.com, an unknown host, certificates of badssl.com) gave the right 
 - Outages are shown in the dashboard only (decision A3); nobody is called.
 - With one process, 64 checks at a time and the longest possible check (two attempts of 20 s and 20 s between them, while the reference addresses answer at once),
   about 320 websites that are all down fit into 5 minutes. This is calculated, not measured.
+
+## AI guide (15.3)
+
+On an ended report the owner can ask for three things, each only when asked (decision A4). The free local model of
+Phase 9 (Ollama, `llama3.2:3b` by default) writes; StreamScale decides what may be said.
+
+| | The model | StreamScale |
+|---|---|---|
+| **What to do first** | chooses up to 5 findings, orders them, writes why each matters to customers | the findings, their repair steps (`how`, one text per check, written for this phase), severities, counts and example pages |
+| **Titles and descriptions** | a title (10 to 60 characters) and a description (70 to 160) for up to 5 pages whose title or description is missing, too long or used twice | picks the pages; marks names and numbers it saw nowhere on the page ("check before using") |
+| **Questions** (at most 300 characters) | answers from the report and names the findings or facts it used | refuses an answer that names nothing, something unknown, or a number that is not in the report: then "The report does not say." |
+
+Decisions of 2026-12-18 (C1 to C4): questions are answered from the report only; suggestions may be worded freely (only lengths are enforced, unknown
+words are marked); English; an optional one-line description of the business per website (`business`, at most 120 characters), which the plan and the
+suggestions use to say why something matters to its customers.
+
+### Checks of every reply
+
+- A schema, then the rules above. A reply that breaks one gets **one** repair request that names the problem; a second failure ends the run as
+  `invalid_model_output`. Nothing unchecked is stored.
+- A plan names only findings of its report, each once, problems first. Its texts may use only numbers that are in the report, also converted to
+  seconds, kilobytes or megabytes and rounded.
+- The repair steps are never shown to the model, so it cannot change them.
+- Text of the website (titles, headings, the first words of a page) is untrusted. It goes to the model inside `<report>` tags with the
+  instruction to ignore instructions in it; the question goes inside `<question>` tags. The dashboard shows all model text as plain text.
+- Telephone numbers and e-mail addresses are masked in what the worker now records of a page (its first heading and first 300 characters),
+  as in 15.1.
+
+### How it works
+
+- `POST /v1/reports/{id}/guide` (`plan` or `suggestions`) and `POST /v1/reports/{id}/questions`; `GET /v1/reports/{id}/guide` shows the newest of each
+  ([OpenAPI](../analytics-api/api/openapi.yaml) 1.15.0). Only the report's owner, only ended reports.
+- The API stores the run in `site_guide_runs` (migration 0021) together with everything the model may see. The intelligence worker claims runs
+  like its other AI runs: lease, up to 3 attempts with back-off, the daily token limit (`AI_DAILY_TOKEN_LIMIT`), the shared rate limit and
+  `ai_usage`. A worker that stops is replaced by the sweeper (every 30 s).
+- One plan and one set of suggestions per report and input: asking again returns it, a failed one is made again. A new business line makes them
+  "stale" and the next request makes new ones.
+- One open question per report; `SITE_GUIDE_QUESTIONS_PER_DAY` (30) per user and UTC day.
+- Deleted with the report, the website and the account.
+- Without the AI service, runs wait; after a minute the dashboard says that the AI service is not answering. Reports are not affected.
+- Metrics: `streamscale_ai_runs_total{feature="guide_plan"|"guide_suggestions"|"guide_answer"}` and the other AI metrics.
+
+### Upgrading to 15.3
+
+Stream processor first (migration 0021, additive), then the extraction worker (records heading and first words), the intelligence worker, the API
+and the dashboard. Reports made before keep working; their suggestions have only the title and description to go by.
+
+### Tests of 15.3
+
+| Where | What |
+|---|---|
+| API unit | every check has repair steps; findings summed up by severity and count; the input hash follows the business line; facts keep only what was measured; business line and question checked |
+| Intelligence worker unit (`test_guide.py`) | invented finding, wrong order, invented number, too short, repeated finding rejected with one repair request; numbers in seconds allowed; suggestion lengths and unique titles; words to check; answers name facts or say the report does not tell; the fake provider passes its own checks; the runner retries an absent model and fails a bad reply |
+| Extraction worker unit | first heading and first words recorded, telephone numbers and e-mail addresses masked |
+| e2e `phase 15.3` | plan of `faults.test`: problems first, StreamScale's repair steps, the same plan again without a new run, a new one after the business changed; suggestions keep their lengths; questions answered or not, the daily limit; another user sees nothing; a run whose worker stopped is made again; deleting the website deletes the guidance |
+| Dashboard | made only on request; AI text as text (an `<img onerror>` stays text); stale and failed runs; the AI service not answering; words to check; questions and the daily limit; the business line; hidden by an older API |
+
+Run on 2026-12-18 in the test VM: Go unit tests, lint, staticcheck, chart check, extraction worker unit (331), intelligence worker unit (105),
+dashboard (135) and its build, the egress proxy tests, and the complete extraction end-to-end suite (612.9 s, 57 subtests) pass. Not live yet.
+
+### Known limits of 15.3
+
+- The end-to-end tests use the fake provider. How well `llama3.2:3b` chooses and explains was not measured; a small model's reply is more often
+  refused by the checks and then fails after one repair. A larger local model (`AI_TEXT_MODEL`) can be set.
+- The checks catch invented findings and numbers, not every wrong statement in words.
+- A question cannot be about the page text, by decision C1.
 
 ## Gaps closed on 2026-12-17
 

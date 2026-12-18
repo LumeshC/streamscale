@@ -44,6 +44,7 @@ type Site struct {
 	LastVisit *time.Time
 	Limited   *time.Time // when a visit was last left out because of the daily limit
 	Expected  *string    // what the start page must contain (Phase 15.2)
+	Business  *string    // what the business is, in the owner's words (Phase 15.3)
 	Key       string
 
 	Monitor MonitorState // Phase 15.2
@@ -134,7 +135,7 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
 // Sites returns the owner's websites by name, or only the one with the given ID.
 func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.site_id::text, s.url, s.host, s.name, s.created_at,
-			s.tracking, s.time_zone, s.last_visit_at, s.visits_limited_at, s.expected_text, s.tracking_key, `+monitorCols+`,
+			s.tracking, s.time_zone, s.last_visit_at, s.visits_limited_at, s.expected_text, s.business, s.tracking_key, `+monitorCols+`,
 			(SELECT r.report_id::text FROM site_reports r WHERE r.site_id = s.site_id ORDER BY r.created_at DESC LIMIT 1)
 		FROM sites s LEFT JOIN site_monitors m USING (site_id) WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
 		ORDER BY lower(s.name), s.site_id`, owner, id)
@@ -146,7 +147,7 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 		var s Site
 		var rep *string
 		err := r.Scan(append(append([]any{&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone,
-			&s.LastVisit, &s.Limited, &s.Expected, &s.Key}, s.Monitor.fields()...), &rep)...)
+			&s.LastVisit, &s.Limited, &s.Expected, &s.Business, &s.Key}, s.Monitor.fields()...), &rep)...)
 		if err == nil && rep != nil {
 			ids = append(ids, *rep)
 		}
@@ -177,6 +178,7 @@ type SiteChange struct {
 	NewKey   bool
 	Monitor  *bool   // regular checks (Phase 15.2)
 	Expected *string // text of the start page; empty: none
+	Business *string // Phase 15.3; empty: none
 }
 
 // ChangeSite changes the settings of a website. After NewKey, visits with the old key no longer count.
@@ -193,8 +195,9 @@ func (p *Postgres) ChangeSite(ctx context.Context, owner, id string, c SiteChang
 		}
 		if _, err := tx.Exec(ctx, `UPDATE sites SET name = COALESCE($2, name), time_zone = COALESCE($3, time_zone),
 				tracking = COALESCE($4, tracking),
-				tracking_key = CASE WHEN $5 THEN replace(gen_random_uuid()::text, '-', '') ELSE tracking_key END
-			WHERE site_id = $1`, id, c.Name, c.TimeZone, c.Tracking, c.NewKey); err != nil {
+				tracking_key = CASE WHEN $5 THEN replace(gen_random_uuid()::text, '-', '') ELSE tracking_key END,
+				business = CASE WHEN $6::text IS NULL THEN business ELSE NULLIF($6, '') END
+			WHERE site_id = $1`, id, c.Name, c.TimeZone, c.Tracking, c.NewKey, c.Business); err != nil {
 			return err
 		}
 		if c.Monitor != nil {

@@ -566,6 +566,15 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .field label, .field > span { color: var(--ink-2); font-weight: 500; }
 .field.inline { flex: 0 1 auto; }
 .expected-text { margin-bottom: 16px; }
+.guide-business { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-bottom: 8px; }
+.guide-business .field { flex: 1 1 320px; }
+.guide-business .hint { flex-basis: 100%; margin-left: 0; }
+.guide-part { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; }
+.guide-part h3 { font-size: 14px; margin: 0 0 10px; }
+.guide-steps, .guide-suggestions, .guide-answers { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 14px; }
+.guide-suggestions, .guide-answers { list-style: none; padding-left: 0; }
+.guide-steps p, .guide-suggestions p, .guide-answers p { margin: 4px 0; overflow-wrap: anywhere; }
+.guide-label { display: inline-block; min-width: 150px; color: var(--ink-3); font-size: 12px; font-weight: 600; }
 .field input, .field textarea, .search-form input {
   border: 1px solid var(--border);
   background: var(--surface-raised);

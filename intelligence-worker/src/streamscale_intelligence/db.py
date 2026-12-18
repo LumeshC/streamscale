@@ -92,6 +92,41 @@ class Terminal:
     error_message: str | None
 
 
+@dataclass(frozen=True)
+class GuideRun:
+    """A claimed site_guide_runs row (Phase 15.3): guidance on a website report."""
+
+    run_id: str
+    report_id: str
+    owner: str
+    kind: str
+    question: str | None
+    input: dict[str, Any]
+    attempts: int
+    max_attempts: int
+    provider: str
+    model: str
+    trace_parent: str | None = None
+
+
+_GUIDE_CLAIM = """UPDATE site_guide_runs SET status = 'running', attempts = attempts + 1, lease_owner = %s,
+                   lease_expires_at = now() + make_interval(secs => %s), provider = %s, model = %s,
+                   prompt_version = %s, updated_at = now()
+             WHERE run_id = (SELECT run_id FROM site_guide_runs
+                              WHERE status = 'queued' AND next_attempt_at <= now()
+                              ORDER BY next_attempt_at, created_at
+                              LIMIT 1 FOR UPDATE SKIP LOCKED)
+         RETURNING run_id::text, report_id::text, owner, kind, question, input, attempts, max_attempts, provider, model,
+                   trace_parent"""
+
+_GUIDE_FINISH = sql.SQL(
+    """UPDATE site_guide_runs SET {sets}, lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),
+              model_calls = model_calls + %s, input_tokens = input_tokens + %s,
+              output_tokens = output_tokens + %s, duration_ms = %s
+        WHERE run_id = %s AND status = 'running' AND lease_owner = %s AND attempts = %s
+    RETURNING run_id"""
+)
+
 _ENQUEUE_SQL = """INSERT INTO ai_runs (run_id, job_id, source_id, owner, feature, config_hash, content_hash,
                                     max_attempts, provider, model, prompt_version, options, trace_parent)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -300,6 +335,92 @@ class DB:
 
         return self._one(q)
 
+    # ---- website guide (Phase 15.3) ----
+
+    def claim_guide(self, worker_id: str, lease_s: int, provider: str, model: str, version: str) -> GuideRun | None:
+        def q(cur: psycopg.Cursor[dict[str, Any]]) -> GuideRun | None:
+            cur.execute(_GUIDE_CLAIM, (worker_id, lease_s, provider, model, version))
+            row = cur.fetchone()
+            return GuideRun(**row) if row else None
+
+        return self._one(q)
+
+    def reclaim_guide_expired(self) -> int:
+        """Guide runs whose lease expired: queued again, or failed after the last attempt."""
+
+        def q(cur: psycopg.Cursor[dict[str, Any]]) -> int:
+            cur.execute(
+                """UPDATE site_guide_runs
+                      SET status = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
+                          completed_at = CASE WHEN attempts < max_attempts THEN NULL ELSE now() END,
+                          lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = now(), updated_at = now(),
+                          error_code = 'worker_lost', error_class = 'transient',
+                          error_message = 'the worker processing this run stopped responding'
+                    WHERE status = 'running' AND lease_expires_at < now()"""
+            )
+            return cur.rowcount
+
+        return self._one(q)
+
+    def _finish_guide(
+        self, run: GuideRun, worker_id: str, sets: str, params: tuple[Any, ...], usage: Usage, duration_ms: int
+    ) -> None:
+        def q(cur: psycopg.Cursor[dict[str, Any]]) -> None:
+            cur.execute(
+                _GUIDE_FINISH.format(sets=sql.SQL(sets)),
+                (
+                    *params,
+                    usage.calls,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    duration_ms,
+                    run.run_id,
+                    worker_id,
+                    run.attempts,
+                ),
+            )
+            if cur.fetchone() is None:
+                raise LeaseLost(run.run_id)
+            self._usage(cur, run.provider, run.model, usage)
+
+        self._one(q)
+
+    def succeed_guide(
+        self, run: GuideRun, worker_id: str, output: dict[str, Any], usage: Usage, duration_ms: int
+    ) -> None:
+        self._finish_guide(
+            run,
+            worker_id,
+            "status = 'succeeded', output = %s, completed_at = now(), error_code = NULL, error_class = NULL, "
+            "error_message = NULL",
+            (Jsonb(output),),
+            usage,
+            duration_ms,
+        )
+
+    def fail_guide(
+        self, run: GuideRun, worker_id: str, err: AIError, retry_at: datetime | None, duration_ms: int
+    ) -> None:
+        if retry_at is not None:
+            sets = "status = 'queued', next_attempt_at = %s, error_code = %s, error_class = %s, error_message = %s"
+            params: tuple[Any, ...] = (retry_at, err.code, err.error_class, err.message[:1024])
+        else:
+            sets = "status = 'failed', completed_at = now(), error_code = %s, error_class = %s, error_message = %s"
+            params = (err.code, err.error_class, err.message[:1024])
+        self._finish_guide(run, worker_id, sets, params, err.usage, duration_ms)
+
+    def _usage(self, cur: psycopg.Cursor[dict[str, Any]], provider: str, model: str, usage: Usage) -> None:
+        if usage.calls:
+            cur.execute(
+                """INSERT INTO ai_usage (day, provider, model, requests, input_tokens, output_tokens)
+                   VALUES ((now() AT TIME ZONE 'UTC')::date, %s, %s, %s, %s, %s)
+                   ON CONFLICT (day, provider, model) DO UPDATE
+                      SET requests = ai_usage.requests + EXCLUDED.requests,
+                          input_tokens = ai_usage.input_tokens + EXCLUDED.input_tokens,
+                          output_tokens = ai_usage.output_tokens + EXCLUDED.output_tokens""",
+                (provider, model, usage.calls, usage.input_tokens, usage.output_tokens),
+            )
+
     def _finish(
         self,
         cur: psycopg.Cursor[dict[str, Any]],
@@ -326,16 +447,7 @@ class DB:
         row = cur.fetchone()
         if row is None:
             raise LeaseLost(run.run_id)
-        if usage.calls:
-            cur.execute(
-                """INSERT INTO ai_usage (day, provider, model, requests, input_tokens, output_tokens)
-                   VALUES ((now() AT TIME ZONE 'UTC')::date, %s, %s, %s, %s, %s)
-                   ON CONFLICT (day, provider, model) DO UPDATE
-                      SET requests = ai_usage.requests + EXCLUDED.requests,
-                          input_tokens = ai_usage.input_tokens + EXCLUDED.input_tokens,
-                          output_tokens = ai_usage.output_tokens + EXCLUDED.output_tokens""",
-                (run.provider, run.model, usage.calls, usage.input_tokens, usage.output_tokens),
-            )
+        self._usage(cur, run.provider, run.model, usage)
         return Terminal(**row) if row["status"] in ("succeeded", "failed") else None
 
     def succeed(

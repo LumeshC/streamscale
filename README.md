@@ -327,6 +327,7 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `SITE_VISITS_RETENTION_DAYS` / `SITE_TOTALS_RETENTION_MONTHS` | `7` / `13`: single visits and daily totals of websites ([docs/phase-14.md](docs/phase-14.md#how-visits-are-stored-142)) |
 | `SITE_VISITS_PER_DAY` | `500000`: visits stored per website and day (UTC), 0 = no limit ([docs/phase-14.md](docs/phase-14.md#how-visits-are-stored-142)) |
 | `SITE_REPORT_MEASURED_PAGES` | `3`: pages per website report whose load time is measured in a browser; 0 = none ([docs/phase-15.md](docs/phase-15.md)) |
+| `SITE_GUIDE_QUESTIONS_PER_DAY` | `30`: questions per user and UTC day to the AI guide of website reports; 0 = none ([docs/phase-15.md](docs/phase-15.md)) |
 | `SITE_CHECK_INTERVAL_S` | `300`: time between two checks of a watched website ([docs/phase-15.md](docs/phase-15.md#reliability-152)) |
 | `API_OPS_ADDR` | `:8092`: Prometheus `/metrics` and health for the API (internal; [docs/phase-11.md](docs/phase-11.md)) |
 | `EXTRACTION_STALE_JOB_S` | `3600`: stuck queued/retrying URLs are re-dispatched ([docs/phase-10.md](docs/phase-10.md#reliability-103)) |

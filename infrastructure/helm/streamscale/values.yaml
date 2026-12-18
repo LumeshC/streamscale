@@ -44,6 +44,7 @@ config:
     reportPages: 100
     reportMaxPages: 500
     reportMeasuredPages: 3 # opened in a browser to measure their load time (Phase 15.1)
+    guideQuestionsPerDay: 30 # questions per user and UTC day to the AI guide (Phase 15.3); 0 = none
     reportTimeoutSeconds: 3600
     # Regular checks of watched websites (Phase 15.2). The reference addresses are asked only if a website does not
     # answer, to tell its outage from a lost connection of the cluster.

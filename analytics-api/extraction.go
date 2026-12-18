@@ -195,7 +195,8 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	routes = append(routes, ai.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: limiter, Policy: policy, Metrics: siteMetrics,
 		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout,
-			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays, CheckEvery: checkEvery}}).Routes()...)
+			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays, CheckEvery: checkEvery,
+			QuestionsPerDay: ec.GuideQuestionsPerDay}}).Routes()...)
 	return routes, authSvc.RequireOperator, extraction.IsArtifactRequest, func() {
 		for _, f := range stops {
 			f()

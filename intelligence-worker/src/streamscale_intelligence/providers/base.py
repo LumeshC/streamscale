@@ -102,6 +102,12 @@ class StructuredExtractor(Protocol):
     def extract_structured(self, doc: Document, schema: dict[str, Any]) -> FeatureResult: ...
 
 
+class GuideMaker(Protocol):
+    """Guidance on a website report (Phase 15.3): plan, suggestions or an answer."""
+
+    def run(self, kind: str, inp: dict[str, Any], question: str | None = None) -> FeatureResult: ...
+
+
 class DocumentEmbedder(Protocol):
     def embed_document(self, doc: Document) -> FeatureResult: ...
 
@@ -121,3 +127,4 @@ class Toolkit:
     structured: StructuredExtractor
     embeddings: DocumentEmbedder
     embed_model: str
+    guide: GuideMaker | None = None  # Phase 15.3
