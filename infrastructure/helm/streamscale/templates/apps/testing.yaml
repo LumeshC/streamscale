@@ -65,7 +65,7 @@ spec:
           securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
           env:
             {{- include "ss.env.kafka" . | nindent 12 }}
-            {{- include "ss.env.db" . | nindent 12 }}
+            {{- include "ss.env.db" (dict "root" .) | nindent 12 }}
             - {name: API_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "analytics-api") }}:8082"}
             {{- if .Values.workloads.collector.enabled }}
             - {name: COLLECTOR_URL, value: "http://{{ include "ss.host" (dict "root" . "component" "collector") }}:8084"}

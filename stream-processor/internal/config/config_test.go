@@ -81,3 +81,30 @@ func TestSiteVisitSettings(t *testing.T) {
 		}
 	}
 }
+
+// P0-3: the setup step gets the services' role addresses; a service that does not migrate must not get them.
+func TestDatabaseRoleSettings(t *testing.T) {
+	c, err := Load()
+	if err != nil || !c.Migrate || len(c.RoleURLs) != 0 {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	t.Setenv("DB_ROLE_API_URL", "postgres://ss_api:0123456789abcdef0123@db/streamscale")
+	t.Setenv("DB_ROLE_BACKUP_URL", "postgres://ss_backup:0123456789abcdef0123@db/streamscale")
+	c, err = Load()
+	if err != nil || len(c.RoleURLs) != 2 || c.RoleURLs["api"] == "" || c.RoleURLs["backup"] == "" {
+		t.Fatalf("roles: %v %v", c.RoleURLs, err)
+	}
+	t.Setenv("DATABASE_MIGRATE", "false")
+	if _, err := Load(); err == nil {
+		t.Error("role addresses accepted without migrating")
+	}
+	t.Setenv("DB_ROLE_API_URL", "")
+	t.Setenv("DB_ROLE_BACKUP_URL", "")
+	if c, err := Load(); err != nil || c.Migrate {
+		t.Errorf("no migration: %+v %v", c.Migrate, err)
+	}
+	t.Setenv("MIGRATE_ONLY", "true")
+	if _, err := Load(); err == nil {
+		t.Error("MIGRATE_ONLY accepted without migrating")
+	}
+}

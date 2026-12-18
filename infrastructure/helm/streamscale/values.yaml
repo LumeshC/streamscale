@@ -96,8 +96,16 @@ kafka:
   # 1 GiB holds about 3 million. During a long database outage the oldest visits beyond this are lost.
   visitsRetentionBytes: 1073741824
 database:
-  # Secret with the full connection URL (postgres://user:password@host:5432/db?sslmode=...).
+  # Secret with the schema owner's connection URL (postgres://user:password@host:5432/db?sslmode=...). With roles
+  # (below) only the setup job gets it: it applies the migrations and creates the roles, so the owner needs CREATEROLE.
   secret: {name: streamscale-database, key: url}
+  # P0-3: every service with a database role of its own, granted only the tables it needs. A Secret with one URL per
+  # service, each with its own user (not the owner, not a superuser) and password, under the keys processor, api,
+  # worker, intelligence and backup. The setup job creates the users and sets their passwords. PostgreSQL 16 or later.
+  # Off: every service uses the owner's URL, as before; production refuses that.
+  roles:
+    enabled: true
+    secret: {name: streamscale-database-roles}
 redis:
   addr: ""
   secret: {name: streamscale-redis, key: password}

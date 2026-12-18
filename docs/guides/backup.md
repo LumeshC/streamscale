@@ -131,6 +131,9 @@ docker run --rm --network docker_ss-backend -v "$PWD/infrastructure/helm/streams
 make up
 ```
 
+`make up` runs `db-setup` again, which gives the restored tables back to the services' roles ([P0-3](../p0-roles.md)).
+The restore itself needs the owner's address, as above, not the backup role's.
+
 ## Restore drill
 
 `infrastructure/k8s/backup.sh drill` (local test cluster only) rehearses losing everything:

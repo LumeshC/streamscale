@@ -18,6 +18,7 @@ import (
 	tckafka "github.com/testcontainers/testcontainers-go/modules/kafka"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"github.com/LumeshC/streamscale/pkg/dbroles"
 	"github.com/LumeshC/streamscale/pkg/event"
 	"github.com/LumeshC/streamscale/pkg/ktopic"
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
@@ -65,7 +66,17 @@ func TestPhase1GeneratorToPostgres(t *testing.T) {
 	if err := store.Migrate(ctx, pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	st := store.New(pool)
+	// The processor writes with its own database role, as in production (P0-3).
+	roles := e2eRoles("-1")
+	if err := dbroles.Apply(ctx, pool, roles); err != nil {
+		t.Fatal(err)
+	}
+	procPool, err := pgxpool.New(ctx, roleURL(pgURL, roles[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer procPool.Close()
+	st := store.New(procPool)
 
 	procCtx, procCancel := context.WithCancel(ctx)
 	defer procCancel()

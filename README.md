@@ -305,6 +305,9 @@ dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
 | `KAFKA_TOPIC` / `KAFKA_DLQ_TOPIC` | `events` / `events.dlq` |
 | `ANALYTICS_ALLOWED_LATENESS_MS` | `30000` |
 | `PROCESSOR_MAX_RETRIES` | `3` |
+| `DATABASE_MIGRATE` (processor) | `true`; Compose and Kubernetes: `false`, the setup step migrates ([P0-3](docs/p0-roles.md)) |
+| `DB_ROLE_<PURPOSE>_URL` (setup step) | none; the services' own database roles, created by the migration step ([P0-3](docs/p0-roles.md)) |
+| `DB_<PURPOSE>_PASSWORD` (Compose `.env`) | local-only defaults; the password of each service's database role |
 | `REDIS_ENABLED` / `REDIS_ADDR` | `true` / `localhost:6379` |
 | `API_HTTP_ADDR` | `:8082` |
 | `API_REQUEST_TIMEOUT_MS` | `5000` |

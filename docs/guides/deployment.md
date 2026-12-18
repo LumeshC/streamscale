@@ -69,7 +69,8 @@ template, so they run again only when they change.
 
    | Secret | Keys | Contents |
    |---|---|---|
-   | `streamscale-database` | `url` | `postgres://user:password@host:5432/db?sslmode=verify-full&sslrootcert=…` |
+   | `streamscale-database` | `url` | the schema owner (`CREATEROLE`): `postgres://user:password@host:5432/db?sslmode=verify-full&sslrootcert=…`; only the migration Job gets it |
+   | `streamscale-database-roles` | `processor`, `api`, `worker`, `intelligence`, `backup` | one URL per service, each with its own user and password ([P0-3](../p0-roles.md)); the migration Job creates the users |
    | `streamscale-redis` | `password` | Redis password |
    | `streamscale-s3` | `access-key`, `secret-key` | object-store credentials |
    | `kafka.saslSecret.name` (optional) | `username`, `password` | Kafka SASL login |

@@ -223,11 +223,7 @@ func TestAccountLifecycle(t *testing.T) {
 		t.Fatalf("existing account after the migration: %v %v", verified, err)
 	}
 
-	rw, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 5, StatementTimeout: 10 * time.Second, ReadWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rw.Close)
+	rw := apiPool(t, ctx, pgURL, serviceRoles(t, ctx, admin), true) // the API's own database role (P0-3)
 	box := newMailbox(t)
 	q := mail.NewQueue(&mail.SMTP{Addr: box.ln.Addr().String(), From: "StreamScale <no-reply@app.test>", TLS: mail.TLSNone},
 		quiet, 100)

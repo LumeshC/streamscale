@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/LumeshC/streamscale/pkg/dbroles"
 	"github.com/LumeshC/streamscale/pkg/obs"
 	"github.com/LumeshC/streamscale/pkg/visit"
 	"io"
@@ -63,6 +64,7 @@ func repoRoot() string {
 }
 
 type xenv struct {
+	roles    map[string]dbroles.Role
 	api      *httptest.Server
 	brokers  []string
 	pool     *pgxpool.Pool
@@ -164,6 +166,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 	t.Cleanup(admin.Close)
 	applyProcessorMigrations(t, ctx, admin)
+	roles := serviceRoles(t, ctx, admin) // every service with its own database role (P0-3)
 
 	kc, err := tckafka.Run(ctx, "confluentinc/confluent-local:8.3.3",
 		network.WithNetwork([]string{"kafka"}, pub),
@@ -318,7 +321,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 			Files:          []testcontainers.ContainerFile{siteCA}, // the worker trusts the fixture websites
 			Env: map[string]string{
 				"KAFKA_BROKERS":                 "kafka:9092",
-				"DATABASE_URL":                  "postgresql://streamscale:streamscale@postgres:5432/streamscale",
+				"DATABASE_URL":                  inNetwork(roles[dbroles.Worker]),
 				"S3_ENDPOINT":                   "http://objectstore:7070",
 				"S3_BUCKET":                     s3Bucket,
 				"S3_ACCESS_KEY_ID":              s3User,
@@ -362,7 +365,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 			FromDockerfile: build("intelligence-worker/Dockerfile", "runtime"),
 			Env: map[string]string{
 				"KAFKA_BROKERS":     "kafka:9092",
-				"DATABASE_URL":      "postgresql://streamscale:streamscale@postgres:5432/streamscale",
+				"DATABASE_URL":      inNetwork(roles[dbroles.Intelligence]),
 				"AI_PROVIDER":       "fake",
 				"AI_RETRY_BASE_S":   "1",
 				"AI_CONCURRENCY":    "2",
@@ -386,16 +389,8 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 	}
 
 	// analytics-api in process, wired exactly like main.go's setupExtraction.
-	ro, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 4, StatementTimeout: 10 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(ro.Close)
-	rw, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 4, StatementTimeout: 10 * time.Second, ReadWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rw.Close)
+	ro := apiPool(t, ctx, pgURL, roles, false)
+	rw := apiPool(t, ctx, pgURL, roles, true)
 	sum := sha256.Sum256([]byte(e2eKey))
 	envKeys, _ := auth.ParseEnvKeys("e2e:" + hex.EncodeToString(sum[:]))
 	pub0 := extraction.NewKafkaPublisher(brokers, 5*time.Second)
@@ -470,7 +465,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatal(err)
 	}
 
-	e := &xenv{siteStore: siteStore, visitProxy: "http://" + pxHost + ":" + pxPort.Port(), build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
+	e := &xenv{roles: roles, siteStore: siteStore, visitProxy: "http://" + pxHost + ":" + pxPort.Port(), build: build, public: pub.Name, api: srv, brokers: brokers, pool: admin, worker: wk, intel: iw, renderer: rd, proxy: px, fixtures: fx, fixIP: fixIP,
 		fixURL: "http://" + fxHost + ":" + fxPort.Port(),
 		pgIP:   pgIP, startWorker: startWorker, auth: authSvc, runReports: runReports, mc: mc, objects: objects, svc: svc, pub: pub0}
 	t.Cleanup(func() {

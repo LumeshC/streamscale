@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/LumeshC/streamscale/pkg/dbroles"
 )
 
 //go:embed migrations/*.sql
@@ -18,7 +20,7 @@ var files embed.FS
 // MigrationLockKey is the pg_advisory_lock key that serializes Migrate across
 // processes. Several services may start at once (scaled processors, tests);
 // without the lock two of them could apply the same migration concurrently.
-const MigrationLockKey int64 = 7_420_017
+const MigrationLockKey int64 = dbroles.LockKey // the role setup (P0-3) takes the same lock
 
 // Migrate applies embedded migrations in version order. It holds a
 // session-level advisory lock on one dedicated connection for the whole run,
@@ -105,4 +107,28 @@ func versionOf(name string) (int, error) {
 		return 0, fmt.Errorf("migration name %q missing version prefix", name)
 	}
 	return strconv.Atoi(name[:i])
+}
+
+// WaitForSchema waits until the migrations this binary knows of are applied (by the migration job). For services that
+// may not change the schema themselves.
+func WaitForSchema(ctx context.Context, pool *pgxpool.Pool, retry func()) error {
+	names, err := migrationNames()
+	if err != nil {
+		return err
+	}
+	want, err := versionOf(names[len(names)-1])
+	if err != nil {
+		return err
+	}
+	for {
+		var have int
+		err := pool.QueryRow(ctx, `SELECT COALESCE(max(version), 0) FROM schema_migrations`).Scan(&have)
+		if err == nil && have >= want {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		retry()
+	}
 }

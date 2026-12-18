@@ -99,9 +99,26 @@ capabilities:
 {{- end }}
 {{- end -}}
 
+{{/* DATABASE_URL of a service: its own role (P0-3), or the owner's without roles. (dict "root" . "role" "api") */}}
 {{- define "ss.env.db" -}}
+{{- $db := .root.Values.database -}}
 - name: DATABASE_URL
-  valueFrom: {secretKeyRef: {name: {{ .Values.database.secret.name }}, key: {{ .Values.database.secret.key }}}}
+{{- if and $db.roles.enabled .role }}
+  valueFrom: {secretKeyRef: {name: {{ $db.roles.secret.name }}, key: {{ .role }}}}
+{{- else }}
+  valueFrom: {secretKeyRef: {name: {{ $db.secret.name }}, key: {{ $db.secret.key }}}}
+{{- end }}
+{{- end -}}
+
+{{/* The setup job's addresses of every service's role, which it creates and grants (P0-3). */}}
+{{- define "ss.env.dbRoles" -}}
+{{- $db := .Values.database -}}
+{{- if $db.roles.enabled }}
+{{- range $r := list "processor" "api" "worker" "intelligence" "backup" }}
+- name: DB_ROLE_{{ upper $r }}_URL
+  valueFrom: {secretKeyRef: {name: {{ $db.roles.secret.name }}, key: {{ $r }}}}
+{{- end }}
+{{- end }}
 {{- end -}}
 
 {{- define "ss.env.redis" -}}
@@ -150,6 +167,7 @@ readinessProbe:
 {{- if eq .Values.environment "production" -}}
 {{- if .Values.infra.builtin -}}{{ fail "production refuses the built-in infrastructure: set kafka.brokers, redis.addr, s3.endpoint and the database Secret" }}{{- end -}}
 {{- if not .Values.config.cookieSecure -}}{{ fail "production needs config.cookieSecure=true (HTTPS)" }}{{- end -}}
+{{- if not .Values.database.roles.enabled -}}{{ fail "production needs database.roles.enabled: every service with its own database role" }}{{- end -}}
 {{- if .Values.workloads.eventGenerator.enabled -}}{{ fail "the event generator writes synthetic events: not in production" }}{{- end -}}
 {{- if not .Values.ingress.tlsSecret -}}{{ fail "production needs ingress.tlsSecret" }}{{- end -}}
 {{- if .Values.workloads.collector.enabled -}}
@@ -202,6 +220,13 @@ strategy:
 {{- if $s3 -}}
 {{- $key := index $s3.data .Values.s3.secret.secretKeyKey | default "" | b64dec -}}
 {{- if or (eq $key "streamscale-dev-secret") (hasPrefix "local-only" $key) -}}{{ fail "production refuses the development object store key" }}{{- end -}}
+{{- end -}}
+{{- $roles := lookup "v1" "Secret" .Release.Namespace .Values.database.roles.secret.name -}}
+{{- range $k, $v := ($roles.data | default dict) -}}
+{{- if regexMatch ":local-[a-z]+-db-password@" (b64dec $v) -}}{{ fail "production refuses the development database role passwords" }}{{- end -}}
+{{- end -}}
+{{- with index (lookup "v1" "Secret" .Release.Namespace .Values.database.roles.secret.name) "metadata" -}}
+{{- if eq (index (.labels | default dict) "streamscale.io/local-only" | default "") "true" -}}{{ fail "production refuses secrets created by infrastructure/k8s/local.sh" }}{{- end -}}
 {{- end -}}
 {{- with index (lookup "v1" "Secret" .Release.Namespace .Values.database.secret.name) "metadata" -}}
 {{- if eq (index (.labels | default dict) "streamscale.io/local-only" | default "") "true" -}}{{ fail "production refuses secrets created by infrastructure/k8s/local.sh" }}{{- end -}}

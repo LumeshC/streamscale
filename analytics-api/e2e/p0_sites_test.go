@@ -122,11 +122,7 @@ func TestSiteVerification(t *testing.T) {
 		t.Fatalf("after the migration: %v", got)
 	}
 
-	rw, err := repo.NewPool(ctx, repo.PoolConfig{URL: pgURL, MaxConns: 5, StatementTimeout: 10 * time.Second, ReadWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(rw.Close)
+	rw := apiPool(t, ctx, pgURL, serviceRoles(t, ctx, admin), true) // the API's own database role (P0-3)
 	store := auth.NewPostgres(rw)
 	svc := &auth.Service{Store: store, Log: quiet, Throttle: &auth.MemoryThrottle{MaxFailures: 5, Window: 15 * time.Minute},
 		Settings: auth.Settings{SessionTTL: 12 * time.Hour, SessionIdle: 2 * time.Hour}}

@@ -42,6 +42,8 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - Kubernetes: every password comes from an existing Secret ([deployment guide](deployment.md#one-time-setup)).
   `local.sh` creates random ones for the test cluster, never printed and labelled `local-only`, which
   the production guard refuses.
+- Every service logs in to PostgreSQL with a role of its own, granted only the tables it needs; only the setup step
+  has the schema owner's password ([P0-3](../p0-roles.md)).
 - Compose: `.env` is git-ignored; the credentials in `docker-compose.yml` are development values.
   Account emails go to the local Mailpit (http://localhost:8025), which delivers nothing.
 - The SMTP login comes from `.env` (Compose) or the Secret in `config.accounts.smtp.secret` (Kubernetes).
@@ -96,7 +98,6 @@ threat model (SSRF, hostile documents, browser isolation) is in
 
 | Gap | Effect | Mitigation now |
 |---|---|---|
-| One database user for all services | a compromised service can read all tables | network policies; least-privilege roles are future work |
 | Parser sandbox has rlimits but no seccomp filter | a parser exploit runs as the worker user | the worker container (non-root, no internet except via the proxy) is the outer boundary |
 | `EGRESS_ALLOW_CIDRS` re-opens addresses | meant for tests only | the proxy logs it at ERROR; the production guard refuses `testing.enabled` |
 | Kafka has one login for all services | a taken-over collector could read and write other topics | network policies; access rules per service are future work |

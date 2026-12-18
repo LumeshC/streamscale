@@ -59,7 +59,7 @@ spec:
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               securityContext: {{- include "ss.containerSecurity" dict | nindent 16 }}
               env:
-                {{- include "ss.env.db" . | nindent 16 }}
+                {{- include "ss.env.db" (dict "root" . "role" "backup") | nindent 16 }}
               command: [bash, -c]
               args:
                 - |
