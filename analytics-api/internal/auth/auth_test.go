@@ -159,12 +159,31 @@ type env struct {
 	svc   *Service
 	now   time.Time
 	h     http.Handler
-	logs  *bytes.Buffer
+	logs  *lockedBuffer
+}
+
+// lockedBuffer collects logs from the request log and the mail queue's
+// goroutine, so writes and reads are serialised.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{store: newFake(), now: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC), logs: &bytes.Buffer{}}
+	e := &env{store: newFake(), now: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC), logs: &lockedBuffer{}}
 	sum := sha256.Sum256([]byte("env-service-key-123456"))
 	envKeys, _ := ParseEnvKeys("svc:" + hex.EncodeToString(sum[:]))
 	e.svc = &Service{Store: e.store, Env: envKeys,
