@@ -32,6 +32,7 @@ type Monitor struct {
 	Metrics  *Metrics
 	now      func() time.Time
 	cleanups time.Time
+	sweeps   time.Time
 }
 
 func (m *Monitor) time() time.Time {
@@ -56,6 +57,14 @@ func (m *Monitor) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if now := m.time(); now.Sub(m.sweeps) >= time.Minute { // P0-2
+			n, err := m.Store.StopUnverified(ctx, now)
+			m.failed(ctx, "stop checks of unverified websites", err)
+			if n > 0 {
+				m.Log.Info("regular checks switched off: websites not verified in time", "websites", n)
+			}
+			m.sweeps = now
 		}
 		m.failed(ctx, "claim checks", m.claim(ctx, slots, &wg))
 		m.failed(ctx, "weekly reports", m.weekly(ctx))

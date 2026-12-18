@@ -284,6 +284,9 @@ func (p *Postgres) DeleteUser(ctx context.Context, userID, reason string) (*Dele
 	if _, err := tx.Exec(ctx, `DELETE FROM sites WHERE owner = $1`, owner); err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM site_verifications WHERE owner = $1`, owner); err != nil { // P0-2
+		return nil, err
+	}
 	tag, err = tx.Exec(ctx, `DELETE FROM extraction_documents WHERE owner = $1`, owner)
 	if err != nil {
 		return nil, err

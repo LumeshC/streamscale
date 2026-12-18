@@ -18,6 +18,10 @@ threat model (SSRF, hostile documents, browser isolation) is in
   an account (the owner gets an email instead). Limits: sign-ups per hour in total, emails per address
   and hour, and the sign-in limit for the current password. Without a mail server there is no sign-up
   and no reset; admins create accounts. Emails, addresses and links are never logged.
+- **Websites** ([p0-sites](../p0-sites.md)): StreamScale reads a whole website and watches it only after its owner has shown
+  control of it: a DNS TXT record, a meta tag in the start page's head, or a file at `/.well-known/`, each with a code
+  of their own. Pages and files are fetched through the egress proxy and count only if they come from the website's own
+  host. An unverified website gets one report of at most 25 pages and no regular checks. Admins and service keys are trusted.
 - **Service clients** use API keys (`EXTRACTION_API_KEYS`, stored as SHA-256 hashes, compared in
   constant time). Every job belongs to its owner; others get 404.
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
@@ -99,6 +103,8 @@ threat model (SSRF, hostile documents, browser isolation) is in
 | Monitoring images with known vulnerabilities | local only | bound to 127.0.0.1 |
 | No two-factor sign-in | a guessed or leaked password is enough | sign-in limits, 12-character passwords, notices of changes; two-factor is planned (P0 decision) |
 | Sign-up is open | automated accounts | sign-ups per hour, confirmation by email, unconfirmed accounts deleted after 7 days |
+| One small report of any website | each account may read 25 pages of a website it does not own | one per account and website; sign-up limits; the per-website request limits of the egress proxy |
+| Verification is not repeated | a website that changes hands stays verified for its old owner | the new owner can verify it for their own account; the old owner's checks see only what any visitor sees |
 
 ## Reporting a problem
 

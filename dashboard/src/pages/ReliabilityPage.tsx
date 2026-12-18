@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { ApiError } from "../api/client";
-import { type Reliability, type Site, sitesApi, type UptimePeriod, type UptimeSlot, type Week } from "../api/sites";
+import { fullRights, type Reliability, type Site, sitesApi, type UptimePeriod, type UptimeSlot, type Week } from "../api/sites";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { ExternalLink } from "../components/extraction/ResultView";
@@ -120,6 +120,13 @@ function Switch({ site, on, onChanged }: { site: Site; on: boolean; onChanged: (
       setBusy(false);
     }
   };
+  if (!on && !fullRights(site)) {
+    return (
+      <span className="muted">
+        Regular checks need a verified website. <Link to={`/websites/${site.site_id}#verify`}>Verify it</Link>
+      </span>
+    );
+  }
   return (
     <>
       <button className={`btn${on ? "" : " btn-primary"}`} disabled={busy} onClick={() => void change()}>

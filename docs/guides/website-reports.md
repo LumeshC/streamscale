@@ -7,7 +7,21 @@ The website itself needs no change. Background: [phase-13](../phase-13.md).
 
 1. Sign in and open **Websites**.
 2. Enter the address, confirm that you own the website or may have it scanned, and choose **Add website**.
-3. Set **Pages to read** (100 unless you change it, 500 at most) and choose **Start report**.
+3. **Verify that it is your website** (below). Until then you can run one report of up to 25 pages.
+4. Set **Pages to read** (100 unless you change it, 500 at most) and choose **Start report**.
+
+### Verify that it is your website
+
+StreamScale reads whole websites and watches them only for their owners. The website page shows a code and three ways
+to put it on the website; one is enough:
+
+- **DNS record:** a TXT record on the domain with the value `streamscale-verify=<code>`. It can take up to an hour to be seen.
+- **Meta tag:** `<meta name="streamscale-verify" content="<code>">` inside the `<head>` of the start page.
+- **File:** `/.well-known/streamscale-verify.txt` next to the start page, containing only the code.
+
+Then choose **Check now**. StreamScale says what it found for each way. A verified website stays verified; you can
+remove the code afterwards. Websites added before verification existed keep everything for 14 days; their page shows
+until when. After that, regular checks stop until the website is verified.
 
 The report runs in the background; you can leave the page. It ends by itself, at the latest after one hour.
 **Cancel report** keeps what was read until then. Each website has one running report at a time, each user three.

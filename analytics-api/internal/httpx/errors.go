@@ -40,6 +40,9 @@ const (
 	CodeEmailNotVerified = "email_not_verified"
 	CodeInvalidToken     = "invalid_token"
 	CodeSignupClosed     = "signup_closed"
+
+	// P0-2: website ownership.
+	CodeSiteUnverified = "site_unverified"
 )
 
 // MethodRoute is a method-qualified route (Phase 7+ /v1 API). The OpenAPI sync

@@ -16,6 +16,7 @@ type Metrics struct {
 	checks       *prometheus.CounterVec
 	checkErrors  prometheus.Counter
 	late         prometheus.Gauge
+	verifies     *prometheus.CounterVec // P0-2
 }
 
 // NewMetrics registers the report metrics.
@@ -38,7 +39,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		Help: "Failed steps of the checks themselves, for example without the database."})
 	m.late = prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "site_checks_overdue",
 		Help: "Watched websites whose check is more than three intervals late."})
-	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds, m.checks, m.checkErrors, m.late)
+	m.verifies = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "site_verifications_total",
+		Help: "Checks whether a user controls a website, by result (verified, not_found)."}, []string{"result"})
+	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds, m.checks, m.checkErrors, m.late, m.verifies)
+	m.verifies.WithLabelValues("verified")
+	m.verifies.WithLabelValues("not_found")
 	for _, r := range []string{checkUp, checkDown, checkUnknown} {
 		m.checks.WithLabelValues(r)
 	}
@@ -96,5 +101,16 @@ func (m *Metrics) checkError() {
 func (m *Metrics) overdue(n int) {
 	if m != nil {
 		m.late.Set(float64(n))
+	}
+}
+
+func (m *Metrics) verified(ok bool) {
+	if m == nil {
+		return
+	}
+	if ok {
+		m.verifies.WithLabelValues("verified").Inc()
+	} else {
+		m.verifies.WithLabelValues("not_found").Inc()
 	}
 }

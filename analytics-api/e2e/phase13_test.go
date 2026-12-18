@@ -23,6 +23,13 @@ func (s *session) addSite(t *testing.T, url string) string {
 	if code != 201 {
 		t.Fatalf("add site %s: %d %v", url, code, m)
 	}
+	// P0-2: these tests are about reports and checks, so their websites count as verified. Verification itself
+	// is tested in p0_sites_test.go.
+	if _, err := s.e.pool.Exec(context.Background(), `UPDATE site_verifications v SET verified_at = now(), method = 'file'
+		FROM sites s WHERE s.site_id = $1 AND v.owner = s.owner AND v.host = s.host AND v.verified_at IS NULL`,
+		m["site_id"]); err != nil {
+		t.Fatal(err)
+	}
 	return m["site_id"].(string)
 }
 

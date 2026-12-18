@@ -47,7 +47,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		DROP TABLE site_guide_runs;
+		DROP TABLE site_guide_runs, site_verifications;
 		DROP TABLE site_watches, site_weeks, site_outages, site_checks, site_monitors;
 		DROP VIEW site_event_values;
 		DROP TABLE site_events, site_daily, site_days_changed;

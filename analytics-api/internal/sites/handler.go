@@ -31,6 +31,7 @@ type Handler struct {
 	Policy   netguard.Policy
 	Settings Settings
 	Metrics  *Metrics
+	Verifier *Verifier // P0-2
 }
 
 // Routes returns the routes of this package.
@@ -43,6 +44,7 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodPatch, Path: "/v1/sites/{site_id}", Handler: r(h.changeSite)},
 		{Method: http.MethodDelete, Path: "/v1/sites/{site_id}", Handler: r(h.deleteSite)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/installation", Handler: r(h.installation)},
+		{Method: http.MethodPost, Path: "/v1/sites/{site_id}/verify", Handler: r(h.verify)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats", Handler: r(h.stats)},
 		{Method: http.MethodDelete, Path: "/v1/sites/{site_id}/stats", Handler: r(h.deleteStats)},
 		{Method: http.MethodGet, Path: "/v1/sites/{site_id}/stats/{dimension}", Handler: r(h.statsValues)},
@@ -93,6 +95,7 @@ type siteView struct {
 	Expected     *string      `json:"expected_text"` // Phase 15.2
 	Monitoring   MonitorState `json:"monitoring"`    // Phase 15.2
 	Business     *string      `json:"business"`      // Phase 15.3
+	Verification verifyView   `json:"verification"`  // P0-2
 }
 
 // pageLimits are the pages a report reads if nothing else is asked for, and the most that may be asked for.
@@ -154,6 +157,7 @@ func (h *Handler) viewSite(s Site) siteView {
 		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
 		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, Expected: s.Expected, Monitoring: s.Monitor, Business: s.Business}
 	v.Monitoring.settle(time.Now(), missedChecks*h.Settings.CheckEvery)
+	v.Verification = h.viewVerification(s, time.Now())
 	if s.Latest != nil {
 		r := viewReport(*s.Latest)
 		v.LatestReport = &r
@@ -164,6 +168,19 @@ func (h *Handler) viewSite(s Site) siteView {
 // ---- requests ----
 
 func owner(r *http.Request) string { return auth.FromContext(r.Context()).ID }
+
+// operator reports whether the request comes from an admin or a service key, who need not verify websites.
+func operator(r *http.Request) bool {
+	p := auth.FromContext(r.Context())
+	return p.Role == "admin" || p.Role == "service"
+}
+
+// withSiteID returns r with the path value site_id set.
+func withSiteID(r *http.Request, id string) *http.Request {
+	r2 := r.Clone(r.Context())
+	r2.SetPathValue("site_id", id)
+	return r2
+}
 
 // pathID returns a path value that must be an ID; anything else cannot exist.
 func pathID(r *http.Request, name string) (string, error) {
@@ -209,6 +226,15 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		err = conflict("site_limit", fmt.Sprintf("at most %d websites per user", maxSites))
 	case errors.Is(err, ErrNoChecks):
 		err = conflict("checks_unavailable", "this StreamScale is not set up to check websites regularly")
+	case errors.Is(err, ErrNoVerifier):
+		err = conflict("verification_unavailable", "this StreamScale is not set up to verify websites")
+	case errors.Is(err, ErrUnverified):
+		err = httpx.NewError(http.StatusForbidden, httpx.CodeSiteUnverified, fmt.Sprintf(
+			"verify that this is your website first: until then it gets one report of at most %d pages and no regular checks",
+			unverifiedPages))
+	case errors.Is(err, ErrFreeReportUsed):
+		err = httpx.NewError(http.StatusForbidden, httpx.CodeSiteUnverified,
+			"verify that this is your website to run more reports: an unverified website gets one")
 	case errors.Is(err, ErrReportRunning):
 		err = conflict("report_running", "a report for this website is already running")
 	case errors.Is(err, ErrTooManyReports):
@@ -253,7 +279,10 @@ func (h *Handler) addSite(w http.ResponseWriter, r *http.Request) {
 	}
 	site, err := h.newSite(body.URL, body.Name, body.Authorized)
 	if err == nil {
-		err = h.Store.AddSite(r.Context(), owner(r), site)
+		err = h.Store.AddSite(r.Context(), owner(r), site, operator(r))
+	}
+	if err == nil { // the stored row: its verification code, or that of the same website added before
+		site, err = h.site(withSiteID(r, site.ID))
 	}
 	if err != nil {
 		fail(w, r, err)
@@ -477,11 +506,11 @@ func (h *Handler) startReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pages := h.Settings.DefaultPages
+	pages := 0 // the usual number: DefaultPages, or fewer for an unverified website
 	if body.PageLimit != nil {
 		pages = *body.PageLimit
 	}
-	if pages < 1 || pages > h.Settings.MaxPages {
+	if body.PageLimit != nil && (pages < 1 || pages > h.Settings.MaxPages) {
 		fail(w, r, httpx.InvalidBody(httpx.FieldError{Field: "page_limit",
 			Reason: fmt.Sprintf("must be an integer between 1 and %d", h.Settings.MaxPages)}))
 		return
@@ -492,7 +521,7 @@ func (h *Handler) startReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rep, err := h.Store.StartReport(r.Context(), owner(r), id, httpx.RequestID(r.Context()), h.Policy, pages,
-		time.Now().UTC(), h.Settings.Timeout)
+		h.Settings.DefaultPages, time.Now().UTC(), h.Settings.Timeout)
 	if err != nil {
 		fail(w, r, err)
 		return

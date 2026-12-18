@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"time"
 
 	"net/http"
@@ -174,6 +177,11 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 			Measured: ec.ReportMeasured, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
 	}
 	checkEvery := time.Duration(0)
+	// P0-2: website ownership. DNS records are always looked up; pages and files only through the egress proxy.
+	verifier := &sites.Verifier{LookupTXT: net.DefaultResolver.LookupTXT,
+		Get: func(context.Context, string, int64) (int, *url.URL, []byte, error) {
+			return 0, nil, nil, errors.New("no egress proxy: EGRESS_VISIT_PROXY_URL is not set")
+		}}
 	if ec.CheckProxyURL != "" { // Phase 15.2
 		prober, err := sites.NewProber(ec.CheckProxyURL, ec.CheckReferences, policy)
 		if err != nil {
@@ -181,6 +189,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 			return nil, nil, nil, nil, err
 		}
 		checkEvery = ec.CheckInterval
+		verifier.Get = prober.Get
 		go (&sites.Monitor{Store: siteStore, Prober: prober, Policy: policy, Every: checkEvery, Pages: ec.ReportPages,
 			Timeout: ec.ReportTimeout, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
 	} else {
@@ -237,6 +246,7 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	routes := append(h.Routes(), (&auth.Handler{Svc: authSvc}).Routes()...)
 	routes = append(routes, ai.Routes()...)
 	routes = append(routes, (&sites.Handler{Store: siteStore, Auth: authSvc, Limiter: limiter, Policy: policy, Metrics: siteMetrics,
+		Verifier: verifier,
 		Settings: sites.Settings{DefaultPages: ec.ReportPages, MaxPages: ec.ReportMaxPages, Timeout: ec.ReportTimeout,
 			CollectorURL: ec.CollectorURL, VisitDays: ec.VisitDays, CheckEvery: checkEvery,
 			QuestionsPerDay: ec.GuideQuestionsPerDay, GuidesPerDay: ec.GuideRunsPerDay}}).Routes()...)

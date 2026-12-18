@@ -48,6 +48,7 @@ type Site struct {
 	Key       string
 
 	Monitor MonitorState // Phase 15.2
+	Verify  Verification // P0-2
 }
 
 // Report is a site_reports row with its page counts.
@@ -109,7 +110,8 @@ func ownerLock(ctx context.Context, tx pgx.Tx, owner string) error {
 // ---- websites ----
 
 // AddSite stores a website for owner.
-func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
+// Operators (admins, service keys) count as having verified it.
+func (p *Postgres) AddSite(ctx context.Context, owner string, s Site, operator bool) error {
 	return p.inTx(ctx, func(tx pgx.Tx) error {
 		if err := ownerLock(ctx, tx, owner); err != nil {
 			return err
@@ -126,9 +128,11 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
 		if n >= maxSites {
 			return ErrTooManySites
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO sites (site_id, owner, url, host, name, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6)`, s.ID, owner, s.URL, s.Host, s.Name, s.CreatedAt)
-		return err
+		if _, err := tx.Exec(ctx, `INSERT INTO sites (site_id, owner, url, host, name, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, s.ID, owner, s.URL, s.Host, s.Name, s.CreatedAt); err != nil {
+			return err
+		}
+		return addVerification(ctx, tx, owner, s.Host, operator, s.CreatedAt)
 	})
 }
 
@@ -136,8 +140,9 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site) error {
 func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.site_id::text, s.url, s.host, s.name, s.created_at,
 			s.tracking, s.time_zone, s.last_visit_at, s.visits_limited_at, s.expected_text, s.business, s.tracking_key, `+monitorCols+`,
+			`+verificationCols+`,
 			(SELECT r.report_id::text FROM site_reports r WHERE r.site_id = s.site_id ORDER BY r.created_at DESC LIMIT 1)
-		FROM sites s LEFT JOIN site_monitors m USING (site_id) WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
+		FROM sites s LEFT JOIN site_monitors m USING (site_id)`+joinVerification+` WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
 		ORDER BY lower(s.name), s.site_id`, owner, id)
 	if err != nil {
 		return nil, err
@@ -147,7 +152,7 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 		var s Site
 		var rep *string
 		err := r.Scan(append(append([]any{&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone,
-			&s.LastVisit, &s.Limited, &s.Expected, &s.Business, &s.Key}, s.Monitor.fields()...), &rep)...)
+			&s.LastVisit, &s.Limited, &s.Expected, &s.Business, &s.Key}, append(s.Monitor.fields(), s.Verify.fields()...)...), &rep)...)
 		if err == nil && rep != nil {
 			ids = append(ids, *rep)
 		}
@@ -199,6 +204,15 @@ func (p *Postgres) ChangeSite(ctx context.Context, owner, id string, c SiteChang
 				business = CASE WHEN $6::text IS NULL THEN business ELSE NULLIF($6, '') END
 			WHERE site_id = $1`, id, c.Name, c.TimeZone, c.Tracking, c.NewKey, c.Business); err != nil {
 			return err
+		}
+		if c.Monitor != nil && *c.Monitor {
+			v, err := lockVerification(ctx, tx, owner, id)
+			if err != nil {
+				return err
+			}
+			if !v.Full(time.Now()) {
+				return ErrUnverified
+			}
 		}
 		if c.Monitor != nil {
 			z := zone
@@ -344,15 +358,17 @@ func (p *Postgres) Pages(ctx context.Context, owner, reportID, kind, status stri
 	})
 }
 
-// StartReport creates a running report with its first addresses and drops the website's oldest ones.
+// StartReport creates a running report with its first addresses and drops the website's oldest ones. pages is 0 for
+// the usual number, defaultPages. An unverified website gets one report of at most unverifiedPages pages (P0-2).
 func (p *Postgres) StartReport(ctx context.Context, owner, siteID, requestID string, policy netguard.Policy,
-	pages int, now time.Time, timeout time.Duration) (string, error) {
-	return p.startReport(ctx, owner, siteID, requestID, policy, pages, now, timeout, nil)
+	pages, defaultPages int, now time.Time, timeout time.Duration) (string, error) {
+	return p.startReport(ctx, owner, siteID, requestID, policy, pages, defaultPages, true, now, timeout, nil)
 }
 
-// startReport also runs also in the same transaction, if given.
-func (p *Postgres) startReport(ctx context.Context, owner, siteID, requestID string, policy netguard.Policy, pages int,
-	now time.Time, timeout time.Duration, also func(tx pgx.Tx, report string) error) (string, error) {
+// startReport also runs also in the same transaction, if given. free allows the one report of an unverified
+// website; reports StreamScale starts itself (weekly) need a verified one.
+func (p *Postgres) startReport(ctx context.Context, owner, siteID, requestID string, policy netguard.Policy,
+	pages, defaultPages int, free bool, now time.Time, timeout time.Duration, also func(tx pgx.Tx, report string) error) (string, error) {
 	id := uuid.NewString()
 	return id, p.inTx(ctx, func(tx pgx.Tx) error {
 		if err := ownerLock(ctx, tx, owner); err != nil {
@@ -366,6 +382,21 @@ func (p *Postgres) startReport(ctx context.Context, owner, siteID, requestID str
 		}
 		if err != nil {
 			return err
+		}
+		v, err := lockVerification(ctx, tx, owner, siteID)
+		if err != nil {
+			return err
+		}
+		full := v.Full(now)
+		switch {
+		case !full && (!free || v.FreeReport != nil):
+			return ErrFreeReportUsed
+		case !full && pages > unverifiedPages:
+			return ErrUnverified
+		case !full && pages == 0:
+			pages = min(defaultPages, unverifiedPages)
+		case pages == 0:
+			pages = defaultPages
 		}
 		var here, all int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE site_id = $2), count(*) FROM site_reports
@@ -396,6 +427,12 @@ func (p *Postgres) startReport(ctx context.Context, owner, siteID, requestID str
 		}
 		if err := insertFound(ctx, tx, id, first); err != nil {
 			return err
+		}
+		if !full {
+			if _, err := tx.Exec(ctx, `UPDATE site_verifications v SET free_report_at = $3 FROM sites s
+				WHERE s.site_id = $1 AND s.owner = $2 AND v.owner = s.owner AND v.host = s.host`, siteID, owner, now); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM site_reports WHERE site_id = $1 AND status <> 'running' AND report_id NOT IN (
 			SELECT report_id FROM site_reports WHERE site_id = $1 ORDER BY created_at DESC, report_id LIMIT $2)`,

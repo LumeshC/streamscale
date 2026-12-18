@@ -5,6 +5,7 @@ import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { MonitorBadge, monitorLabel } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
+import { verificationLabel } from "../components/sites/Verification";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatAgo, formatCount, formatDateTime } from "../lib/format";
@@ -61,6 +62,11 @@ export function WebsitesPage() {
                     <div className="url-cell">
                       <Link to={`/websites/${s.site_id}`}>{s.name}</Link>
                       <small title={s.url}>{s.url}</small>
+                      {verificationLabel(s.verification) ? (
+                        <small className={s.verification?.status === "grace" ? "verify-tag warning" : "verify-tag"}>
+                          {verificationLabel(s.verification)}
+                        </small>
+                      ) : null}
                     </div>
                   ),
                 },
