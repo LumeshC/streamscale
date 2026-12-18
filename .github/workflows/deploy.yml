@@ -76,5 +76,9 @@ jobs:
         env:
           TARGET: ${{ inputs.environment }}
         run: |
-          echo "::error::The images are verified, but $TARGET has no cluster. Nothing was deployed."
+          if [ "$TARGET" = staging ]; then
+            echo "::error::The images are verified. Staging is the local k3s cluster (docs/p0-release.md); deploy there with infrastructure/k8s/local.sh staging VERSION."
+          else
+            echo "::error::The images are verified, but $TARGET has no cluster. Nothing was deployed."
+          fi
           exit 1

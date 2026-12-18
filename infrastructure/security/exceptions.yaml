@@ -6,4 +6,15 @@
 #   - id: CVE-2026-12345
 #     statement: Why it does not affect StreamScale, or what the fix is waiting for.
 #     expired_at: 2027-01-31
-vulnerabilities: []
+vulnerabilities:
+  # P0-4 (2026-12-18): Alpine's arm64 busybox lags amd64 on every branch (3.22 r21 vs r24, 3.24 r32 vs r35),
+  # so every arm64 image on Alpine fails the scan until Alpine rebuilds it; amd64 images get the fix through
+  # apk upgrade. StreamScale runs busybox wget only in health checks of fixed http://127.0.0.1 addresses
+  # (never FTP) and busybox sh only with fixed commands, so neither flaw is reachable from outside.
+  # Remove both entries when Alpine's arm64 busybox reaches the fixed revision.
+  - id: CVE-2026-124747
+    statement: busybox wget FTP resume overflow; wget only fetches fixed loopback HTTP health URLs. Waiting for Alpine's arm64 busybox fix.
+    expired_at: 2027-01-31
+  - id: CVE-2026-38754
+    statement: busybox ash ifsbreakup overflow; the shell only runs fixed commands, never untrusted input. Waiting for Alpine's arm64 busybox fix.
+    expired_at: 2027-01-31

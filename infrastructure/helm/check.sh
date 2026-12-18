@@ -57,6 +57,23 @@ while read -r image; do
 done <"$OUT/images"
 echo "chart-check: $(wc -l <"$OUT/images" | tr -d ' ') production images by digest"
 
+# Staging (P0-4, local.sh staging): every released image by its signed digest, only the never-released test images
+# by the local tag, and pulled when missing.
+helm template ss /chart -n streamscale -f /chart/values-local.yaml -f /chart/values-staging.yaml -f /out/digests.json >"$OUT/staging.out"
+grep -oE '^ +(- )?image: .*' "$OUT/staging.out" | sed 's/.*image: //; s/"//g' | sort -u >"$OUT/staging-images"
+while read -r image; do
+	name=${image##*/}; name=${name%%[@:]*}
+	case $image in
+	*:local) [[ "$name" =~ ^(fixture-server|loadtest)$ ]] || fail "staging uses a local build of $name" ;;
+	*) [ "$image" = "ghcr.io/example/streamscale/$name@$(awk -v n="$name" '$1 == n {print $2}' "$OUT/digests.txt")" ] ||
+		fail "unexpected staging image $image" ;;
+	esac
+done <"$OUT/staging-images"
+missing=$(comm -23 "$OUT/images" "$OUT/staging-images")
+[ -z "$missing" ] || fail "staging lacks production images: $missing"
+grep -qE 'imagePullPolicy: Never' "$OUT/staging.out" && fail "staging would never pull the released images"
+echo "chart-check: staging uses $(grep -c '@sha256:' "$OUT/staging-images") released images by digest"
+
 # The collector is open to everyone: it may open connections to Kafka, DNS (a rule for all) and the egress proxy, no more.
 policy=$(awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-collector\n/' "$OUT/production.out" | sed -n '/^  egress:/,$p')
 [ "$(grep -oE 'port: [0-9]+' <<<"$policy" | sort -u | tr '\n' ' ')" = "port: 3128 port: 9094 " ] || fail "the collector may reach more or less than Kafka and the egress proxy: $policy"

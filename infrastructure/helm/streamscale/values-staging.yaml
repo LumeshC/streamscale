@@ -1,0 +1,6 @@
+# Staging (P0-4): the local test cluster running a published version. Used on top of values-local.yaml by
+# `infrastructure/k8s/local.sh staging VERSION`, which adds the signed digests of every released image.
+# Released images are pulled from ghcr.io by digest; only the test images (fixture-server, loadtest) keep
+# the local tag of values-local.yaml, because they are never released.
+image:
+  pullPolicy: IfNotPresent

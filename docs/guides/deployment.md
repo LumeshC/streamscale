@@ -50,6 +50,21 @@ renderer's seccomp profile, then `helm upgrade --install --wait`. A second deplo
 changes nothing. The setup jobs (migrations, topics, bucket) are named after a hash of their pod
 template, so they run again only when they change.
 
+### Staging
+
+Staging is this cluster running a published version (P0-4, [docs/p0-release.md](../p0-release.md)) instead of
+local builds. Needs `cosign` (Homebrew) and internet access from the VM to `ghcr.io`.
+
+```bash
+infrastructure/k8s/local.sh staging 0.12.34   # check every image's signature, deploy the version by digest
+infrastructure/k8s/tests.sh smoke              # events, visits, extraction, policies, backup and restore
+```
+
+It checks each image of `images.json` with `cosign verify` against `release.yml` on `main`, exactly as the
+**deploy** workflow does, and deploys nothing if one fails. Only the test images (`fixture-server`,
+`loadtest`) are local builds; they are never released. `infrastructure/k8s/local.sh up` returns the cluster
+to local builds.
+
 ## Production
 
 ### What you need
