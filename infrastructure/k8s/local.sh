@@ -7,6 +7,10 @@
 #   infrastructure/k8s/local.sh images     build every image inside the cluster VM (tag "local")
 #   infrastructure/k8s/local.sh deploy     namespaces, secrets, seccomp profile, Helm release
 #   infrastructure/k8s/local.sh up         images + deploy
+#   infrastructure/k8s/local.sh staging VERSION
+#                                          staging (P0-4): checks the signatures of a published version and
+#                                          deploys its images by digest instead of local builds; then run
+#                                          infrastructure/k8s/tests.sh smoke
 #   infrastructure/k8s/local.sh status     pods, autoscalers and jobs
 #   infrastructure/k8s/local.sh stop       stop the VM (data stays)
 #
@@ -165,6 +169,32 @@ deploy() {
 		-f "$CHART/values-local.yaml" --wait --timeout 15m "$@"
 }
 
+# P0-4: this cluster is the staging environment. Only images that release.yml signed on main are deployed,
+# by digest, exactly as deploy.yml checks them; the test-only images stay local builds.
+IDENTITY=https://github.com/LumeshC/streamscale/.github/workflows/release.yml@refs/heads/main
+staging() {
+	local version=$1 tmp name digest
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' RETURN
+	for name in $(jq -r '.[].name' "$ROOT/infrastructure/images.json"); do
+		digest=$(docker buildx imagetools inspect "$REPO/$name:$version" --format '{{json .Manifest}}' | jq -er .digest) ||
+			{ echo "$name $version is not published" >&2; return 1; }
+		cosign verify "$REPO/$name@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+			--certificate-identity "$IDENTITY" >/dev/null 2>"$tmp/cosign" ||
+			{ cat "$tmp/cosign" >&2; echo "$name@$digest: signature check failed, nothing deployed" >&2; return 1; }
+		echo "$name $digest" >>"$tmp/digests.txt"
+		echo "signed: $name@$digest"
+	done
+	"$ROOT/infrastructure/image-values.sh" "$REPO" <"$tmp/digests.txt" >"$tmp/digests.json"
+	# The load and smoke tests' own images are never released.
+	if ! d image inspect "$REPO/loadtest:local" >/dev/null 2>&1 || ! d image inspect "$REPO/fixture-server:local" >/dev/null 2>&1; then
+		d build -q -t "$REPO/fixture-server:local" -f "$ROOT/analytics-api/e2e/testdata/fixture-server/Dockerfile" "$ROOT" >/dev/null
+		d build -q -t "$REPO/loadtest:local" -f "$ROOT/loadtest/Dockerfile" "$ROOT" >/dev/null
+	fi
+	deploy -f "$CHART/values-staging.yaml" -f "$tmp/digests.json" --description "staging $version"
+	echo "staging runs $version; next: infrastructure/k8s/tests.sh smoke"
+}
+
 status() {
 	k get pods -n "$NS" -o wide
 	k get pods -n "$RNS" -o wide
@@ -178,6 +208,11 @@ start) start ;;
 images) images ;;
 deploy) shift; deploy "$@" ;;
 up) start; images; deploy ;;
+staging)
+	# Checked before the VM starts.
+	[[ "${2:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: local.sh staging VERSION (for example 0.12.34)" >&2; exit 2; }
+	command -v cosign >/dev/null || { echo "cosign is needed to check the signatures: brew install cosign" >&2; exit 2; }
+	start; staging "$2" ;;
 status) status ;;
 stop) colima stop --profile "$PROFILE" ;;
 *) sed -n '2,12p' "$0"; exit 2 ;;
