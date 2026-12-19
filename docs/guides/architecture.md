@@ -75,7 +75,8 @@ flowchart TB
   ingress[Ingress controller<br/>TLS] --> dash
   ingress -- own host --> coll
   subgraph ns[namespace streamscale — restricted pod security, default deny]
-    dash[dashboard ×2+] --> api[analytics-api ×2–4<br/>HPA on CPU]
+    dash[dashboard ×2+] --> api[analytics-api ×2–4<br/>HPA on CPU, answers requests]
+    apibg[analytics-api-background ×1<br/>reports, checks, clean-ups]
     coll[collector ×2–4<br/>HPA on CPU, optional]
     sp[stream-processor ×1–3<br/>KEDA on Kafka lag]
     pages[extraction-pages ×1–6<br/>KEDA on lag + pending sources]
@@ -91,14 +92,17 @@ flowchart TB
   internet((Internet,<br/>no private ranges))
   pages & docs --> rend
   pages & docs & rend --> proxy --> internet
-  api & sp & pages & docs & cron --> ext
+  api & apibg & sp & pages & docs & cron --> ext
+  apibg -- website checks --> proxy
   coll -- Kafka only --> ext
   coll -- country file --> proxy
   keda[KEDA] -. reads lag .-> ext
 ```
 
 Every allowed connection is listed once in the chart and written as a NetworkPolicy on both ends;
-everything else is denied. On the local test cluster PostgreSQL, Kafka, Redis and the object store run
+everything else is denied. The API runs as two deployments of one image ([P1-1](../p1-api-roles.md)): the
+copies that answer requests scale on CPU and run no background loop; one background copy runs the reports, website
+checks, the extraction sweeper and the clean-ups. Compose keeps one API container that does both. On the local test cluster PostgreSQL, Kafka, Redis and the object store run
 inside the cluster as single-copy StatefulSets; production refuses that and uses external services.
 See the [deployment guide](deployment.md).
 

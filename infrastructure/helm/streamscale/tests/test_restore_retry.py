@@ -14,7 +14,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[3] / "k8s" / "backup.sh"
 STAMP = "20261214-011012Z"
-BEFORE = {"ss-stream-processor": 1, "ss-analytics-api": 2, "ss-dashboard": 2, "ss-egress-proxy": 2,
+BEFORE = {"ss-stream-processor": 1, "ss-analytics-api": 2, "ss-analytics-api-background": 1, "ss-dashboard": 2, "ss-egress-proxy": 2,
           "ss-extraction-pages": 1, "ss-extraction-documents": 0, "ss-extraction-renderer": 1}
 
 # kubectl, as far as backup.sh uses it; the state is one JSON file.

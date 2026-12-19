@@ -4,10 +4,10 @@
 {{- $rns := .Values.rendererNamespace -}}
 {{- /* Every allowed connection, once: from -> to:port. Both ends get a matching rule; everything
      else is denied in both namespaces. Components outside the chart are namespaces. */}}
-{{- $db := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
-{{- $kafka := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
-{{- $redis := list "stream-processor" "analytics-api" "extraction-pages" "extraction-documents" "egress-proxy" -}}
-{{- $s3 := list "analytics-api" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $db := list "stream-processor" "analytics-api" "analytics-api-background" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $kafka := list "stream-processor" "analytics-api" "analytics-api-background" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $redis := list "stream-processor" "analytics-api" "analytics-api-background" "extraction-pages" "extraction-documents" "egress-proxy" -}}
+{{- $s3 := list "analytics-api" "analytics-api-background" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $db = append $db "intelligence-worker" }}{{ $kafka = append $kafka "intelligence-worker" }}{{ end -}}
 {{- if $w.collector.enabled }}{{ $kafka = append $kafka "collector" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $kafka = append $kafka "event-generator" }}{{ end -}}
@@ -20,6 +20,7 @@
   (dict "from" "extraction-renderer" "to" "egress-proxy" "port" 3128)
   (dict "from" "extraction-renderer" "to" "egress-proxy" "port" 3129)
   (dict "from" "analytics-api" "to" "egress-proxy" "port" 3129)
+  (dict "from" "analytics-api-background" "to" "egress-proxy" "port" 3129)
   (dict "from" "extraction-pages" "to" "extraction-renderer" "port" 8085)
   (dict "from" "extraction-documents" "to" "extraction-renderer" "port" 8085)
 -}}
@@ -45,12 +46,12 @@
 {{- $edges = append $edges (dict "fromNs" . "to" "postgres" "port" 5432) }}
 {{- end }}
 {{- end }}
-{{- $metrics := dict "stream-processor" 8081 "analytics-api" 8082 "egress-proxy" 8083 "extraction-renderer" 8085 "extraction-pages" 8084 "extraction-documents" 8084 "intelligence-worker" 8086 "collector" 8085 -}}
+{{- $metrics := dict "stream-processor" 8081 "analytics-api" 8092 "analytics-api-background" 8092 "egress-proxy" 8083 "extraction-renderer" 8085 "extraction-pages" 8084 "extraction-documents" 8084 "intelligence-worker" 8086 "collector" 8085 -}}
 {{- with $np.monitoringNamespace }}
 {{- range $comp, $port := $metrics }}{{ $edges = append $edges (dict "fromNs" $.Values.networkPolicy.monitoringNamespace "to" $comp "port" $port) }}{{ end }}
 {{- end }}
 {{- /* Components in this release, and the namespace each lives in. */}}
-{{- $comps := list "stream-processor" "analytics-api" "dashboard" "egress-proxy" "extraction-renderer" "extraction-pages" "extraction-documents" "setup" -}}
+{{- $comps := list "stream-processor" "analytics-api" "analytics-api-background" "dashboard" "egress-proxy" "extraction-renderer" "extraction-pages" "extraction-documents" "setup" -}}
 {{- if $w.collector.enabled }}{{ $comps = append $comps "collector" }}{{ end -}}
 {{- if $w.intelligenceWorker.enabled }}{{ $comps = append $comps "intelligence-worker" }}{{ end -}}
 {{- if $w.eventGenerator.enabled }}{{ $comps = append $comps "event-generator" }}{{ end -}}

@@ -90,8 +90,30 @@ mailpolicy=$(helm template ss /chart -n streamscale "${production[@]}" --set net
 	awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-analytics-api\n/')
 grep -A1 '203.0.113.0/24' <<<"$mailpolicy" | grep -q 'port: 587' || fail "the API may not reach the mail server: $mailpolicy"
 
+# P1-1: the API runs as two deployments of one image. The serving pods start no background loop; the background
+# pod runs them, opens only its ops port, and gets neither the mail settings nor the service keys.
+grep -A1 'name: API_ROLE' <<<"$api" | grep -q 'value: serve' || fail "the serving API is not API_ROLE=serve"
+bgapi=$(awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-analytics-api-background\n/' "$OUT/production.out")
+[ -n "$bgapi" ] || fail "no background API in the production render"
+grep -A1 'name: API_ROLE' <<<"$bgapi" | grep -q 'value: background' || fail "the background API is not API_ROLE=background"
+if grep -E 'API_SMTP|EXTRACTION_API_KEYS|containerPort: 8082' <<<"$bgapi"; then fail "the background API has settings or a port it must not have"; fi
+grep -q 'replicas: 1' <<<"$bgapi" || fail "the background API does not run one copy"
+grep -q 'path: /readyz, port: ops' <<<"$bgapi" || fail "the background API's readiness is not on its ops port"
+if awk 'BEGIN {RS = "---\n"} /kind: HorizontalPodAutoscaler/ && /name: ss-analytics-api-background\n/' "$OUT/production.out" | grep -q .; then
+	fail "the background API is autoscaled"
+fi
+bgpolicy=$(helm template ss /chart -n streamscale "${production[@]}" --set networkPolicy.mailServer.cidr=203.0.113.0/24 \
+	--set networkPolicy.monitoringNamespace=monitoring | awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-analytics-api-background\n/')
+if grep -q '203.0.113.0/24' <<<"$bgpolicy"; then fail "the background API may reach the mail server"; fi
+grep -B3 'port: 3129' <<<"$bgpolicy" | grep -q 'component: egress-proxy' || fail "the background API cannot check websites"
+for comp in analytics-api analytics-api-background; do
+	helm template ss /chart -n streamscale "${production[@]}" --set networkPolicy.monitoringNamespace=monitoring |
+		awk -v n="name: ss-$comp" 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && index($0, n "\n")' |
+		grep -A1 'kubernetes.io/metadata.name: monitoring' | grep -q 'port: 8092' || fail "monitoring cannot read the metrics of $comp"
+done
+
 # P0-3: every service logs in with its own database role; only the setup job gets the owner's address.
-for svc in stream-processor:processor analytics-api:api extraction-pages:worker extraction-documents:worker; do
+for svc in stream-processor:processor analytics-api:api analytics-api-background:api extraction-pages:worker extraction-documents:worker; do
 	d=$(awk -v n="name: ss-${svc%%:*}" 'BEGIN {RS = "---\n"} /kind: Deployment/ && index($0, n "\n")' "$OUT/production.out")
 	grep -A1 'name: DATABASE_URL' <<<"$d" | grep -q "name: streamscale-database-roles, key: ${svc#*:}}" ||
 		fail "${svc%%:*} does not use its own database role"

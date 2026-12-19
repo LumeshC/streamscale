@@ -16,6 +16,10 @@ type Config struct {
 	// OpsAddr serves /metrics, /healthz and /readyz for operators (Phase 11). It is never
 	// published: the public port's /metrics/* routes are business data.
 	OpsAddr string
+	// Role (P1-1, API_ROLE): "serve" answers requests and starts no background loops; "background" runs the
+	// loops (reports, website checks, the extraction sweeper, clean-ups, the dead-letter recorder) and opens
+	// only the ops port; "all", the default, does both in one process (Compose).
+	Role string
 
 	DatabaseURL string
 	DBMaxConns  int32
@@ -151,10 +155,22 @@ type ExtractionTopics struct {
 	Jobs, Retry, Documents, DocumentsRetry, Completed, Failed, Processed, DLQ string
 }
 
+// API roles (P1-1).
+const (
+	RoleAll        = "all"
+	RoleServe      = "serve"
+	RoleBackground = "background"
+)
+
+// Serves reports whether the process answers requests; RunsLoops whether it runs the background loops.
+func (c Config) Serves() bool    { return c.Role != RoleBackground }
+func (c Config) RunsLoops() bool { return c.Role != RoleServe }
+
 func Load() (Config, error) {
 	c := Config{
 		HTTPAddr:           envcfg.String("API_HTTP_ADDR", ":8082"),
 		OpsAddr:            envcfg.String("API_OPS_ADDR", ":8092"),
+		Role:               envcfg.String("API_ROLE", RoleAll),
 		DatabaseURL:        envcfg.String("DATABASE_URL", "postgres://streamscale:streamscale@localhost:5432/streamscale?sslmode=disable"),
 		DBMaxConns:         conns("API_DB_MAX_CONNS", 10),
 		DBStatementTimeout: ms("API_DB_STATEMENT_TIMEOUT_MS", 10*time.Second),
@@ -266,6 +282,9 @@ func Load() (Config, error) {
 	if c.Auth.SessionTTL <= 0 || c.Auth.SessionIdle <= 0 || c.Auth.SessionIdle > c.Auth.SessionTTL ||
 		c.Auth.LoginMaxFailures < 1 || c.Auth.LoginWindow <= 0 {
 		return Config{}, fmt.Errorf("API_SESSION_* / API_LOGIN_* settings are invalid (idle must be <= TTL)")
+	}
+	if c.Role != RoleAll && c.Role != RoleServe && c.Role != RoleBackground {
+		return Config{}, fmt.Errorf("API_ROLE must be all, serve or background (got %q)", c.Role)
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

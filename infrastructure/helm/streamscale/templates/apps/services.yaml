@@ -4,6 +4,7 @@
 {{- $apps := list
   (dict "component" "stream-processor" "port" 8081 "pdb" 0)
   (dict "component" "analytics-api" "port" 8082 "pdb" 1)
+  (dict "component" "analytics-api-background" "port" 0 "pdb" 0)
   (dict "component" "dashboard" "port" 8080 "pdb" 1)
   (dict "component" "egress-proxy" "port" 3128 "visitPort" 3129 "pdb" 1)
   (dict "component" "extraction-renderer" "port" 8085 "pdb" 0 "namespace" .Values.rendererNamespace)

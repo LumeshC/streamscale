@@ -45,7 +45,8 @@ On Kubernetes most scaling is automatic ([phase-12](../phase-12.md#kubernetes)):
 - **extraction-pages / -documents:** on Kafka lag and unfinished sources; bounded by their topics'
   partitions (6 and 3). Three page workers were the fastest on the 4-CPU test cluster
   ([load results](../benchmarks/phase-12-load.md)); beyond the CPUs available, more workers are slower.
-- **analytics-api, dashboard, renderer:** HPA on CPU (and memory for the renderer).
+- **analytics-api, dashboard, renderer:** HPA on CPU (and memory for the renderer). `ss-analytics-api-background`
+  (the API's loops, [P1-1](../p1-api-roles.md)) is not scaled: one copy, `workloads.analyticsApiBackground.replicas`.
 - **Per-site politeness** (`EGRESS_DOMAIN_CONCURRENCY`, `EGRESS_DOMAIN_RPS`) holds across all proxies and
   workers, so adding workers never hits one website harder.
 
