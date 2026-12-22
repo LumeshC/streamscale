@@ -78,7 +78,8 @@ func main() {
 		lag = kafkalag.New(kafkalag.Options{Brokers: cfg.KafkaBrokers, GroupID: cfg.KafkaGroupID, Topic: cfg.KafkaTopic, Timeout: cfg.KafkaTimeout})
 	}
 
-	routes, protect, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics})
+	bg := newLoops(reg, cfg.RunsLoops(), log)
+	routes, protect, skipTimeout, stopExt, err := setupExtraction(ctx, cfg, log, observability{reg, tracer, redisMetrics, bg})
 	if err != nil {
 		log.Error("extraction setup", "err", err)
 		os.Exit(2)
@@ -113,6 +114,14 @@ func main() {
 		defer cancel()
 		_ = ops.Shutdown(c)
 	}()
+
+	if !cfg.Serves() {
+		// P1-1: the background role opens only the ops port (health and metrics) and runs its loops until stopped.
+		log.Info("background role: no public listener", "loops", bg.names)
+		<-ctx.Done()
+		log.Info("shutdown complete")
+		return
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

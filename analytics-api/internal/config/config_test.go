@@ -47,3 +47,26 @@ func TestConnectionLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestRole(t *testing.T) {
+	for role, want := range map[string][2]bool{"": {true, true}, "all": {true, true}, "serve": {true, false}, "background": {false, true}} {
+		t.Run(role, func(t *testing.T) {
+			if role != "" {
+				t.Setenv("API_ROLE", role)
+			}
+			c, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := [2]bool{c.Serves(), c.RunsLoops()}; got != want {
+				t.Fatalf("API_ROLE=%q: serves, loops = %v, want %v", role, got, want)
+			}
+		})
+	}
+	for _, bad := range []string{"Serve", "worker", " all"} {
+		t.Setenv("API_ROLE", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "API_ROLE") {
+			t.Fatalf("API_ROLE=%q accepted (err %v)", bad, err)
+		}
+	}
+}

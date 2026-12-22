@@ -164,6 +164,11 @@ workloads:
   analyticsApi:
     autoscaling: {minReplicas: 2, maxReplicas: 4, cpuUtilization: 70}
     resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 512Mi}}
+  analyticsApiBackground:
+    # P1-1: the API's background loops (reports, website checks, sweeper, clean-ups), apart from the pods that
+    # answer requests. The loops are safe to run in more than one pod; one is enough.
+    replicas: 1
+    resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
   dashboard:
     autoscaling: {minReplicas: 2, maxReplicas: 3, cpuUtilization: 70}
     resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 128Mi}}

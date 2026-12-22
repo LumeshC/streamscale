@@ -654,6 +654,35 @@ deployed_state() {
 	done | sort
 }
 
+# streamscale_api_background_loops of every API pod, read through its ops port (P1-1): 0 in each serving pod,
+# 5 in the background pod (sweeper, reports, website checks, account clean-up, dead-letter recorder).
+api_loops() {
+	local comp want pod port pid got bad=""
+	for comp in analytics-api:0 analytics-api-background:5; do
+		want=${comp#*:}
+		for pod in $(k get pods -l "app.kubernetes.io/component=${comp%%:*}" --field-selector=status.phase=Running -o name); do
+			port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+			k port-forward --address 127.0.0.1 "$pod" "$port:8092" >"$TMP/pf" 2>&1 &
+			pid=$!
+			got=""
+			for _ in $(seq 1 60); do
+				if grep -q '^Forwarding from' "$TMP/pf"; then
+					got=$(curl -fsS "http://127.0.0.1:$port/metrics" | awk '$1 == "streamscale_api_background_loops" {print $2}') && [ -n "$got" ] && break
+				fi
+				kill -0 "$pid" 2>/dev/null || break
+				sleep 0.5
+			done
+			kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+			log "$pod: ${got:-no answer} background loops"
+			if [ "$got" != "$want" ]; then
+				bad=1
+				log "port-forward said: $(tr '\n' ' ' <"$TMP/pf")"
+			fi
+		done
+	done
+	[ -z "$bad" ]
+}
+
 smoke() {
 	local run t0 dep n stamp
 	run=smoke-$(date +%s)
@@ -674,6 +703,9 @@ smoke() {
 	lt extract -run "$run-pdf" -sources 1 -render never -url 'http://fixtures.test/fixtures/sample.pdf?lt=%s-%d' || smoke_fail "document"
 	n=$(psql "SELECT count(*) FROM extraction_sources WHERE normalized_url LIKE '%lt=$run%' AND status = 'succeeded'")
 	[ "$n" = 12 ] || smoke_fail "$n of 12 sources succeeded"
+
+	step "the API's roles (P1-1): the serving pods run no background loop, the background pod runs all five"
+	api_loops || smoke_fail "background loops"
 
 	step "network policies: a page worker reaches Kafka and PostgreSQL, not the API or the internet"
 	k exec deploy/ss-extraction-pages -- python -c '
@@ -708,9 +740,11 @@ sys.exit(bool(bad))' || smoke_fail "network policies"
 	[ -n "$stamp" ] || smoke_fail "no backup"
 	KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" check || smoke_fail "restore check"
 	if KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" restore 19990101-000000Z --yes-replace-data; then smoke_fail "restored a backup that does not exist"; fi
-	[ "$(k get deploy ss-analytics-api -o jsonpath='{.spec.replicas}')" = 0 ] || smoke_fail "the API runs after a failed restore"
+	for dep in ss-analytics-api ss-analytics-api-background; do
+		[ "$(k get deploy "$dep" -o jsonpath='{.spec.replicas}')" = 0 ] || smoke_fail "$dep runs after a failed restore"
+	done
 	KUBE_CONTEXT=$KCTX "$ROOT/infrastructure/k8s/backup.sh" restore "$stamp" --yes-replace-data || smoke_fail "restore"
-	for dep in ss-analytics-api ss-dashboard ss-egress-proxy ss-stream-processor; do
+	for dep in ss-analytics-api ss-analytics-api-background ss-dashboard ss-egress-proxy ss-stream-processor; do
 		[ "$(k get deploy "$dep" -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null || smoke_fail "$dep does not run after the restore"
 	done
 	n=$(psql "SELECT count(*) FROM extraction_sources WHERE normalized_url LIKE '%lt=$run%' AND status = 'succeeded'")

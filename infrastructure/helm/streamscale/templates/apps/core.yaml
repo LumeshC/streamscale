@@ -55,13 +55,22 @@ spec:
           volumeMounts: [{name: tmp, mountPath: /tmp}]
       volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 ---
-{{- $c = dict "root" . "component" "analytics-api" }}
+{{- /* P1-1: one image, two deployments. "serve" answers requests and runs no background loop; "background" runs
+     the loops (reports, website checks, the extraction sweeper, clean-ups, the dead-letter recorder) and opens
+     only its ops port. Email is sent only while answering requests, so only "serve" gets the mail settings. */}}
+{{- range $role := list "serve" "background" }}
+{{- $serve := eq $role "serve" }}
+{{- with $ }}
+{{- $c = dict "root" . "component" (ternary "analytics-api" "analytics-api-background" $serve) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "ss.svc" $c }}
   labels: {{- include "ss.labels" $c | nindent 4 }}
 spec:
+  {{- if not $serve }}
+  replicas: {{ $w.analyticsApiBackground.replicas }}
+  {{- end }}
   revisionHistoryLimit: 3
   {{- include "ss.strategy" . | nindent 2 }}
   selector:
@@ -78,14 +87,20 @@ spec:
           image: {{ include "ss.image" (dict "root" . "name" "analytics-api") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
-          ports: [{name: http, containerPort: 8082}]
+          ports:
+            {{- if $serve }}
+            - {name: http, containerPort: 8082}
+            {{- end }}
+            - {name: ops, containerPort: 8092}
           env:
             {{- include "ss.env.common" . | nindent 12 }}
             {{- include "ss.env.kafka" . | nindent 12 }}
             {{- include "ss.env.db" (dict "root" . "role" "api") | nindent 12 }}
             {{- include "ss.env.redis" . | nindent 12 }}
             {{- include "ss.env.s3" . | nindent 12 }}
+            - {name: API_ROLE, value: {{ $role }}}
             - {name: API_HTTP_ADDR, value: ":8082"}
+            - {name: API_OPS_ADDR, value: ":8092"}
             - {name: API_DB_MAX_CONNS, value: "10"}
             - {name: API_REQUEST_TIMEOUT_MS, value: "5000"}
             - {name: API_KAFKA_ENABLED, value: "true"}
@@ -115,7 +130,7 @@ spec:
             - {name: API_SIGNUP_ENABLED, value: {{ .signupEnabled | quote }}}
             - {name: API_SIGNUPS_PER_HOUR, value: {{ .signupsPerHour | quote }}}
             - {name: API_EMAILS_PER_ADDRESS_PER_HOUR, value: {{ .emailsPerAddressPerHour | quote }}}
-            {{- if .smtp.addr }}
+            {{- if and $serve .smtp.addr }}
             - {name: API_SMTP_ADDR, value: {{ .smtp.addr | quote }}}
             - {name: API_SMTP_TLS, value: {{ .smtp.tls | quote }}}
             - {name: API_SMTP_FROM, value: {{ required "config.accounts.smtp.from is required with smtp.addr" .smtp.from | quote }}}
@@ -127,15 +142,24 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if $serve }}
             {{- with .Values.apiKeysSecret.name }}
             - name: EXTRACTION_API_KEYS
               valueFrom: {secretKeyRef: {name: {{ . }}, key: {{ $.Values.apiKeysSecret.key }}}}
             {{- end }}
+            {{- end }}
+          {{- if $serve }}
           {{- include "ss.probes" (dict "port" "http" "live" "/health" "ready" "/health") | nindent 10 }}
           resources: {{- toYaml $w.analyticsApi.resources | nindent 12 }}
+          {{- else }}
+          {{- include "ss.probes" (dict "port" "ops" "live" "/healthz" "ready" "/readyz") | nindent 10 }}
+          resources: {{- toYaml $w.analyticsApiBackground.resources | nindent 12 }}
+          {{- end }}
           volumeMounts: [{name: tmp, mountPath: /tmp}]
       volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
 ---
+{{- end }}
+{{- end }}
 {{- $c = dict "root" . "component" "dashboard" }}
 apiVersion: apps/v1
 kind: Deployment

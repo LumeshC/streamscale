@@ -55,7 +55,7 @@ latest_stamp() {
 
 # ---- stopping and starting the applications ----
 
-APPS=(stream-processor analytics-api dashboard extraction-pages extraction-documents egress-proxy event-generator intelligence-worker loadtest)
+APPS=(stream-processor analytics-api analytics-api-background dashboard extraction-pages extraction-documents egress-proxy event-generator intelligence-worker loadtest)
 SCALED=(stream-processor extraction-pages extraction-documents intelligence-worker)
 
 # How many copies each application had is kept in the cluster until they run again, so a restore that

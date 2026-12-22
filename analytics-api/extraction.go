@@ -37,6 +37,7 @@ type observability struct {
 	reg    *prometheus.Registry
 	tracer *obs.QueryTracer
 	redis  *obs.RedisMetrics
+	loops  *loops // P1-1: started only in a role that runs them
 }
 
 func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, ob observability) ([]httpx.MethodRoute,
@@ -45,6 +46,9 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 	envKeys, err := auth.ParseEnvKeys(ec.APIKeys)
 	if err != nil {
 		return nil, nil, nil, nil, err
+	}
+	if !ec.Enabled && !cfg.Serves() {
+		return nil, nil, nil, nil, errors.New("API_ROLE=background needs API_EXTRACTION_ENABLED: its loops are part of extraction")
 	}
 	if !ec.Enabled {
 		// Accounts are part of these routes. Without them analytics stays closed to everyone but
@@ -167,14 +171,18 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		},
 	}
 	sweepCtx, cancelSweep := context.WithCancel(ctx)
-	go svc.RunSweeper(sweepCtx, store) // dispatch/lease recovery needs Kafka; job purge does not
-	if mailQueue != nil {
+	bg := ob.loops
+	// Dispatch and lease recovery need Kafka; the job purge does not.
+	bg.start("extraction-sweeper", func() { svc.RunSweeper(sweepCtx, store) })
+	// Requests queue the emails, so the queue runs where requests are answered.
+	if mailQueue != nil && cfg.Serves() {
 		go mailQueue.Run(sweepCtx)
 	}
 	siteStore, siteMetrics := sites.NewPostgres(pool), sites.NewMetrics(ob.reg)
 	if pub != nil { // Phase 13: without Kafka nothing can be read, so reports wait
-		go (&sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval,
-			Measured: ec.ReportMeasured, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
+		runner := &sites.Runner{Store: siteStore, Dispatch: svc, Policy: policy, Interval: ec.ReportInterval,
+			Measured: ec.ReportMeasured, Log: log, Metrics: siteMetrics}
+		bg.start("site-reports", func() { runner.Run(sweepCtx) })
 	}
 	checkEvery := time.Duration(0)
 	// P0-2: website ownership. DNS records are always looked up; pages and files only through the egress proxy.
@@ -190,12 +198,13 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 		}
 		checkEvery = ec.CheckInterval
 		verifier.Get = prober.Get
-		go (&sites.Monitor{Store: siteStore, Prober: prober, Policy: policy, Every: checkEvery, Pages: ec.ReportPages,
-			Timeout: ec.ReportTimeout, Log: log, Metrics: siteMetrics}).Run(sweepCtx)
+		monitor := &sites.Monitor{Store: siteStore, Prober: prober, Policy: policy, Every: checkEvery, Pages: ec.ReportPages,
+			Timeout: ec.ReportTimeout, Log: log, Metrics: siteMetrics}
+		bg.start("site-checks", func() { monitor.Run(sweepCtx) })
 	} else {
 		log.Warn("regular checks of websites disabled: EGRESS_VISIT_PROXY_URL is not set")
 	}
-	go func() { // expired sessions
+	bg.start("account-cleanup", func() { // expired sessions, links and unconfirmed accounts
 		t := time.NewTicker(10 * time.Minute)
 		defer t.Stop()
 		for {
@@ -215,14 +224,15 @@ func setupExtraction(ctx context.Context, cfg config.Config, log *slog.Logger, o
 				}
 			}
 		}
-	}()
+	})
 	if cfg.KafkaEnabled && ec.DLQRecorder { // Phase 10.3: record DLQ messages for the admin view
 		rec := &extraction.DLQRecorder{Brokers: cfg.KafkaBrokers, GroupID: ec.DLQGroup,
 			Topics: []string{ec.Topics.DLQ, intelcontract.TopicDLQ}, Store: store, Log: log, Metrics: metrics}
-		go rec.Run(sweepCtx)
+		bg.start("dead-letter-recorder", func() { rec.Run(sweepCtx) })
 	}
 	stops = append([]func(){cancelSweep}, stops...)
 
+	log.Info("API role", "role", cfg.Role, "background_loops", bg.names)
 	log.Info("extraction routes enabled", "env_keys", envKeys.Configured(), "kafka", pub != nil, "s3", objects != nil,
 		"cookie_secure", cfg.Auth.CookieSecure, "email", mailQueue != nil, "signup", authSvc.SignupOpen())
 
