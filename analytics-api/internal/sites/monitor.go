@@ -119,6 +119,7 @@ func (m *Monitor) claim(ctx context.Context, slots chan struct{}, wg *sync.WaitG
 			defer cancel()
 			m.failed(ctx, "save check", m.Store.saveCheck(c, d.site, at, r, missedChecks*m.Every))
 			m.Metrics.checked(r.Result)
+			m.Metrics.checkEnded(m.time().Sub(d.due), m.Every)
 		})
 	}
 	return nil

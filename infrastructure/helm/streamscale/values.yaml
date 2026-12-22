@@ -140,6 +140,16 @@ infra:
   postgres:
     storage: 5Gi
     resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+    # P1-2: wal-g archives every WAL segment (at the latest timeoutSeconds after it started) to this bucket of the
+    # built-in object store, and a sidecar takes a base backup every everyHours and keeps the newest keep, for
+    # restores to a point in time (docs/guides/backup.md#point-in-time-recovery).
+    walArchive:
+      enabled: true
+      bucket: streamscale-wal
+      timeoutSeconds: 60
+      everyHours: 24
+      keep: 7
+      resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}
   kafka:
     storage: 5Gi
     clusterId: MkU3OEVBNTcwNTJENDM2Qk

@@ -107,6 +107,8 @@ class GuideRun:
     provider: str
     model: str
     trace_parent: str | None = None
+    # P1-2: seconds since the question was asked, by the database's clock at the claim.
+    waited_s: float = 0.0
 
 
 _GUIDE_CLAIM = """UPDATE site_guide_runs SET status = 'running', attempts = attempts + 1, lease_owner = %s,
@@ -117,7 +119,7 @@ _GUIDE_CLAIM = """UPDATE site_guide_runs SET status = 'running', attempts = atte
                               ORDER BY next_attempt_at, created_at
                               LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING run_id::text, report_id::text, owner, kind, question, input, attempts, max_attempts, provider, model,
-                   trace_parent"""
+                   trace_parent, EXTRACT(EPOCH FROM now() - created_at)::float8 AS waited_s"""
 
 _GUIDE_FINISH = sql.SQL(
     """UPDATE site_guide_runs SET {sets}, lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),

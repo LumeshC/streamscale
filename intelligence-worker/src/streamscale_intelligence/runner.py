@@ -164,6 +164,8 @@ class Runner:
                     self.store.fail_guide(run, self.worker_id, err, retry_at, self._ms(started))
                     if mx is not None:
                         mx.failed(feature, err.code, retry_at is not None, time.monotonic() - started)
+                        if retry_at is None:
+                            mx.guide_ended(feature, "failed", run.waited_s + time.monotonic() - started)
                     log.warning(
                         "guide run failed" if retry_at is None else "guide run will retry",
                         extra={
@@ -187,9 +189,12 @@ class Runner:
                         None,
                         self._ms(started),
                     )
+                    if mx is not None:
+                        mx.guide_ended(feature, "failed", run.waited_s + time.monotonic() - started)
                     return True
                 self.store.succeed_guide(run, self.worker_id, result.output, result.usage, self._ms(started))
                 if mx is not None:
+                    mx.guide_ended(feature, "succeeded", run.waited_s + time.monotonic() - started)
                     mx.succeeded(
                         feature,
                         run.model,

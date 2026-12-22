@@ -53,6 +53,8 @@ func Route(reg *prometheus.Registry) func(*http.ServeMux) {
 // Buckets for latencies from 1 ms to 2 min, and for long work up to 10 min.
 var (
 	FastBuckets = []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 120}
+	// HTTPBuckets: FastBuckets with 0.3 s, the latency objective of the API (P1-2).
+	HTTPBuckets = []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .3, .5, 1, 2.5, 5, 10, 30, 60, 120}
 	SlowBuckets = []float64{.05, .1, .25, .5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600}
 	// LagBuckets covers event age from 10 ms to one day (backlogs show up here).
 	LagBuckets = []float64{.01, .05, .1, .5, 1, 5, 10, 30, 60, 300, 900, 3600, 21600, 86400}
@@ -73,7 +75,7 @@ func NewHTTPMetrics(reg prometheus.Registerer) *HTTPMetrics {
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: Namespace, Name: "http_requests_total",
 			Help: "HTTP requests by route template, method and status code."}, []string{"route", "method", "code"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: Namespace, Name: "http_request_seconds",
-			Help: "HTTP request duration by route template and method.", Buckets: FastBuckets}, []string{"route", "method"}),
+			Help: "HTTP request duration by route template and method.", Buckets: HTTPBuckets}, []string{"route", "method"}),
 		inflight: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: Namespace, Name: "http_inflight_requests",
 			Help: "HTTP requests being served."}),
 	}

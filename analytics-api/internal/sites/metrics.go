@@ -17,7 +17,17 @@ type Metrics struct {
 	checkErrors  prometheus.Counter
 	late         prometheus.Gauge
 	verifies     *prometheus.CounterVec // P0-2
+	reportSLO    *prometheus.CounterVec // P1-2
+	checkSLO     *prometheus.CounterVec // P1-2
 }
+
+// P1-2 service level objectives (docs/guides/operations.md#service-level-objectives): a report of up to
+// ReportSLOPages pages is on time if it ends within ReportSLOTarget; a check is on time if it ends less than one
+// interval after it was due, so the newest result of a website is never older than two intervals.
+const (
+	ReportSLOTarget = 30 * time.Minute
+	ReportSLOPages  = 100
+)
 
 // NewMetrics registers the report metrics.
 func NewMetrics(reg prometheus.Registerer) *Metrics {
@@ -41,7 +51,21 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		Help: "Watched websites whose check is more than three intervals late."})
 	m.verifies = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "site_verifications_total",
 		Help: "Checks whether a user controls a website, by result (verified, not_found)."}, []string{"result"})
-	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds, m.checks, m.checkErrors, m.late, m.verifies)
+	m.reportSLO = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "site_report_slo_total",
+		Help: "Ended reports by size (pages: up_to_100, over_100) and whether they ended within 30 minutes (result: met, " +
+			"missed). Reports stopped at their time limit are missed; cancelled reports are not counted."}, []string{"pages", "result"})
+	m.checkSLO = prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "site_check_slo_total",
+		Help: "Checks by whether they ended less than one interval after they were due (result: met, missed)."}, []string{"result"})
+	reg.MustRegister(m.startedTotal, m.endedTotal, m.steps, m.seconds, m.checks, m.checkErrors, m.late, m.verifies,
+		m.reportSLO, m.checkSLO)
+	for _, size := range []string{"up_to_100", "over_100"} {
+		for _, r := range []string{"met", "missed"} {
+			m.reportSLO.WithLabelValues(size, r)
+		}
+	}
+	for _, r := range []string{"met", "missed"} {
+		m.checkSLO.WithLabelValues(r)
+	}
 	m.verifies.WithLabelValues("verified")
 	m.verifies.WithLabelValues("not_found")
 	for _, r := range []string{checkUp, checkDown, checkUnknown} {
@@ -84,6 +108,33 @@ func (m *Metrics) took(d time.Duration) {
 	if m != nil {
 		m.seconds.Observe(d.Seconds())
 	}
+}
+
+// reportEnded counts an ended report against its objective (P1-2).
+func (m *Metrics) reportEnded(reason string, pages int, d time.Duration) {
+	if m == nil || reason == endCancelled {
+		return
+	}
+	size, result := "up_to_100", "met"
+	if pages > ReportSLOPages {
+		size = "over_100"
+	}
+	if reason == endTimeLimit || d > ReportSLOTarget {
+		result = "missed"
+	}
+	m.reportSLO.WithLabelValues(size, result).Inc()
+}
+
+// checkEnded counts a check against its objective (P1-2): late is how long after it was due it ended.
+func (m *Metrics) checkEnded(late, every time.Duration) {
+	if m == nil {
+		return
+	}
+	result := "met"
+	if late >= every {
+		result = "missed"
+	}
+	m.checkSLO.WithLabelValues(result).Inc()
 }
 
 func (m *Metrics) checked(result string) {

@@ -49,6 +49,6 @@ make windows                     # newest closed window is at most ~2 minutes ol
 
 | | Value | Source |
 |---|---|---|
-| RPO (data that may be lost) | 24 hours: daily backups | decision D4 |
+| RPO (data that may be lost) | Database: about 1 minute, to any moment of the last 7 days ([point-in-time recovery](backup.md#point-in-time-recovery), P1-2), while the object store and its archive survive. Objects, and everything if the machine is lost: 24 hours, daily backups | decision D4, P1-2 |
 | RTO (time to restore after losing the database and object store) | measured in the restore drill: see the [backup guide](backup.md#restore-drill) | `infrastructure/k8s/backup.sh drill` |
 | Kafka outage | no loss while Kafka keeps the events (7 days, or 1 day with event retention) | failure tests |

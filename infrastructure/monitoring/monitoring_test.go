@@ -26,6 +26,8 @@ var exporterMetrics = map[string]bool{
 	"kafka_brokers": true, "kafka_topic_partition_current_offset": true, "kafka_topic_partition_oldest_offset": true,
 	"kafka_consumergroup_lag": true, "kafka_consumergroup_current_offset": true,
 	"prometheus_tsdb_storage_blocks_bytes": true,
+	// postgres-exporter v0.21.1, checked against a running exporter on 2026-12-22 (P1-2).
+	"pg_stat_archiver_failed_count": true, "pg_stat_archiver_archived_count": true,
 	// Client-library collectors (Go and Python services).
 	"process_cpu_seconds_total": true, "process_resident_memory_bytes": true, "process_start_time_seconds": true,
 	"process_open_fds": true, "go_goroutines": true,
@@ -33,7 +35,7 @@ var exporterMetrics = map[string]bool{
 }
 
 var (
-	metricToken = regexp.MustCompile(`\b(streamscale_[a-z0-9_]+|kafka_[a-z_]+|pg_[a-z_]+|redis_[a-z_]+|process_[a-z_]+|go_[a-z_]+|prometheus_[a-z_]+|up|ALERTS)\b`)
+	metricToken = regexp.MustCompile(`\b(slo:[a-z0-9_:]+|streamscale_[a-z0-9_]+|kafka_[a-z_]+|pg_[a-z_]+|redis_[a-z_]+|process_[a-z_]+|go_[a-z_]+|prometheus_[a-z_]+|up|ALERTS)\b`)
 	braces      = regexp.MustCompile(`\{[^}]*\}`)
 	byClause    = regexp.MustCompile(`\b(by|without|on|ignoring)\s*\([^)]*\)`)
 )
@@ -131,9 +133,10 @@ type panel struct {
 func TestDashboards(t *testing.T) {
 	src := sourceText(t)
 	files, err := filepath.Glob("grafana/dashboards/*.json")
-	if err != nil || len(files) != 9 {
-		t.Fatalf("want 9 dashboards, got %d (%v)", len(files), err)
+	if err != nil || len(files) != 10 {
+		t.Fatalf("want 10 dashboards, got %d (%v)", len(files), err)
 	}
+	recorded := recordedSeries(t)
 	uids := map[string]string{}
 	used := map[string]bool{}
 	for _, f := range files {
@@ -174,7 +177,11 @@ func TestDashboards(t *testing.T) {
 				}
 				for _, n := range names {
 					used[n] = true
-					if strings.HasPrefix(n, "streamscale_") {
+					if strings.HasPrefix(n, "slo:") {
+						if !recorded[n] {
+							t.Errorf("%s/%s: %s is not recorded in prometheus/slo.yml", f, p.Title, n)
+						}
+					} else if strings.HasPrefix(n, "streamscale_") {
 						if !defined(src, n) {
 							t.Errorf("%s/%s: metric %s is not defined by any service", f, p.Title, n)
 						}
@@ -245,7 +252,7 @@ func TestAlertRules(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"AnalyticsWindowsFailing", "ApiErrorRateHigh", "BrowserFailuresHigh", "CountryDatabaseOld", "DatabaseConnectionsExhausted", "DatabasePoolSaturated", "DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "EventsWaitingForDatabase", "ExtractionFailureRateHigh", "ExtractionRetryRateHigh", "ExtractionWorkerRetrying", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit", "RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting", "SiteChecksStopped", "SiteReportsFailing", "VisitTotalsFailing", "VisitsFlood", "VisitsLost", "VisitsRefused", "VisitsWaiting"}
+	want := []string{"AnalyticsWindowsFailing", "ApiErrorRateHigh", "BrowserFailuresHigh", "CountryDatabaseOld", "DatabaseConnectionsExhausted", "DatabasePoolSaturated", "DeadLettersGrowing", "EventProcessorStalled", "EventRetentionFailing", "EventsDeadLettered", "EventsWaitingForDatabase", "ExtractionFailureRateHigh", "ExtractionRetryRateHigh", "ExtractionWorkerRetrying", "ExtractionWorkerStalled", "KafkaConsumerLagCritical", "KafkaConsumerLagHigh", "MonitoringStorageNearLimit", "PostgresWALArchiveFailing", "RedisDown", "RedisSlow", "ServiceDown", "ServiceRestarting", "SiteChecksStopped", "SiteReportsFailing", "VisitTotalsFailing", "VisitsFlood", "VisitsLost", "VisitsRefused", "VisitsWaiting"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("alerts %v", names)
 	}
@@ -256,4 +263,95 @@ func TestMetricsInIgnoresLabels(t *testing.T) {
 	if strings.Join(got, ",") != "kafka_consumergroup_lag,up" {
 		t.Fatal(got)
 	}
+}
+
+// TestSLORules (P1-2): every objective's rules use metrics a service defines, and every burn-rate alert has a
+// severity, a summary and a runbook section in the operations guide.
+func TestSLORules(t *testing.T) {
+	src := sourceText(t)
+	raw, err := os.ReadFile("prometheus/slo.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Groups []struct {
+			Rules []struct {
+				Record      string            `yaml:"record"`
+				Alert       string            `yaml:"alert"`
+				Expr        string            `yaml:"expr"`
+				Labels      map[string]string `yaml:"labels"`
+				Annotations map[string]string `yaml:"annotations"`
+			} `yaml:"rules"`
+		} `yaml:"groups"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	guide, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "guides", "operations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]bool{}
+	for _, line := range strings.Split(string(guide), "\n") {
+		if h, ok := strings.CutPrefix(line, "#### "); ok {
+			anchors[strings.ReplaceAll(strings.ToLower(strings.TrimSpace(h)), " ", "-")] = true
+		}
+	}
+	slos := map[string]bool{}
+	var alerts []string
+	for _, g := range doc.Groups {
+		for _, r := range g.Rules {
+			slos[r.Labels["slo"]] = true
+			for _, n := range metricsIn(r.Expr) {
+				switch {
+				case strings.Contains(n, ":"): // a recorded series of this file
+				case strings.HasPrefix(n, "streamscale_"):
+					if !defined(src, n) {
+						t.Errorf("%s%s: metric %s is not defined by any service", r.Record, r.Alert, n)
+					}
+				case n != "vector":
+					t.Errorf("%s%s: metric %s is not a StreamScale metric", r.Record, r.Alert, n)
+				}
+			}
+			if r.Alert == "" {
+				continue
+			}
+			alerts = append(alerts, r.Alert)
+			if s := r.Labels["severity"]; s != "warning" && s != "critical" {
+				t.Errorf("%s: severity %q", r.Alert, s)
+			}
+			if r.Annotations["summary"] == "" || r.Annotations["description"] == "" {
+				t.Errorf("%s: no summary or description", r.Alert)
+			}
+			anchor := strings.TrimPrefix(r.Annotations["runbook"], "docs/guides/operations.md#")
+			if !anchors[anchor] {
+				t.Errorf("%s: runbook %q has no #### section in docs/guides/operations.md", r.Alert, r.Annotations["runbook"])
+			}
+		}
+	}
+	for _, s := range []string{"api-availability", "api-latency", "report-completion", "check-freshness", "guide-answer"} {
+		if !slos[s] {
+			t.Errorf("no rules for objective %s", s)
+		}
+	}
+	if len(alerts) != 13 {
+		t.Errorf("%d burn-rate alerts: %v", len(alerts), alerts)
+	}
+}
+
+// recordedSeries are the series prometheus/slo.yml records (P1-2).
+func recordedSeries(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile("prometheus/slo.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*- record: (\S+)`).FindAllStringSubmatch(string(raw), -1) {
+		out[m[1]] = true
+	}
+	if len(out) == 0 {
+		t.Fatal("slo.yml records nothing")
+	}
+	return out
 }

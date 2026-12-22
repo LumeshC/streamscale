@@ -130,6 +130,19 @@ capabilities:
   valueFrom: {secretKeyRef: {name: {{ .Values.redis.secret.name }}, key: {{ .Values.redis.secret.key }}}}
 {{- end -}}
 
+{{/* P1-2: where wal-g keeps the built-in PostgreSQL's WAL and base backups. */}}
+{{- define "ss.env.walg" -}}
+- {name: WALG_S3_PREFIX, value: {{ printf "s3://%s/postgres" .Values.infra.postgres.walArchive.bucket | quote }}}
+- {name: AWS_ENDPOINT, value: {{ include "ss.s3Endpoint" . | quote }}}
+- {name: AWS_REGION, value: us-east-1}
+- {name: AWS_S3_FORCE_PATH_STYLE, value: "true"}
+- {name: WALG_COMPRESSION_METHOD, value: lz4}
+- name: AWS_ACCESS_KEY_ID
+  valueFrom: {secretKeyRef: {name: {{ .Values.s3.secret.name }}, key: {{ .Values.s3.secret.accessKeyKey }}}}
+- name: AWS_SECRET_ACCESS_KEY
+  valueFrom: {secretKeyRef: {name: {{ .Values.s3.secret.name }}, key: {{ .Values.s3.secret.secretKeyKey }}}}
+{{- end -}}
+
 {{- define "ss.env.s3" -}}
 - name: S3_ENDPOINT
   value: {{ include "ss.s3Endpoint" . | quote }}

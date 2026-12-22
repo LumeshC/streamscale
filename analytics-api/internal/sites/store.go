@@ -592,6 +592,7 @@ type Step struct {
 	Batch *Batch        // pages to read next
 	End   string        // why the report ended, if it did
 	Took  time.Duration // from the start of an ended report
+	Pages int           // the report's page limit (P1-2: its objective depends on its size)
 }
 
 // Advance moves one report on: it takes over the outcomes of finished pages, adds the addresses they
@@ -627,7 +628,7 @@ func (p *Postgres) Advance(ctx context.Context, policy netguard.Policy, id strin
 		if err != nil {
 			return err
 		}
-		st.Took = now.Sub(started)
+		st.Took, st.Pages = now.Sub(started), limit
 		if !now.Before(deadline) {
 			if st.End, err = endAtDeadline(ctx, tx, id); err != nil {
 				return err

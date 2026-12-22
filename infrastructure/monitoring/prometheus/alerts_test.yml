@@ -493,3 +493,27 @@ tests:
             exp_annotations:
                   summary: "The country database is 46d 1h 0m 0s old"
                   runbook: "docs/phase-11.md#countrydatabaseold"
+
+  # P1-2: failed archiving alerts; failures between successes (a retry that worked) do not.
+  - name: wal archiving
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_archiver_failed_count{job="postgres"}'
+        values: "0x10 1+1x20 21+0x40 21+1x60"
+      - series: 'pg_stat_archiver_archived_count{job="postgres"}'
+        values: "0+1x31 31+1x40 71+0x60"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PostgresWALArchiveFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: PostgresWALArchiveFailing
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: PostgresWALArchiveFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, job: postgres }
+            exp_annotations:
+              summary: "PostgreSQL cannot archive its WAL: restores to a point in time stop at the last archived segment"
+              description: "PostgreSQL keeps the segments and retries; its disk fills while this lasts."
+              runbook: "docs/phase-11.md#postgreswalarchivefailing"

@@ -40,6 +40,7 @@
 {{- range $f := $kafka }}{{ $edges = append $edges (dict "from" $f "to" "kafka" "port" 9092) }}{{ end }}
 {{- range $f := $redis }}{{ $edges = append $edges (dict "from" $f "to" "redis" "port" 6379) }}{{ end }}
 {{- range $f := $s3 }}{{ $edges = append $edges (dict "from" $f "to" "objectstore" "port" 7070) }}{{ end }}
+{{- if .Values.infra.postgres.walArchive.enabled }}{{ $edges = append $edges (dict "from" "postgres" "to" "objectstore" "port" 7070) }}{{ end }}
 {{- $edges = append $edges (dict "from" "kafka" "to" "kafka" "port" 9092) }}
 {{- with $np.kedaNamespace }}
 {{- $edges = append $edges (dict "fromNs" . "to" "kafka" "port" 9092) }}

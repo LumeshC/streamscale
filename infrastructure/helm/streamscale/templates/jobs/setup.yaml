@@ -113,6 +113,9 @@ containers:
     securityContext: {{- include "ss.containerSecurity" dict | nindent 6 }}
     env:
       {{- include "ss.env.s3" . | nindent 6 }}
+      {{- if .Values.infra.postgres.walArchive.enabled }}
+      - {name: WAL_BUCKET, value: {{ .Values.infra.postgres.walArchive.bucket | quote }}}
+      {{- end }}
     command: [python, -c]
     args:
       - |
@@ -122,12 +125,16 @@ containers:
                           aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"],
                           aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
                           config=Config(s3={"addressing_style": "path"}))
-        bucket = os.environ["S3_BUCKET"]
+        # WAL_BUCKET (P1-2): WAL and base backups, apart from the extraction bucket and its clean-up.
+        buckets = [b for b in (os.environ["S3_BUCKET"], os.environ.get("WAL_BUCKET")) if b]
         for _ in range(100):
             try:
-                if bucket not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
-                    s3.create_bucket(Bucket=bucket)
-                print("bucket", bucket, "ready"); break
+                have = [b["Name"] for b in s3.list_buckets().get("Buckets", [])]
+                for bucket in buckets:
+                    if bucket not in have:
+                        s3.create_bucket(Bucket=bucket)
+                    print("bucket", bucket, "ready")
+                break
             except Exception as exc:
                 print("waiting for object store:", type(exc).__name__); time.sleep(3)
         else:

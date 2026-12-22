@@ -234,6 +234,16 @@ groups:
           summary: "PostgreSQL uses {{ $value | humanizePercentage }} of max_connections"
           runbook: "docs/phase-11.md#databaseconnectionsexhausted"
 
+      # P1-2: WAL that is not archived cannot be restored (docs/guides/backup.md#point-in-time-recovery).
+      - alert: PostgresWALArchiveFailing
+        expr: increase(pg_stat_archiver_failed_count[15m]) > 0 unless increase(pg_stat_archiver_archived_count[15m]) > 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL cannot archive its WAL: restores to a point in time stop at the last archived segment"
+          description: "PostgreSQL keeps the segments and retries; its disk fills while this lasts."
+          runbook: "docs/phase-11.md#postgreswalarchivefailing"
+
       - alert: DatabasePoolSaturated
         expr: |
           max by (job, pool) (streamscale_db_pool_connections{state="acquired"})

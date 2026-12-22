@@ -6,6 +6,7 @@ global:
 
 rule_files:
   - /etc/prometheus/alerts.yml
+  - /etc/prometheus/slo.yml # P1-2: objectives and burn-rate alerts
 
 alerting:
   alertmanagers:

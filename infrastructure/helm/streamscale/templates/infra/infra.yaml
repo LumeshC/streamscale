@@ -1,7 +1,8 @@
 {{- if .Values.infra.builtin }}
 {{- $i := .Values.infra -}}
 {{- /* Single-node PostgreSQL, Kafka, Redis and object store for the local cluster only (the
-     production guard refuses them). No replication and no backups here: see 12.5. */}}
+     production guard refuses them). No replication. Backups: 12.5 (dumps) and P1-2 (WAL archive). */}}
+{{- $wal := $i.postgres.walArchive }}
 {{- $c := dict "root" . "component" "postgres" }}
 apiVersion: v1
 kind: Service
@@ -36,9 +37,13 @@ spec:
           securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
           # Keepalives close sessions whose pod vanished without closing them (a deleted pod's
           # network goes away silently), so their locks do not stay held.
-          args: [postgres, -c, tcp_keepalives_idle=60, -c, tcp_keepalives_interval=10, -c, tcp_keepalives_count=6]
+          args: [postgres, -c, tcp_keepalives_idle=60, -c, tcp_keepalives_interval=10, -c, tcp_keepalives_count=6
+            {{- if $wal.enabled }}, -c, archive_mode=on, -c, archive_timeout={{ int $wal.timeoutSeconds }}, -c, "archive_command=wal-g wal-push %p"{{ end }}]
           ports: [{name: main, containerPort: 5432}]
           env:
+            {{- if $wal.enabled }}
+            {{- include "ss.env.walg" . | nindent 12 }}
+            {{- end }}
             - {name: POSTGRES_USER, value: streamscale}
             - {name: POSTGRES_DB, value: streamscale}
             - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
@@ -56,6 +61,29 @@ spec:
             - {name: data, mountPath: /var/lib/postgresql/data}
             - {name: run, mountPath: /var/run/postgresql}
             - {name: tmp, mountPath: /tmp}
+        {{- if $wal.enabled }}
+        # A base backup every everyHours, through the shared socket, and the retention (P1-2).
+        - name: wal-backup
+          image: {{ include "ss.image" (dict "root" . "name" "postgres") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "ss.containerSecurity" dict | nindent 12 }}
+          command: [wal-backup, loop]
+          env:
+            {{- include "ss.env.walg" . | nindent 12 }}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - {name: PGHOST, value: /var/run/postgresql}
+            - {name: PGUSER, value: streamscale}
+            - {name: PGDATABASE, value: streamscale}
+            - {name: WAL_BACKUP_EVERY_H, value: {{ int $wal.everyHours | quote }}}
+            - {name: WAL_BACKUP_KEEP, value: {{ int $wal.keep | quote }}}
+          # No probe: the loop is the container's process (if it ends, the container restarts), and a failing
+          # readiness probe would take PostgreSQL out of its Service. State: wal-backup status / health.
+          resources: {{- toYaml $wal.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data, readOnly: true}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+        {{- end }}
       volumes:
         - {name: run, emptyDir: {}}
         - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
