@@ -333,6 +333,14 @@ HTTP errors by route (dashboard 8); API logs by `request_id`. Usually the databa
 Dashboard 6: which service holds connections, pool waits, slow queries. Long transactions or a
 pool larger than `max_connections` allows.
 
+### postgreswalarchivefailing
+
+PostgreSQL's `archive_command` (`wal-g wal-push`) has failed for 15 minutes with nothing archived. Look at the
+reason in `docker compose logs postgres | grep -i archive`; usually the object store is down or the
+`streamscale-wal` bucket is missing (`docker compose up -d objectstore objectstore-init`). PostgreSQL keeps every
+unarchived segment in `pg_wal`, so watch its disk. Once archiving works again, the backlog goes out by itself;
+check with `infrastructure/docker/pitr.sh status`. See [backup.md](guides/backup.md#point-in-time-recovery).
+
 ### redisdown
 Redis is optional: real-time state, rate limits and the robots cache fall back to local state.
 Restart Redis; check memory (dashboard 7).

@@ -33,6 +33,9 @@ CODES = {
     "internal",
 }
 SLOW = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600)
+# P1-2: how long people wait for guidance, from asking to the answer (60 s is the answer objective).
+WAIT = (5, 10, 20, 30, 45, 60, 90, 120, 300, 600, 1800, 3600)
+GUIDE_FEATURES = ("guide_plan", "guide_suggestions", "guide_answer")
 
 
 def bounded(v: str | None, allowed: set[str]) -> str:
@@ -72,11 +75,21 @@ class Metrics:
             f"{NS}_ai_query_embeddings_total", "Search query embeddings by outcome.", ["outcome"], registry=r
         )
         self.dlq = Counter(f"{NS}_ai_dlq_total", "Messages sent to intelligence.dlq.", ["reason"], registry=r)
+        self.guide_wait = Histogram(
+            f"{NS}_ai_guide_wait_seconds",
+            "Time from asking for guidance to its final outcome (succeeded, failed), by feature; retries included.",
+            ["feature", "outcome"],
+            buckets=WAIT,
+            registry=r,
+        )
         # Known series start at 0 (a counter first seen at N shows no increase in Prometheus).
         for f in FEATURES:
             for st in ("succeeded", "failed", "retry", "skipped"):
                 self.runs.labels(f, st)
         self.dlq.labels("malformed_message")
+        for f in GUIDE_FEATURES:
+            for o in ("succeeded", "failed"):
+                self.guide_wait.labels(f, o)
 
     def succeeded(self, feature: str, model: str | None, seconds: float, input_tokens: int, output_tokens: int) -> None:
         f = bounded(feature, FEATURES)
@@ -92,6 +105,11 @@ class Metrics:
         self.runs.labels(f, "retry" if will_retry else "failed").inc()
         self.errors.labels(f, bounded(code, CODES)).inc()
         self.seconds.labels(f).observe(seconds)
+
+    def guide_ended(self, feature: str, outcome: str, waited_s: float) -> None:
+        """A guide run's final outcome, with the time since it was asked for (P1-2)."""
+        f = feature if feature in GUIDE_FEATURES else "guide_other"
+        self.guide_wait.labels(f, "succeeded" if outcome == "succeeded" else "failed").observe(max(waited_s, 0.0))
 
     def skipped(self, feature: str) -> None:
         self.runs.labels(bounded(feature, FEATURES), "skipped").inc()

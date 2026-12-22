@@ -4,6 +4,10 @@ The RPO is **24 hours** (decision D4): one backup a day. Each backup is a consis
 plus a copy of every object in the object store, with checksums. A daily restore check restores the
 newest one into a throwaway database and compares it with what was counted at backup time.
 
+Since P1-2 the database also has [point-in-time recovery](#point-in-time-recovery): its write-ahead log is
+archived about once a minute, so a database restore loses at most about a minute, and can go back to any moment
+of the last 7 days (to just before a bad delete, say). Objects in the object store still rely on the daily copy.
+
 ## What a backup contains
 
 A folder named after its UTC time, for example `20261214-011012Z/`:
@@ -133,6 +137,100 @@ make up
 
 `make up` runs `db-setup` again, which gives the restored tables back to the services' roles ([P0-3](../p0-roles.md)).
 The restore itself needs the owner's address, as above, not the backup role's.
+
+## Point-in-time recovery
+
+P1-2 (audit R-2). [wal-g](https://github.com/wal-g/wal-g) v3.0.10, built from its tagged source into the
+PostgreSQL image (S3 storage only, no cgo), does two things:
+
+- **Archives every WAL segment.** PostgreSQL runs `wal-g wal-push` for each finished segment
+  (`archive_mode=on`), and `archive_timeout=60` finishes a segment at the latest a minute after it started, if
+  anything was written. If the object store is down, PostgreSQL keeps the segments and retries;
+  `PostgresWALArchiveFailing` alerts after 15 minutes without success
+  ([runbook](../phase-11.md#postgreswalarchivefailing)).
+- **Takes a base backup every day** (`wal-backup`: a container in Compose, a sidecar of the PostgreSQL pod on
+  Kubernetes), and keeps the newest 7 with the WAL they need. Older WAL is deleted with them.
+
+**Space.** A segment finished by `archive_timeout` with little in it takes about 66 KB compressed (measured in the
+test VM), so a database that is written to every minute adds at least about 95 MB a day, about 0.7 GB for 7 days,
+plus its real WAL and 7 base backups (each about the size of the database, compressed). It is on the object
+store's volume; not yet measured on the live stack.
+
+Both go to the bucket `streamscale-wal` of the object store, under `postgres/`. It is apart from the extraction
+bucket, whose clean-up deletes objects no job refers to.
+
+**What it protects against, and what not.** A database restore can go to any moment between the oldest base
+backup (7 days) and the last archived segment (about a minute ago). It covers a lost or damaged PostgreSQL volume,
+a bad migration and deleted rows. The archive lives in the object store of the same stack: losing the whole
+machine or the object store's volume loses it too, and then the daily copies of
+[Protecting backups](#protecting-backups) are what is left (RPO 24 hours). For a minute's RPO across the loss of
+the machine, point `WALG_S3_PREFIX` (and the `AWS_*` settings) at an object store elsewhere. Managed PostgreSQL
+with its own point-in-time recovery can replace all this later; the chart then runs no PostgreSQL of its own.
+
+| | Compose | Kubernetes (built-in PostgreSQL, local cluster) |
+|---|---|---|
+| Settings | `x-walg` in `docker-compose.yml` | `infra.postgres.walArchive` (`enabled`, `bucket`, `timeoutSeconds`, `everyHours`, `keep`) |
+| State | `make pitr-status`: base backups, archived and failed segments | `kubectl exec ss-postgres-0 -c wal-backup -- wal-backup status` |
+| Base backup now | `infrastructure/docker/pitr.sh base` | `kubectl exec ss-postgres-0 -c wal-backup -- wal-backup now` |
+| Try a restore | `make pitr-restore-check PITR_TIME=2026-12-22T01:02:03Z` | see below |
+
+### Restoring to a point in time
+
+`pitr-restore TIME DIR` (in the PostgreSQL image) fetches the newest base backup that ended before `TIME`, replays
+the WAL up to `TIME`, and starts the copy on a socket only, with archiving off. `make pitr-restore-check` does this
+in a throwaway container and prints every table's row count; it changes nothing. Use it first to find the right
+moment: a time with its zone, just before the mistake (the database logs and `audit_log` help).
+
+To replace the Compose database with its state at that moment:
+
+1. `make pitr-restore-check PITR_TIME=…` and check the counts.
+2. `make backup`: a dump of the current state, in case the moment was wrong.
+3. `infrastructure/docker/pitr.sh replace TIME --yes`. It records one transaction and waits until the WAL up to now
+   is archived, stops the stack, and restores into a folder of the PostgreSQL volume. Only if that worked does it copy
+   the current data to `before-pitr-<when>/` of the volume `streamscale_pg_before_pitr` (outside the data folder,
+   so base backups do not take it along), check the copy, and put the restored data in its place. It then starts
+   what ran before and takes a new base backup; PostgreSQL continues on a new timeline. If the restore or the copy
+   fails, the database is unchanged and the script says so; a failure during the swap itself says where the old
+   data is.
+4. Check the application. The copy in `streamscale_pg_before_pitr` stays until you remove it.
+
+A restore to a time stops at the first transaction after that time, so the archive must hold one; on a quiet
+database `restore-check` to a recent time can fail with "recovery ended before configured recovery target was
+reached" (`replace` records a transaction first).
+
+Tested in the test VM (2026-12-22), twice in a row on a fresh Compose project: after rows 10 and 11, a replace to
+a moment between them left 10; after rows 20 and 21, a second replace (on timeline 2, from the new base backup)
+left 10 and 20. The data folder held no leftovers, both old copies were in `streamscale_pg_before_pitr`, and a
+replace to a time before every base backup failed with the database unchanged. Not run on the live stack. Two
+earlier versions failed these tests and were fixed: one kept the old data inside the data folder (the next base
+backup took it along and the second replace broke halfway), one could not write to the new volume.
+
+On the local test cluster (2026-12-22): the sidecar's first base backup of the 1,081 MB database took 5 s; after the
+smoke test (including its full dump restore) 66 segments were archived with no failure; a restore in a throwaway pod
+to a moment between two marker rows replayed all of that WAL in 9 s and had only the first row.
+
+Kubernetes: the same steps by hand with the pod's volume. Scale the API, workers and processor to 0, run
+`PITR_KEEP=1 pitr-restore TIME /var/lib/postgresql/data/pitr-restored` in a pod that mounts the volume while
+PostgreSQL is scaled to 0 (the `wal-backup` container's environment has the settings), swap the folders as
+`replace` does (the data folder is `pgdata/` there), and scale back.
+
+### Drill
+
+`make pitr-drill` (with `DOCKER_HOST` set to the test VM, never beside the live stack) runs on its own PostgreSQL
+and object store in a network of its own:
+
+1. writes rows 1–1,000 and takes a base backup;
+2. writes rows 1,001–2,000, notes the time, writes rows 2,001–3,000 and deletes rows 1–100;
+3. finishes the WAL segment and waits until it is archived;
+4. restores to the noted time and checks that exactly rows 1–2,000 are there; restores to the newest WAL and checks
+   rows 101–3,000.
+
+Results: [benchmarks/p1-2-pitr.jsonl](../benchmarks/p1-2-pitr.jsonl).
+
+**Result (2026-12-22, test VM): passed**, three times. Each restore took 1–2 s (a nearly empty database; it grows
+with the database and the WAL since the base backup). With the target time removed from the restore, the drill
+failed as it should (2,900 rows instead of 2,000). In the Compose stack of the test VM, a row written at 03:18:24
+was archived at 03:18:44; restoring to a moment between two marker rows brought back only the first.
 
 ## Restore drill
 

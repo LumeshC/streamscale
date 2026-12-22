@@ -105,23 +105,26 @@ func closeOutage(ctx context.Context, tx pgx.Tx, site string) error {
 	return err
 }
 
-type dueCheck struct{ site, url, text string }
+type dueCheck struct {
+	site, url, text string
+	due             time.Time // when the check was due (P1-2: how late it ends)
+}
 
 // claimChecks returns websites whose check is due and plans the next one, so that no other process takes
 // them. The rhythm is kept; after a pause it starts anew.
 func (p *Postgres) claimChecks(ctx context.Context, now time.Time, every time.Duration, n int) ([]dueCheck, error) {
 	rows, err := p.pool.Query(ctx, `WITH due AS (
-			SELECT site_id FROM site_monitors WHERE enabled AND next_check_at <= $1
+			SELECT site_id, next_check_at FROM site_monitors WHERE enabled AND next_check_at <= $1
 			ORDER BY next_check_at LIMIT $3 FOR UPDATE SKIP LOCKED)
 		UPDATE site_monitors m SET next_check_at = CASE WHEN m.next_check_at > $1 - $2::interval
 			THEN m.next_check_at ELSE $1 END + $2::interval
 		FROM due, sites s WHERE m.site_id = due.site_id AND s.site_id = due.site_id
-		RETURNING s.site_id::text, s.url, COALESCE(s.expected_text, '')`, now, every, n)
+		RETURNING s.site_id::text, s.url, COALESCE(s.expected_text, ''), due.next_check_at`, now, every, n)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (d dueCheck, err error) {
-		return d, r.Scan(&d.site, &d.url, &d.text)
+		return d, r.Scan(&d.site, &d.url, &d.text, &d.due)
 	})
 }
 

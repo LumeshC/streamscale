@@ -1,4 +1,4 @@
-.PHONY: country-db chart-check backup-test backup restore-check backup-prune test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+.PHONY: country-db chart-check backup-test backup restore-check backup-prune pitr-status pitr-restore-check pitr-drill test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
@@ -12,8 +12,9 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wil
 test-unit:
 	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/security/...
 
-# Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists.
-COLIMA_ENV := if [ -S "$$HOME/.colima/default/docker.sock" ]; then \
+# Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists, unless it is
+# already set (for example to the test VM: heavy tests must not run beside the live stack).
+COLIMA_ENV := if [ -z "$$DOCKER_HOST" ] && [ -S "$$HOME/.colima/default/docker.sock" ]; then \
 		export DOCKER_HOST="unix://$$HOME/.colima/default/docker.sock"; \
 		export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock; \
 		export TESTCONTAINERS_RYUK_DISABLED=true; \
@@ -108,6 +109,8 @@ monitoring-dashboards:
 monitoring-check:
 	$(PROMTOOL) check config prometheus.yml
 	$(PROMTOOL) test rules alerts_test.yml
+	$(PROMTOOL) test rules slo_test.yml
+	python3 infrastructure/monitoring/prometheus/slo_gen.py --check
 	docker run --rm --entrypoint amtool -v $(CURDIR)/infrastructure/monitoring/alertmanager:/a prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36 check-config /a/alertmanager.yml
 	docker run --rm -v $(CURDIR)/infrastructure/monitoring/otel-collector:/c otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83 validate --config=/c/config.yml
 	go test ./infrastructure/monitoring/ -count=1
@@ -132,6 +135,21 @@ restore-check:
 
 backup-prune:
 	infrastructure/docker/backup.sh prune
+
+# P1-2: restores of the Compose database to a point in time (docs/guides/backup.md#point-in-time-recovery).
+# PITR_TIME: a time with its zone, e.g. 2026-12-22T01:02:03Z (default: the newest archived WAL).
+pitr-status:
+	infrastructure/docker/pitr.sh status
+
+pitr-restore-check:
+	infrastructure/docker/pitr.sh restore-check $(PITR_TIME)
+
+# The drill runs in containers of its own, on the Docker of DOCKER_HOST (the test VM, never beside the live stack),
+# and adds its result to docs/benchmarks/p1-2-pitr.jsonl.
+pitr-drill:
+	docker build -q -t $(POSTGRES_IMAGE) infrastructure/docker/postgres >/dev/null
+	docker build -q -t streamscale-objectstore:1.12.0 infrastructure/docker/objectstore >/dev/null
+	infrastructure/docker/pitr.sh drill | tee -a docs/benchmarks/p1-2-pitr.jsonl
 
 # Returns the space of deleted events to the disk (docs/event-retention.md). Pauses the stream
 # processor (Kafka holds new events) and needs free space for a copy of the remaining rows.

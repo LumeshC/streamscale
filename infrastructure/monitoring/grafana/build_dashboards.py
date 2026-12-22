@@ -357,9 +357,38 @@ def visits() -> Board:
     return b
 
 
+# P1-2: the service level objectives of slo.yml (docs/guides/operations.md#service-level-objectives).
+SLOS = [("api-availability", "API availability", 0.995), ("api-latency", "API under 300 ms", 0.95),
+        ("report-completion", "Reports in 30 min", 0.95), ("check-freshness", "Checks on time", 0.99),
+        ("guide-answer", "Answers in 60 s", 0.90)]
+
+
+def service_levels() -> Board:
+    b = Board("streamscale-slo", "10. Service levels",
+              "Objectives over 30 days and how fast their error budget burns (1 = spent in exactly 30 days). "
+              "Prometheus keeps 7 days here, so the figures cover at most the last 7.")
+    for slo, title, target in SLOS:
+        b.stat(f"{title} (7 d)", f'1 - avg_over_time(slo:error_ratio:rate1h{{slo="{slo}"}}[7d])', "percentunit",
+               w=24 // len(SLOS) if slo != "guide-answer" else 24 - 4 * (24 // len(SLOS)),
+               thresholds=[(None, "red"), (target, "green")],
+               description=f"Good share over the last 7 days, hour by hour; the objective is {target * 100:g} %.")
+    b.ts("Burn rate, 1 h", [(f'slo:error_ratio:rate1h / on (slo) group_left (1 - slo:objective:ratio)', "{{slo}}")], w=12,
+         description="14.4 for an hour pages (with the last 5 minutes); 6 for 6 hours warns.")
+    b.ts("Burn rate, 6 h", [(f'slo:error_ratio:rate6h / on (slo) group_left (1 - slo:objective:ratio)', "{{slo}}")], w=12)
+    b.ts("API latency", [(p(0.95, "streamscale_http_request_seconds", "route"), "p95 {{route}}")], "s", w=12,
+         description="Slowest routes first in the tooltip. The objective counts requests under 300 ms.")
+    b.ts("Report and answer waits", [(p(0.95, "streamscale_site_report_duration_seconds").replace("[5m]", "[6h]"), "report p95"),
+                                     (p(0.9, "streamscale_ai_guide_wait_seconds", "feature").replace("[5m]", "[1h]"),
+                                      "p90 {{feature}}")], "s", w=12)
+    b.ts("Events counted", [("slo:events:rate1h * 3600", "per hour {{slo}}")], w=24,
+         description="Too few events in a window keep its alerts quiet (see the operations guide).")
+    b.alerts()
+    return b
+
+
 BOARDS = [("01-system-overview", overview), ("02-event-pipeline", events), ("03-extraction-pipeline", extraction),
           ("04-kafka", kafka), ("05-worker-performance", workers), ("06-database", database), ("07-redis", redis),
-          ("08-errors-and-retries", errors), ("09-website-visits", visits)]
+          ("08-errors-and-retries", errors), ("09-website-visits", visits), ("10-service-levels", service_levels)]
 
 
 def main() -> None:

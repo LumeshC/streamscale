@@ -15,6 +15,16 @@ x-hardened: &hardened
   pids_limit: 256
   tmpfs: ["/tmp:size=64m"]
 
+# P1-2: where wal-g keeps WAL and base backups: the object store, in a bucket of their own (dev keys, as below).
+x-walg: &walg
+  WALG_S3_PREFIX: s3://streamscale-wal/postgres
+  AWS_ENDPOINT: http://objectstore:7070
+  AWS_REGION: us-east-1
+  AWS_S3_FORCE_PATH_STYLE: "true"
+  AWS_ACCESS_KEY_ID: streamscale-dev # dev only
+  AWS_SECRET_ACCESS_KEY: streamscale-dev-secret # dev only
+  WALG_COMPRESSION_METHOD: lz4
+
 services:
   postgres:
     security_opt: ["no-new-privileges:true"]
@@ -27,11 +37,16 @@ services:
       context: postgres
     # Keepalives close sessions whose client vanished without closing them, so their locks
     # do not stay held (Phase 12.3).
-    command: [postgres, -c, tcp_keepalives_idle=60, -c, tcp_keepalives_interval=10, -c, tcp_keepalives_count=6]
+    # P1-2: every WAL segment goes to the object store with wal-g, at the latest a minute after it was
+    # started (archive_timeout), for restores to a point in time (docs/guides/backup.md#point-in-time-recovery).
+    # If the store is down, PostgreSQL keeps the segments and retries; PostgresWALArchiveFailing alerts.
+    command: [postgres, -c, tcp_keepalives_idle=60, -c, tcp_keepalives_interval=10, -c, tcp_keepalives_count=6,
+              -c, archive_mode=on, -c, archive_timeout=60, -c, "archive_command=wal-g wal-push %p"]
     environment:
       POSTGRES_USER: streamscale
       POSTGRES_PASSWORD: streamscale
       POSTGRES_DB: streamscale
+      <<: *walg
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
@@ -42,6 +57,40 @@ services:
     volumes:
       - streamscale_pg:/var/lib/postgresql/data
     networks: [default, ss-backend]
+
+  # P1-2: a base backup of PostgreSQL every day, and the retention of base backups and WAL in the object
+  # store (the newest 7 and the WAL they need). infrastructure/docker/pitr.sh status|base|restore-check.
+  wal-backup:
+    <<: *hardened
+    user: "70:70"
+    mem_limit: 256m
+    logging: *default-logging
+    restart: unless-stopped
+    image: streamscale-postgres:16-pgvector
+    entrypoint: [wal-backup]
+    command: [loop]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *walg
+      PGDATA: /var/lib/postgresql/data
+      PGHOST: postgres
+      PGUSER: streamscale
+      PGPASSWORD: streamscale
+      PGDATABASE: streamscale
+      WAL_BACKUP_EVERY_H: "24"
+      WAL_BACKUP_KEEP: "7"
+    healthcheck:
+      test: ["CMD", "wal-backup", "health"]
+      interval: 5m
+      timeout: 30s
+      start_period: 15m
+    volumes:
+      - streamscale_pg:/var/lib/postgresql/data:ro
+    networks: [ss-backend]
 
   # Real-time state only (Phase 4). Pure cache: no RDB/AOF persistence, bounded
   # memory, LRU eviction among TTL'd keys (every processor key has a TTL).
@@ -443,9 +492,14 @@ services:
                           config=Config(s3={"addressing_style": "path"}))
         for i in range(60):
             try:
-                if "streamscale-extraction" not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
-                    s3.create_bucket(Bucket="streamscale-extraction")
-                print("bucket streamscale-extraction ready"); break
+                have = [b["Name"] for b in s3.list_buckets().get("Buckets", [])]
+                # streamscale-wal (P1-2): WAL and base backups; apart, as the extraction bucket's clean-up
+                # deletes objects no job refers to.
+                for bucket in ("streamscale-extraction", "streamscale-wal"):
+                    if bucket not in have:
+                        s3.create_bucket(Bucket=bucket)
+                    print("bucket", bucket, "ready")
+                break
             except Exception as exc:
                 print("waiting for object store:", type(exc).__name__); time.sleep(1)
         else:
@@ -642,6 +696,7 @@ services:
     volumes:
       - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ../monitoring/prometheus/slo.yml:/etc/prometheus/slo.yml:ro
       - streamscale_prometheus:/prometheus
     ports:
       - "127.0.0.1:9090:9090"

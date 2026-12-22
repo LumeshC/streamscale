@@ -77,6 +77,7 @@ func (r *Runner) advance(ctx context.Context, id string) {
 	if st.End != "" {
 		r.Metrics.ended(st.End)
 		r.Metrics.took(st.Took)
+		r.Metrics.reportEnded(st.End, st.Pages, st.Took)
 		r.Log.Info("site report ended", "report_id", id, "reason", st.End)
 	}
 }

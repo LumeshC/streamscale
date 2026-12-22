@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -367,3 +368,38 @@ def test_runner_retries_a_model_that_is_away_and_fails_a_bad_reply() -> None:
     s = GuideStore(grun())
     guide_runner(s, ScriptedModel(bad, bad)).run_guide_once()
     assert s.outcome[:2] == ("failed", "invalid_model_output")
+
+
+def test_guide_wait_counts_from_the_question_and_only_final_outcomes() -> None:
+    """P1-2: the answer objective measures the wait from asking, not the model's time; a retry is no outcome."""
+    from prometheus_client import CollectorRegistry
+
+    from streamscale_intelligence import metrics
+    from streamscale_intelligence.metrics import Metrics
+
+    before = metrics.active()
+    m = metrics.install(Metrics(CollectorRegistry()))
+
+    def count(outcome: str, le: str | None = None) -> float:
+        name = "streamscale_ai_guide_wait_seconds_" + ("bucket" if le else "count")
+        labels = {"feature": "guide_answer", "outcome": outcome} | ({"le": le} if le else {})
+        return m.registry.get_sample_value(name, labels) or 0.0
+
+    try:
+        ok = {"answerable": False, "answer": "-", "based_on": []}  # a valid answer: the report does not tell
+        quick = GuideStore(dataclasses.replace(grun("answer", question="What first?"), waited_s=12.0))
+        guide_runner(quick, ScriptedModel(ok)).run_guide_once()
+        # This one waited behind other work.
+        slow = GuideStore(dataclasses.replace(grun("answer", question="What first?"), waited_s=75.0))
+        guide_runner(slow, ScriptedModel(ok)).run_guide_once()
+        assert quick.outcome[0] == "succeeded" and slow.outcome[0] == "succeeded"
+        assert count("succeeded") == 2 and count("succeeded", "60.0") == 1
+
+        away = GuideStore(grun("answer", question="What first?"))
+        guide_runner(away, ScriptedModel(AIError("provider_unavailable", "down"))).run_guide_once()
+        assert away.outcome[0] == "retry" and count("failed") == 0  # it will be tried again
+        last = GuideStore(grun("answer", attempts=3, question="What first?"))
+        guide_runner(last, ScriptedModel(AIError("provider_unavailable", "down"))).run_guide_once()
+        assert last.outcome[0] == "failed" and count("failed") == 1
+    finally:
+        metrics._active[:] = [before] if before is not None else []
