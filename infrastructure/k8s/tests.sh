@@ -662,16 +662,22 @@ api_loops() {
 		want=${comp#*:}
 		for pod in $(k get pods -l "app.kubernetes.io/component=${comp%%:*}" --field-selector=status.phase=Running -o name); do
 			port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-			k port-forward "$pod" "$port:8092" >/dev/null 2>&1 &
+			k port-forward --address 127.0.0.1 "$pod" "$port:8092" >"$TMP/pf" 2>&1 &
 			pid=$!
 			got=""
-			for _ in $(seq 1 20); do
-				got=$(curl -fsS "http://127.0.0.1:$port/metrics" 2>/dev/null | awk '$1 == "streamscale_api_background_loops" {print $2}') && [ -n "$got" ] && break
+			for _ in $(seq 1 60); do
+				if grep -q '^Forwarding from' "$TMP/pf"; then
+					got=$(curl -fsS "http://127.0.0.1:$port/metrics" | awk '$1 == "streamscale_api_background_loops" {print $2}') && [ -n "$got" ] && break
+				fi
+				kill -0 "$pid" 2>/dev/null || break
 				sleep 0.5
 			done
 			kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
 			log "$pod: ${got:-no answer} background loops"
-			[ "$got" = "$want" ] || bad=1
+			if [ "$got" != "$want" ]; then
+				bad=1
+				log "port-forward said: $(tr '\n' ' ' <"$TMP/pf")"
+			fi
 		done
 	done
 	[ -z "$bad" ]

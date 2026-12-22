@@ -59,8 +59,9 @@ describe("routing and sign-in", () => {
       expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(1);
       expect(screen.queryByRole("navigation")).toBeNull();
       expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
-      // No page asked for data; the sign-in form asks only what it may offer (P0-1), which holds no data.
-      expect(calls.map((c) => c.path).sort()).toEqual(["/v1/auth/me", "/v1/auth/options"]);
+      // No page asked for data; the sign-in form asks only what it may offer (P0-1), which holds no data. That
+      // request can follow the heading, so wait for it rather than racing it.
+      await waitFor(() => expect(calls.map((c) => c.path).sort()).toEqual(["/v1/auth/me", "/v1/auth/options"]));
     },
   );
 
