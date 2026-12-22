@@ -58,6 +58,8 @@ jobs:
           persist-credentials: false
       # Chromium's own sandbox, as in the end-to-end suite above.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # kubectl port-forward (the smoke test reads each API pod's ops port) needs socat on the k3s machine.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q socat
       - run: infrastructure/k8s/local.sh up
       - run: infrastructure/k8s/tests.sh smoke
       - name: State of the cluster

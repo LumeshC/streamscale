@@ -48,4 +48,6 @@ loop writes while the database is replaced.
   public port, no SMTP or service keys, no way to the mail server, reaches the egress proxy's check port, and uses the
   API's database role; monitoring may read port 8092 of both.
 - `infrastructure/k8s/tests.sh smoke`: reads `streamscale_api_background_loops` from every API pod through its ops
-  port (0 in each serving pod, 5 in the background pod), and checks that a restore stops and restarts both.
+  port (0 in each serving pod, 5 in the background pod), and checks that a restore stops and restarts both. The
+  read uses `kubectl port-forward`, which needs `socat` on the k3s machine: the CI job installs it (the Colima VM
+  has it).
