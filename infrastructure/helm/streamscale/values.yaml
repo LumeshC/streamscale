@@ -165,6 +165,10 @@ infra:
 # Scale-down waits this long after the last scale-up signal, so copies do not flap.
 scaleDownStabilizationSeconds: 300
 
+# P1-3: the demo analytics of generated events (/metrics/*, /anomalies, /errors of the API). For load tests on a
+# test cluster; production refuses them. The dashboard's demo page exists only in its development server.
+demoAnalytics: false
+
 workloads:
   streamProcessor:
     # Kafka lag per copy before another starts; never more copies than partitions of "events".

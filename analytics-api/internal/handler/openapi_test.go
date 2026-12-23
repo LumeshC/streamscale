@@ -215,3 +215,28 @@ func TestAnalyticsNeedsSignIn(t *testing.T) {
 		t.Fatalf("%d public routes, want 2", public)
 	}
 }
+
+// P1-3: without DEMO_ANALYTICS the demo routes do not exist, also not for a valid key.
+func TestHiddenDemoAnswersNotFound(t *testing.T) {
+	all := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, OpenAPI: api.OpenAPI})
+	h := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, OpenAPI: api.OpenAPI, HideDemo: true}).
+		Router(slog.New(slog.DiscardHandler), 0)
+	hidden := 0
+	for _, rt := range all.Routes() {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, rt.Path, nil))
+		if publicPaths[rt.Path] {
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s answers %d", rt.Path, rec.Code)
+			}
+			continue
+		}
+		hidden++
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
+			t.Errorf("%s answers %d %s", rt.Path, rec.Code, rec.Body)
+		}
+	}
+	if hidden != 10 {
+		t.Fatalf("%d demo routes, want 10", hidden)
+	}
+}

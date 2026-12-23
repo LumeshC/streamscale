@@ -4,13 +4,13 @@ import { Link, useRouter } from "../lib/router";
 
 const NAV = [
   { to: "/websites", label: "Websites", match: (p: string) => p === "/" || p.startsWith("/websites") },
-  { to: "/extractions", label: "Extractions", match: (p: string) => p.startsWith("/extractions") },
-  { to: "/search", label: "Search", match: (p: string) => p === "/search" },
-  { to: "/keys", label: "API keys", match: (p: string) => p === "/keys" },
+  { to: "/extractions", label: "Data extraction", match: (p: string) => /^\/(extractions|documents|search)(\/|$)/.test(p) },
+  { to: "/account", label: "Account", match: (p: string) => p === "/account" || p === "/keys" },
 ];
 const ADMIN_NAV = [
-  { to: "/demo-analytics", label: "Demo analytics", match: (p: string) => p === "/demo-analytics" },
   { to: "/operations", label: "Operations", match: (p: string) => p === "/operations" },
+  // In the development server only (P1-3).
+  ...(import.meta.env.DEV ? [{ to: "/demo-analytics", label: "Demo analytics", match: (p: string) => p === "/demo-analytics" }] : []),
 ];
 
 /** App frame: brand and, once signed in, the primary navigation and the user. */
@@ -24,7 +24,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <img src="/favicon.svg" width={28} height={28} alt="" />
           <div>
             <h1>StreamScale</h1>
-            <p>Websites and extraction</p>
+            <p>Website health and visitors</p>
           </div>
         </Link>
         {status === "authenticated" ? (
@@ -39,14 +39,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="who">
           {status === "authenticated" && me ? (
             <>
-              <Link
-                to="/account"
-                className="who-email"
-                title={`Account: ${me.email ?? me.principal}`}
-                aria-current={location.path === "/account" ? "page" : undefined}
-              >
+              <span className="who-email" title={me.email ?? me.principal}>
                 {me.email ?? me.principal}
-              </Link>
+              </span>
               <button className="btn btn-ghost" onClick={() => void logout()}>
                 Sign out
               </button>

@@ -27,8 +27,8 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
 - **One sign-in for everything:** the dashboard shows nothing before sign-in, and the analytics routes
   (`/metrics/...`, `/errors`, `/anomalies`) need a session or API key as well. Only
-  `/health` and `/openapi.yaml` are public. The analytics show generated demo data and are for admins and
-  service keys; users see their own websites only ([phase-14](../phase-14.md#dashboard-143)).
+  `/health` and `/openapi.yaml` are public. The analytics show generated demo data, exist only with
+  `DEMO_ANALYTICS=true` (never in production, [p1-3](../p1-3-product-shell.md)) and are for admins and service keys; users see their own websites only ([phase-14](../phase-14.md#dashboard-143)).
 
 - **The collector** ([phase-14](../phase-14.md#the-collector)) is the only service besides the dashboard that is open to everyone. It has
   no database, no Redis, no accounts and no secrets but Kafka's login, its own host name, limits per address and website, and a CPU limit.

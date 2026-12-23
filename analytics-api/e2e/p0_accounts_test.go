@@ -310,6 +310,29 @@ func TestAccountLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("signing out elsewhere keeps this session", func(t *testing.T) { // P1-3
+		here, there := newBrowser(srv.URL), newBrowser(srv.URL)
+		for _, b := range []*browser{there, here} {
+			if code, _ := b.call(t, "POST", "/v1/auth/login", map[string]any{"email": "rosa@example.com", "password": second}); code != 200 {
+				t.Fatalf("login %d", code)
+			}
+		}
+		code, m := here.call(t, "GET", "/v1/auth/sessions", nil)
+		list, _ := m["data"].([]any)
+		if code != 200 || len(list) < 2 || list[0].(map[string]any)["current"] != true || list[1].(map[string]any)["current"] != false {
+			t.Fatalf("sessions %d %v", code, m)
+		}
+		if code, m := here.call(t, "DELETE", "/v1/auth/sessions", nil); code != 200 || m["ended"] != float64(len(list)-1) {
+			t.Fatalf("end others %d %v", code, m)
+		}
+		if code, _ := here.call(t, "GET", "/v1/auth/me", nil); code != 200 {
+			t.Fatalf("this session %d", code)
+		}
+		if code, _ := there.call(t, "GET", "/v1/auth/me", nil); code != 401 {
+			t.Fatalf("other session %d", code)
+		}
+	})
+
 	t.Run("a reset link works once and ends every session", func(t *testing.T) {
 		b, other := newBrowser(srv.URL), newBrowser(srv.URL)
 		if code, _ := other.call(t, "POST", "/v1/auth/login", map[string]any{"email": "rosa@example.com", "password": second}); code != 200 {

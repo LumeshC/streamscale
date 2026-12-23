@@ -19,7 +19,7 @@ flowchart LR
     api[analytics-api<br/>Go]
     sp[stream-processor<br/>Go, 1–3 copies]
     coll[collector<br/>Go, public]
-    gen[event-generator<br/>local only]
+    gen[event-generator<br/>demo only]
     wp[extraction workers<br/>Python: pages, documents]
     rend[extraction-renderer<br/>Chromium]
     proxy[egress-proxy<br/>Go]

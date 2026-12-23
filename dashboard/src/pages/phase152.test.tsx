@@ -121,7 +121,7 @@ describe("reliability page", () => {
     const rows = within(await screen.findByRole("table", { name: "Weekly summaries" })).getAllByRole("row");
     expect(rows[1]).toHaveTextContent("The report is still running.");
     expect(rows[2]).toHaveTextContent(/7 Dec – 13 Dec.*Worse Reachable in 99\.20% of the checks, before 100%.*Better 1 finding resolved.*2, 1 h 20 min/);
-    expect(within(rows[2]).getByRole("link")).toHaveAttribute("href", `/websites/${SITE}?report=r2`);
+    expect(within(rows[2]).getByRole("link")).toHaveAttribute("href", `/websites/${SITE}/report?report=r2`);
     expect(rows[3]).toHaveTextContent("Nothing to compare with yet");
     expect(screen.getByText(/Next report: Monday/)).toBeInTheDocument();
   });
@@ -131,7 +131,7 @@ describe("reliability page", () => {
     expect(await screen.findByRole("link", { name: "Reliability of Shop: Not reachable" })).toBeInTheDocument();
   });
   it("links from the report page", async () => {
-    show(DOWN, {}, [], `/websites/${SITE}`);
+    show(DOWN, {}, [], `/websites/${SITE}/report`);
     expect(await screen.findByRole("link", { name: "See its reliability" })).toBeInTheDocument();
   });
 });

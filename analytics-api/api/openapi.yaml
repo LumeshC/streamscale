@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.17.0
+  version: 1.18.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -19,6 +19,8 @@ info:
     **Analytics routes** (`/metrics/*`, `/anomalies`, `/errors`) show generated
     demo data, not visits of a website. They need a session or key of an **admin**, or a service
     key; other users get `403 forbidden` (since 1.11.0). Only `/health` and this document are public.
+    They are for development and load tests: unless the server runs with `DEMO_ANALYTICS=true`
+    they answer `404` (since 1.18.0).
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
@@ -864,7 +866,12 @@ paths:
           description: Websites by name
           content:
             application/json:
-              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/Site" } } } }
+              schema:
+                type: object
+                required: [data, counts_visitors]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Site" } }
+                  counts_visitors: { type: boolean, description: "Whether this StreamScale can count visitors, that is, has a public collector address." }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -2237,6 +2244,44 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /v1/auth/sessions:
+    get:
+      tags: [auth]
+      summary: Where your account is signed in (since 1.18.0)
+      description: At most the 100 newest sign-ins. Only from a signed-in session, not with an API key.
+      operationId: listSessions
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Sign-ins, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/SignIn" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [auth]
+      summary: Sign out everywhere else (since 1.18.0)
+      description: Ends every sign-in of your account except this one. API keys keep working.
+      operationId: endOtherSessions
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CSRFToken" }
+      responses:
+        "200":
+          description: The others were ended
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ended: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /v1/auth/keys:
     get:
       tags: [auth]
@@ -2884,6 +2929,20 @@ components:
         user_id: { type: string, format: uuid }
         email: { type: string }
         role: { type: string, enum: [admin, user] }
+    SignIn:
+      type: object
+      required: [current, created_at, last_active_at, expires_at, user_agent]
+      properties:
+        current: { type: boolean, description: "The session of this request" }
+        created_at: { type: string, format: date-time }
+        last_active_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: To about a minute; null if unknown
+        expires_at: { type: string, format: date-time }
+        user_agent: { type: string, description: "What the browser called itself when it signed in; may be empty" }
+
     ApiKey:
       type: object
       properties:

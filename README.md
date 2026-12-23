@@ -1,10 +1,14 @@
-# StreamScale — Phases 1–12
+# StreamScale
 
-Distributed real-time event processing platform with a live analytics dashboard, plus a
-URL/document extraction engine (Phase 7) with accounts and dashboard pages for it (Phase 8).
+Website health and visitor insights. Add the address of a website and StreamScale reports what to fix (broken links,
+slow pages, missing titles), watches whether it can be reached, and counts its visitors with one line of code. A local
+AI model can explain what to do first.
+
+Underneath is an event processing platform (Kafka, Go, PostgreSQL, Redis) and an engine that reads web pages and
+documents, which can also be used on its own (*Data extraction* in the dashboard, `/v1/extractions` in the API).
 
 ```
-Event Generator → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
+Event Generator (demo) → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
                                       ↘ events.dlq    └→ Redis (real-time: rolling metrics, active users, sessions)
                                       ↘ tumbling + sliding windows, computed from the stored events
                                                           ↓
@@ -43,6 +47,7 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 14 | Visitor tracking: page views and visitors of a website with one added line ([docs/phase-14.md](docs/phase-14.md), [guide](docs/guides/visitor-tracking.md)) |
 | 15.1 | Load time in a browser, what customers look for, search and sharing preview ([docs/phase-15.md](docs/phase-15.md)) |
 | 15.2 | Regular checks, outages, uptime and a weekly report ([docs/phase-15.md](docs/phase-15.md#reliability-152)) |
+| P1-3 | Start page, setup steps per website, one Account page, demo analytics in development only ([docs/p1-3-product-shell.md](docs/p1-3-product-shell.md)) |
 
 Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
 points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
@@ -62,16 +67,15 @@ points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9)
 docker compose -f infrastructure/docker/docker-compose.yml up --build -d
 ```
 
-or `make up`. This starts Kafka, PostgreSQL, Redis, the event generator (~100 events/s),
+or `make up`. This starts Kafka, PostgreSQL, Redis,
 the stream processor, analytics-api and the dashboard. When `docker compose ps` shows
 everything healthy (about a minute on first build):
 
 | What | URL |
 |---|---|
-| **Dashboard** | http://localhost:3000 (sign in; create the first account with `make create-user`, below; *Demo analytics* needs `ROLE=admin`) |
+| **Dashboard** | http://localhost:3000 (sign in; create the first account with `make create-user`, below) |
 | analytics-api | http://localhost:8082 (`/health`, `/openapi.yaml`) |
 | stream-processor health | http://localhost:8081/readyz |
-| event-generator health | http://localhost:8080/healthz |
 | extraction API | http://localhost:8082/v1/extractions (needs a session or an API key; see below) |
 
 Compose also starts `egress-proxy`, `extraction-worker`, `extraction-renderer` and `objectstore`. None of them
@@ -187,9 +191,27 @@ broker advertises `kafka:9092`, so for consumer lag from a host-run API add
 
 ## Dashboard
 
-The start page lists your websites: a report about each ([docs/phase-13.md](docs/phase-13.md)) and its visitors
-([docs/phase-14.md](docs/phase-14.md)). Admins also see *Demo analytics*, the generated test events. It has ten sections, all from analytics-api, all following one time range (15m / 1h / 6h / 24h)
-and one auto-refresh cadence (5s–1m or off):
+The start page lists your websites and the next setup step of each. A website has an overview (what to set up, what to
+fix first, the latest numbers), its reports ([docs/phase-13.md](docs/phase-13.md)), reliability
+([docs/phase-15.md](docs/phase-15.md#reliability-152)), visitors ([docs/phase-14.md](docs/phase-14.md)) and settings.
+*Data extraction* holds jobs and document search, *Account* the password, sign-ins and API keys; admins also see *Operations*.
+
+### Demo analytics (development only)
+
+The dashboard of the generated test events is not part of a production build, and the API answers its routes with 404
+unless `DEMO_ANALYTICS=true`. To see it:
+
+```bash
+make demo
+```
+
+```bash
+make dashboard-dev
+```
+
+Then sign in as an admin at http://localhost:5173. `make demo` also starts the event generator (~100 events/s, health at
+http://localhost:8080/healthz); `make demo-stop` ends both. The page has ten sections, all from analytics-api, all
+following one time range (15m / 1h / 6h / 24h) and one auto-refresh cadence (5s–1m or off):
 
 | Section | Endpoint |
 |---|---|
@@ -233,7 +255,7 @@ ollama pull llama3.2:3b && ollama pull nomic-embed-text
 Then tick AI features on the submit form, or add them on a job page: summary, named
 entities, classification, topics, keywords, fields from a JSON Schema (each value backed by
 evidence from the text, never invented), and "searchable by meaning" for semantic search
-(Search → Meaning). With `curl`:
+(Data extraction → Search documents → Meaning). With `curl`:
 
 ```bash
 curl -s -X POST $API/v1/extractions -H "$H" -H 'Content-Type: application/json' \
@@ -247,7 +269,7 @@ Details, limitations and measured evaluation: [docs/phase-9.md](docs/phase-9.md)
 ## Inspecting the backend directly
 
 ```bash
-make api        # /health (analytics need an admin or a service key, see below)
+make api        # /health
 make windows    # closed windows in PostgreSQL
 make realtime   # Redis live view via the processor
 make status     # processing outcomes
@@ -255,7 +277,7 @@ make logs       # follow processor, generator and API logs
 ```
 
 ```bash
-# KEY: a personal API key (dashboard → API keys) or a service key
+# With DEMO_ANALYTICS=true (make demo). KEY: an admin's API key (dashboard → Account) or a service key
 AUTH="Authorization: Bearer $KEY"
 curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/consumer-lag
 curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/latency

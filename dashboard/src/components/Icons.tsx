@@ -25,6 +25,7 @@ export const AlertTriangle = ({ size = 14, title }: P) =>
   svg(size, title, <><path d="M8 2.2l6.2 11H1.8z" /><path d="M8 6.5v3" /><path d="M8 11.4v.1" /></>);
 export const XCircle = ({ size = 14, title }: P) =>
   svg(size, title, <><circle cx="8" cy="8" r="6.5" /><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" /></>);
+export const Circle = ({ size = 14, title }: P) => svg(size, title, <circle cx="8" cy="8" r="6.5" />);
 export const MinusCircle = ({ size = 14, title }: P) =>
   svg(size, title, <><circle cx="8" cy="8" r="6.5" /><path d="M5.2 8h5.6" /></>);
 export const Refresh = ({ size = 14, title }: P) =>

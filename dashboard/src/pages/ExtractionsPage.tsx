@@ -4,6 +4,7 @@ import { api, type Job, type JobList, TERMINAL_JOB } from "../api/extraction";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { JobStatusBadge } from "../components/extraction/badges";
+import { ExtractionTabs } from "../components/extraction/ExtractionTabs";
 import { SubmitForm } from "../components/extraction/SubmitForm";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
@@ -186,6 +187,7 @@ export function ExtractionsPage() {
         </div>
       ) : null}
       <div className="span-12">
+        <ExtractionTabs current="jobs" />
         <Overview />
       </div>
       <div className="span-12">

@@ -95,6 +95,29 @@ func (f *fakeStore) DeleteSession(_ context.Context, h []byte) error {
 	return nil
 }
 func (f *fakeStore) DeleteUserSessions(context.Context, string) error { return nil }
+func (f *fakeStore) ListSessions(_ context.Context, userID string, now time.Time) ([]Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []Session
+	for _, s := range f.sessions {
+		if s.UserID == userID && s.ExpiresAt.After(now) && s.IdleExpiresAt.After(now) {
+			out = append(out, *s)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) DeleteOtherSessions(_ context.Context, userID string, keep []byte) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := int64(0)
+	for k, s := range f.sessions {
+		if s.UserID == userID && k != hex.EncodeToString(keep) {
+			delete(f.sessions, k)
+			n++
+		}
+	}
+	return n, nil
+}
 func (f *fakeStore) DeleteUser(_ context.Context, userID, _ string) (*DeletedUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
