@@ -250,6 +250,15 @@ export interface SearchResponse {
   page: Page;
 }
 
+/** One sign-in of the account (P1-3). */
+export interface SignIn {
+  current: boolean;
+  created_at: string;
+  last_active_at: string | null; // to about a minute; null: unknown
+  expires_at: string;
+  user_agent: string;
+}
+
 export interface ApiKey {
   key_id: string;
   name: string;
@@ -461,6 +470,8 @@ export const api = {
       signal,
     }),
 
+  sessions: (signal?: AbortSignal) => request<{ data: SignIn[] }>("/v1/auth/sessions", { signal }),
+  endOtherSessions: () => request<{ ended: number }>("/v1/auth/sessions", { method: "DELETE" }),
   listKeys: (signal?: AbortSignal) => request<{ data: ApiKey[] }>("/v1/auth/keys", { signal }),
   createKey: (name: string) =>
     request<{ key: ApiKey; token: string; note: string }>("/v1/auth/keys", { method: "POST", body: { name } }),

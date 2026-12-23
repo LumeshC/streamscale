@@ -62,6 +62,9 @@ type Store interface {
 	ExtendSession(ctx context.Context, hash []byte, idleUntil time.Time) error
 	DeleteSession(ctx context.Context, hash []byte) error
 	DeleteUserSessions(ctx context.Context, userID string) error
+	// ListSessions returns the live sessions of a user, newest first; DeleteOtherSessions ends all but keep (P1-3).
+	ListSessions(ctx context.Context, userID string, now time.Time) ([]Session, error)
+	DeleteOtherSessions(ctx context.Context, userID string, keep []byte) (int64, error)
 	DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
 
 	CreateKey(ctx context.Context, k APIKey) error
@@ -185,6 +188,30 @@ func (p *Postgres) DeleteSession(ctx context.Context, hash []byte) error {
 func (p *Postgres) DeleteUserSessions(ctx context.Context, userID string) error {
 	_, err := p.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
 	return err
+}
+
+func (p *Postgres) ListSessions(ctx context.Context, userID string, now time.Time) ([]Session, error) {
+	rows, err := p.pool.Query(ctx, `SELECT token_hash, created_at, expires_at, idle_expires_at, coalesce(user_agent, '')
+		FROM sessions WHERE user_id = $1 AND expires_at > $2 AND idle_expires_at > $2
+		ORDER BY created_at DESC LIMIT 100`, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		s := Session{UserID: userID}
+		if err := rows.Scan(&s.TokenHash, &s.CreatedAt, &s.ExpiresAt, &s.IdleExpiresAt, &s.UserAgent); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) DeleteOtherSessions(ctx context.Context, userID string, keep []byte) (int64, error) {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, keep)
+	return tag.RowsAffected(), err
 }
 
 func (p *Postgres) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {

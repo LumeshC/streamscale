@@ -103,7 +103,7 @@ describe("visitors page", () => {
     expect(await screen.findByText(SNIPPET)).toBeInTheDocument();
     expect(screen.getByText(/Waiting for the first visit/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Visitors" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("href", `/websites/${ID}`);
+    expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("href", `/websites/${ID}/report`);
     expect(calls.some((c) => c.path.includes("/stats"))).toBe(false);
   });
 

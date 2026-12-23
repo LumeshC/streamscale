@@ -82,7 +82,7 @@ describe("routing and sign-in", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Add a website" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
-    expect(screen.getByRole("link", { name: "Extractions" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Data extraction" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Add a website" })).toBeNull();
@@ -178,7 +178,7 @@ describe("routing and sign-in", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "API keys" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/keys");
-    expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+    expect(screen.getAllByText("ada@example.com")[0]).toBeInTheDocument();
   });
 
   it("returns to sign-in with a notice when the session expires", async () => {

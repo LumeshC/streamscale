@@ -33,6 +33,8 @@ type Options struct {
 	Log          *slog.Logger
 	DefaultRange time.Duration
 	MaxRange     time.Duration
+	// HideDemo leaves out the demo analytics routes (P1-3): they answer 404 like any unknown address.
+	HideDemo bool
 	// LatencyMaxRange caps /metrics/latency (percentiles scan raw rows).
 	LatencyMaxRange time.Duration
 	Now             func() time.Time
@@ -66,6 +68,7 @@ type API struct {
 	protect      func(http.HandlerFunc) http.HandlerFunc
 	skipTimeout  func(*http.Request) bool
 	httpMetrics  *obs.HTTPMetrics
+	hideDemo     bool
 }
 
 func New(o Options) *API {
@@ -91,7 +94,8 @@ func New(o Options) *API {
 		o.MaxRange = 7 * 24 * time.Hour
 	}
 	return &API{
-		repo: o.Repo, live: o.Live, lag: o.Lag, log: o.Log, latencyMax: o.LatencyMaxRange,
+		hideDemo: o.HideDemo,
+		repo:     o.Repo, live: o.Live, lag: o.Lag, log: o.Log, latencyMax: o.LatencyMaxRange,
 		defRange: o.DefaultRange, maxRange: o.MaxRange,
 		now: o.Now, openapi: o.OpenAPI, anomaly: o.Anomaly,
 		methodRoutes: o.MethodRoutes,

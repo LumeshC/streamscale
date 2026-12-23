@@ -5,7 +5,8 @@
 #
 #   infrastructure/k8s/local.sh start      start the VM (4 CPUs, 6 GB) with k3s
 #   infrastructure/k8s/local.sh images     build every image inside the cluster VM (tag "local")
-#   infrastructure/k8s/local.sh deploy     namespaces, secrets, seccomp profile, Helm release
+#   infrastructure/k8s/local.sh deploy     namespaces, secrets, seccomp profile, Helm release; restarts pods
+#                                          whose local image was rebuilt
 #   infrastructure/k8s/local.sh up         images + deploy
 #   infrastructure/k8s/local.sh staging VERSION
 #                                          staging (P0-4): checks the signatures of a published version and
@@ -167,6 +168,34 @@ deploy() {
 	seccomp
 	helm --kube-context "$KCTX" upgrade --install "$RELEASE" "$CHART" -n "$NS" \
 		-f "$CHART/values-local.yaml" --wait --timeout 15m "$@"
+	refresh
+}
+
+# Local builds keep the tag "local", so Helm sees no change and running pods keep the previous image.
+# Restarts the workloads with a pod on another image than the one the tag names now; does nothing otherwise.
+refresh() {
+	local ns pods kind name image running current stale
+	for ns in "$NS" "$RNS"; do
+		pods=$(k -n "$ns" get pods --field-selector=status.phase=Running -o json | jq -r '
+			.items[] | select(.metadata.deletionTimestamp == null) | .metadata.ownerReferences[0] as $o
+			| select($o.kind == "ReplicaSet" or $o.kind == "StatefulSet")
+			| (if $o.kind == "ReplicaSet" then "deployment " + ($o.name | sub("-[^-]+$"; "")) else "statefulset " + $o.name end) as $w
+			| .spec.containers[] as $c | select($c.image | endswith(":local"))
+			| .status.containerStatuses[] | select(.name == $c.name)
+			| "\($w) \($c.image) \(.imageID | sub("^.*sha256:"; "sha256:"))"' | sort -u)
+		stale=
+		while read -r kind name image running; do
+			[ -n "$kind" ] || continue
+			current=$(d image inspect -f '{{.Id}}' "$image" </dev/null)
+			[ "$running" = "$current" ] || stale+="$kind/$name"$'\n'
+		done <<<"$pods"
+		# Reverse order: the stateful sets first, because the applications need them.
+		for name in $(printf %s "$stale" | sort -ru); do
+			echo "restarting $name: its image was rebuilt"
+			k -n "$ns" rollout restart "$name" >/dev/null
+			k -n "$ns" rollout status "$name" --timeout=5m >/dev/null
+		done
+	done
 }
 
 # P0-4: this cluster is the staging environment. Only images that release.yml signed on main are deployed,
@@ -216,5 +245,5 @@ staging)
 	start; staging "$2" ;;
 status) status ;;
 stop) colima stop --profile "$PROFILE" ;;
-*) sed -n '2,12p' "$0"; exit 2 ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
 esac

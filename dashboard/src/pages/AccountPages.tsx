@@ -3,8 +3,10 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { ApiError } from "../api/client";
 import { api, type AuthOptions } from "../api/extraction";
 import { useAuth } from "../auth/AuthContext";
+import { ApiKeys } from "../components/ApiKeys";
 import { Card } from "../components/Card";
 import { DeleteAccount } from "../components/DeleteAccount";
+import { Sessions } from "../components/Sessions";
 import { Link, useRouter } from "../lib/router";
 
 export const MIN_PASSWORD = 12;
@@ -194,6 +196,12 @@ export function SignupPage() {
           Already have an account? <Link to="/">Sign in</Link>
         </p>
       </form>
+      <h3 className="subhead">What happens next</h3>
+      <ol className="next-steps">
+        <li>We send you an email. Open its link to confirm the address.</li>
+        <li>Sign in and enter the address of your website.</li>
+        <li>Start the first report. It lists what to fix, and where.</li>
+      </ol>
     </Panel>
   );
 }
@@ -460,26 +468,39 @@ function ChangePassword() {
   );
 }
 
-/** /account: the signed-in person's own settings. */
-export function AccountPage() {
+/** /account: the signed-in person's own settings. /keys, the address of the API keys before P1-3, opens it there. */
+export function AccountPage({ at }: { at?: "keys" }) {
   const { me } = useAuth();
+  const keys = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (at === "keys") keys.current?.scrollIntoView?.();
+  }, [at]);
+  const session = me?.via === "session";
   return (
     <main className="grid">
       <div className="span-12">
-        <Card title="Account" subtitle={me?.email ?? me?.principal ?? ""} id="account">
-          {me?.via === "session" ? (
+        <Card title="Account" subtitle="You are signed in as" id="account">
+          <p className="account-email">
+            {me?.email ?? me?.principal} {me?.role === "admin" ? <span className="pill">Administrator</span> : null}
+          </p>
+        </Card>
+      </div>
+      <div className="span-12">
+        <Card title="Change your password" subtitle="Changing it ends every other sign-in" id="password">
+          {session ? (
             <ChangePassword />
           ) : (
             <p className="muted">Signed in with an API key: the password can only be changed after signing in.</p>
           )}
         </Card>
       </div>
-      <div className="span-12">
-        <Card title="API keys" subtitle="For scripts and other programs" id="account-keys">
-          <p>
-            <Link to="/keys">Manage API keys</Link>
-          </p>
-        </Card>
+      {session ? (
+        <div className="span-12">
+          <Sessions />
+        </div>
+      ) : null}
+      <div className="span-12" ref={keys}>
+        <ApiKeys />
       </div>
       <div className="span-12">
         <DeleteAccount />

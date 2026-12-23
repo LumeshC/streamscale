@@ -99,6 +99,7 @@ spec:
             {{- include "ss.env.redis" . | nindent 12 }}
             {{- include "ss.env.s3" . | nindent 12 }}
             - {name: API_ROLE, value: {{ $role }}}
+            - {name: DEMO_ANALYTICS, value: {{ .Values.demoAnalytics | quote }}}
             - {name: API_HTTP_ADDR, value: ":8082"}
             - {name: API_OPS_ADDR, value: ":8092"}
             - {name: API_DB_MAX_CONNS, value: "10"}

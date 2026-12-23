@@ -159,7 +159,7 @@ helm upgrade --install ss infrastructure/helm/streamscale -n streamscale \
 `sha256:…` digests, without the image name.
 
 The guard (`ss.guard`) stops a production render that uses the built-in infrastructure, images
-without digests, an insecure session cookie, the event generator, a missing TLS secret, the testing
+without digests, an insecure session cookie, the event generator, the demo analytics, a missing TLS secret, the testing
 features, development credentials, or a collector without its own host, TLS secret and trusted proxies.
 
 ### Rolling back

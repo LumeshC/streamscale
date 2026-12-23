@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
-import { api } from "../api/extraction";
+import { api, type AuthOptions } from "../api/extraction";
 import { useAuth } from "../auth/AuthContext";
 import { Link, useRouter } from "../lib/router";
 import { ForgotPage, ResetPage, SignupPage, useAuthOptions, VerifyPage } from "./AccountPages";
@@ -35,11 +35,67 @@ function Resend({ email }: { email: string }) {
   );
 }
 
-/** The site's only sign-in form, with links to create an account and reset a password (P0-1). */
+const OFFERS = [
+  {
+    title: "A report of your website",
+    text: "Broken links, slow pages, missing titles, trouble on phones: each finding names the pages, and an AI guide explains what to fix first.",
+  },
+  {
+    title: "Outages",
+    text: "StreamScale opens your website every few minutes and shows when it could not be reached, and for how long.",
+  },
+  {
+    title: "Visitors",
+    text: "How many people come, from where, and what they read. One line of code, and no cookie unless the visitor agrees.",
+  },
+];
+
+/** P1-3: the start page for people who are not signed in: what StreamScale does, next to the sign-in form. */
+function StartPage() {
+  const opts = useAuthOptions();
+  return (
+    <main className="start">
+      <section aria-labelledby="start-title">
+        <h2 id="start-title">Find out what to fix on your website</h2>
+        <p className="start-lead">
+          Enter the address of your website. StreamScale reads its pages like a visitor would and tells you in plain words what is
+          wrong, whether it can be reached, and who visits it.
+        </p>
+        {opts?.signup ? (
+          <p>
+            <Link to="/signup" className="btn btn-primary btn-large">
+              Get started
+            </Link>
+          </p>
+        ) : null}
+        <dl className="offers">
+          {OFFERS.map((o) => (
+            <div key={o.title}>
+              <dt>{o.title}</dt>
+              <dd>{o.text}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="muted">For websites that are yours: before StreamScale watches a website, you show that you control it.</p>
+      </section>
+      <LoginForm opts={opts} />
+    </main>
+  );
+}
+
+/** Any other address, signed out: only the form. */
 function LoginPage() {
+  return (
+    <main className="narrow">
+      <LoginForm opts={useAuthOptions()} />
+    </main>
+  );
+}
+
+/** The site's only sign-in form, with links to create an account and reset a password (P0-1). */
+function LoginForm({ opts }: { opts: AuthOptions | null }) {
   const { login, expired } = useAuth();
   const { location } = useRouter();
-  const opts = useAuthOptions();
   const resendFor = location.search.get("resend") ?? "";
   const [email, setEmail] = useState(resendFor);
   const [password, setPassword] = useState("");
@@ -81,71 +137,69 @@ function LoginPage() {
   };
 
   return (
-    <main className="narrow">
-      <section className="card" aria-labelledby="login-title">
-        <header className="card-head">
-          <div>
-            <h2 id="login-title">Sign in</h2>
-            <p>
-              {opts?.signup ? (
-                <>
-                  New here? <Link to="/signup">Create an account</Link>.
-                </>
-              ) : (
-                "Use your StreamScale account. Ask an administrator if you need one."
-              )}
-            </p>
-          </div>
-        </header>
-        {expired ? (
-          <div className="notice" role="status">
-            Your session ended. Sign in again to continue.
+    <section className="card" aria-labelledby="login-title">
+      <header className="card-head">
+        <div>
+          <h2 id="login-title">Sign in</h2>
+          <p>
+            {opts?.signup ? (
+              <>
+                New here? <Link to="/signup">Create an account</Link>.
+              </>
+            ) : (
+              "Use your StreamScale account. Ask an administrator if you need one."
+            )}
+          </p>
+        </div>
+      </header>
+      {expired ? (
+        <div className="notice" role="status">
+          Your session ended. Sign in again to continue.
+        </div>
+      ) : null}
+      <form onSubmit={(e) => void submit(e)} noValidate className="form">
+        <div className="field">
+          <label htmlFor="email">Email</label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={Boolean(errors.email)}
+            aria-describedby={errors.email ? "email-err" : undefined}
+          />
+          {errors.email ? <span id="email-err" className="field-error">{errors.email}</span> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={Boolean(errors.password)}
+            aria-describedby={errors.password ? "password-err" : undefined}
+          />
+          {errors.password ? <span id="password-err" className="field-error">{errors.password}</span> : null}
+        </div>
+        {errors.form ? (
+          <div className="form-error" role="alert">
+            {errors.form}
           </div>
         ) : null}
-        <form onSubmit={(e) => void submit(e)} noValidate className="form">
-          <div className="field">
-            <label htmlFor="email">Email</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={Boolean(errors.email)}
-              aria-describedby={errors.email ? "email-err" : undefined}
-            />
-            {errors.email ? <span id="email-err" className="field-error">{errors.email}</span> : null}
-          </div>
-          <div className="field">
-            <label htmlFor="password">Password</label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-invalid={Boolean(errors.password)}
-              aria-describedby={errors.password ? "password-err" : undefined}
-            />
-            {errors.password ? <span id="password-err" className="field-error">{errors.password}</span> : null}
-          </div>
-          {errors.form ? (
-            <div className="form-error" role="alert">
-              {errors.form}
-            </div>
-          ) : null}
-          {unverified ? <Resend email={unverified} /> : null}
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-          {opts?.password_reset ? (
-            <p className="muted">
-              <Link to="/forgot">Forgot your password?</Link>
-            </p>
-          ) : null}
-        </form>
-      </section>
-    </main>
+        {unverified ? <Resend email={unverified} /> : null}
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+        {opts?.password_reset ? (
+          <p className="muted">
+            <Link to="/forgot">Forgot your password?</Link>
+          </p>
+        ) : null}
+      </form>
+    </section>
   );
 }
 
@@ -197,7 +251,7 @@ function Gate({ children, path }: { children: ReactNode; path: string }) {
     }
     if (path === "/signup") return <SignupPage />;
     if (path === "/forgot") return <ForgotPage />;
-    return <LoginPage />;
+    return path === "" ? <StartPage /> : <LoginPage />;
   }
   return <>{children}</>;
 }

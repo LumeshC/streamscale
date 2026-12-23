@@ -134,7 +134,7 @@ describe("website page", () => {
       }
       return undefined;
     });
-    renderAt(`/websites/${SITE}`);
+    renderAt(`/websites/${SITE}/report`);
     expect(await screen.findByText("Nothing has been checked yet")).toBeInTheDocument();
     const pages = screen.getByLabelText("Pages to read");
     expect(pages).toHaveValue(100);
@@ -172,7 +172,7 @@ describe("website page", () => {
             };
       },
     );
-    const { container } = renderAt(`/websites/${SITE}`);
+    const { container } = renderAt(`/websites/${SITE}/report`);
     expect(await screen.findByText(/stopped at its limit of 100 pages/)).toBeInTheDocument();
     expect(screen.getByText(/endless or very many similar addresses/)).toBeInTheDocument();
     expect(screen.getByText("95% within 480 ms")).toBeInTheDocument();
@@ -209,7 +209,7 @@ describe("website page", () => {
             }
           : undefined,
     );
-    renderAt(`/websites/${SITE}`);
+    renderAt(`/websites/${SITE}/report`);
     expect(await screen.findByText(/4 findings are the same as before/)).toBeInTheDocument();
     const card = screen.getByRole("region", { name: "Changes" });
     expect(within(card).queryByRole("button", { name: /^New not/ })).toBeNull(); // nothing new: no row
@@ -236,23 +236,29 @@ describe("website page", () => {
               title: null, fetch_ms: 20, bytes: null, error_code: "http_forbidden", links_in: 0 }], page: { limit: 1 } } }
           : undefined,
     );
-    renderAt(`/websites/${SITE}`);
+    renderAt(`/websites/${SITE}/report`);
     expect(await screen.findByText(/\(HTTP 403\), so nothing was checked/)).toBeInTheDocument();
     expect(screen.queryByText("Nothing found.")).toBeNull();
     expect(screen.getAllByText("Not checked.")).toHaveLength(7);
     expect(screen.queryByText("Problems")).toBeNull(); // not "0 problems"
   });
 
-  it("filters the page table and deletes the website after a confirmation", async () => {
+  it("filters the page table", async () => {
     const user = userEvent.setup();
-    const { calls } = api(() => [report(R1)], (c) => (c.method === "DELETE" ? { status: 204 } : undefined));
-    renderAt(`/websites/${SITE}`);
+    const { calls } = api(() => [report(R1)]);
+    renderAt(`/websites/${SITE}/report`);
     await user.selectOptions(await screen.findByLabelText("Show"), "Failed");
     await waitFor(() => {
       const q = calls.filter((c) => c.path.endsWith("/pages")).at(-1)!.url.searchParams;
       expect([q.get("kind"), q.get("status")]).toEqual(["page", "failed"]);
     });
-    await user.click(screen.getByRole("button", { name: "Delete website" }));
+  });
+
+  it("deletes the website after a confirmation", async () => {
+    const user = userEvent.setup();
+    const { calls } = api(() => [report(R1)], (c) => (c.method === "DELETE" ? { status: 204 } : undefined));
+    renderAt(`/websites/${SITE}/settings`);
+    await user.click(await screen.findByRole("button", { name: "Delete website" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     await user.click(screen.getByRole("button", { name: "Delete permanently" }));
     expect(await screen.findByText("The website, its reports and its visitor statistics were deleted.")).toBeInTheDocument();

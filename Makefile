@@ -1,4 +1,4 @@
-.PHONY: country-db chart-check backup-test backup restore-check backup-prune pitr-status pitr-restore-check pitr-drill test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
+.PHONY: demo demo-stop country-db chart-check backup-test backup restore-check backup-prune pitr-status pitr-restore-check pitr-drill test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
@@ -69,7 +69,16 @@ up:
 	$(COMPOSE) up --build -d
 
 down:
-	$(COMPOSE) down -v
+	$(COMPOSE) --profile demo down -v
+
+# P1-3: the generated e-commerce events and their analytics, for development. The page is in the dashboard's
+# development server only (make dashboard-dev, as an admin). demo-stop goes back to the normal stack.
+demo:
+	DEMO_ANALYTICS=true $(COMPOSE) --profile demo up --build -d
+
+demo-stop:
+	$(COMPOSE) --profile demo rm --stop --force event-generator
+	DEMO_ANALYTICS=false $(COMPOSE) up -d --no-deps analytics-api
 
 # Phase 14: the country database of the visit collector, DB-IP Country Lite (CC BY 4.0; pages that show
 # countries link to DB-IP.com). New every month; a running collector takes the new file by itself.
@@ -179,7 +188,7 @@ redis-cli:
 
 api:
 	curl -s http://127.0.0.1:8082/health; echo
-	@echo "analytics needs a sign-in or API key: curl -H 'Authorization: Bearer <key>' http://127.0.0.1:8082/metrics/overview"
+	@echo "demo analytics (make demo) need an admin's API key: curl -H 'Authorization: Bearer <key>' http://127.0.0.1:8082/metrics/overview"
 
 # Go + Python static checks.
 lint: worker-lint renderer-lint intelligence-lint

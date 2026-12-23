@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ApiError } from "../../api/client";
 import { type Site, type SiteVerification, sitesApi, type VerifyAttempt } from "../../api/sites";
 import { formatDateTime } from "../../lib/format";
+import { Link } from "../../lib/router";
 import { Card } from "../Card";
 import { Snippet } from "./Installation";
 
@@ -41,6 +42,20 @@ export function verificationLabel(v: SiteVerification | undefined): string | nul
   if (!v || v.status === "verified") return null;
   if (v.status === "grace" && v.grace_until) return `Verify by ${formatDateTime(v.grace_until)}`;
   return "Not verified";
+}
+
+/** One line with the way to the verification, for pages that do not show the steps themselves (P1-3). */
+export function VerifyNotice({ site }: { site: Site }) {
+  const v = site.verification;
+  if (!v || v.status === "verified") return null;
+  return (
+    <div className={v.status === "grace" ? "notice warning" : "notice"} role="note">
+      {v.status === "grace" && v.grace_until
+        ? `Verify this website by ${formatDateTime(v.grace_until)}; after that, outage checks stop and reports get smaller. `
+        : `Not verified yet: one report of at most ${v.report_pages} pages, and no outage checks. `}
+      <Link to={`/websites/${site.site_id}/settings`}>Verify it</Link>
+    </div>
+  );
 }
 
 /** The steps, the check and its results. Shown until the website is verified. */
