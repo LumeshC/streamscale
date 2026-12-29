@@ -9,8 +9,8 @@ going wrong see the [incident guide](incidents.md); for backups the [backup guid
 |---|---|---|
 | Service health | `make status` (Compose); `kubectl -n streamscale get pods` | all healthy / Ready |
 | Event lag | dashboard 4 (Grafana), `make status`, KEDA's scaler | lag near 0; it clears within seconds after bursts |
-| Windows | dashboard → Demo analytics (admins); `make windows` | the last closed minute is at most ~2 minutes old |
-| Extraction | dashboard → Extraction; Grafana dashboard 3 | failures under 25 %, no growing dead letters |
+| Windows | `make windows` (only while demo events are generated) | the last closed minute is at most ~2 minutes old |
+| Extraction | dashboard → Operations (admins); Grafana dashboard 3 | failures under 25 %, no growing dead letters |
 | Visits of websites | Grafana dashboard 9 | none lost, none waiting; the country database is under 45 days old |
 | Database | Grafana dashboard 6 | connections under 85 % of `max_connections` |
 | Backups | `ss-backup` and `ss-restore-check` Jobs; the newest folder of `BACKUP_DIR` | both succeeded in the last 24 h |

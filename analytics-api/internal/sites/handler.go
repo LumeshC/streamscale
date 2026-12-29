@@ -264,7 +264,11 @@ func (h *Handler) listSites(w http.ResponseWriter, r *http.Request) {
 		views[i] = h.viewSite(s)
 	}
 	noStore(w)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": views})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"data": views,
+		// Without a public collector address there is no line of code to offer.
+		"counts_visitors": h.Settings.CollectorURL != "",
+	})
 }
 
 func (h *Handler) addSite(w http.ResponseWriter, r *http.Request) {

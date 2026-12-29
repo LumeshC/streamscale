@@ -60,7 +60,7 @@ function show(start: Partial<Guide>, opts: { business?: string | null; guide404?
     }
     return undefined;
   });
-  window.history.pushState(null, "", `/websites/${SITE}`);
+  window.history.pushState(null, "", `/websites/${SITE}/report`);
   render(<App />);
   return { api, set: (g: Partial<Guide>) => (guide = { ...guide, ...g }) };
 }

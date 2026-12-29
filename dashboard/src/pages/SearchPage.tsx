@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import { api, type SearchHit, type SearchMode, SOURCE_TYPES } from "../api/extraction";
 import { Card } from "../components/Card";
 import { typeLabel } from "../components/extraction/badges";
+import { ExtractionTabs } from "../components/extraction/ExtractionTabs";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatDateTime } from "../lib/format";
@@ -74,8 +75,9 @@ export function SearchPage() {
   const hits = [...(state.data?.data ?? []), ...more];
   return (
     <main>
+      <ExtractionTabs current="search" />
       <Card
-        title="Search"
+        title="Search documents"
         subtitle={
           mode === "semantic"
             ? "Search by meaning over pages that ran “Searchable by meaning”"

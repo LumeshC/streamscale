@@ -8,19 +8,23 @@ export function BackLink() {
   );
 }
 
-/** The sides of a website: what a report found, whether it can be reached, and who visits it. */
-export function SiteTabs({ siteId, current }: { siteId: string; current: "report" | "reliability" | "visitors" }) {
+const TABS = [
+  { id: "overview", path: "", label: "Overview" },
+  { id: "report", path: "/report", label: "Report" },
+  { id: "reliability", path: "/reliability", label: "Reliability" },
+  { id: "visitors", path: "/visitors", label: "Visitors" },
+  { id: "settings", path: "/settings", label: "Settings" },
+] as const;
+
+/** The sides of a website: what matters now, what a report found, whether it can be reached, who visits it, its settings. */
+export function SiteTabs({ siteId, current }: { siteId: string; current: (typeof TABS)[number]["id"] }) {
   return (
     <nav className="nav site-tabs" aria-label="Website">
-      <Link to={`/websites/${siteId}`} aria-current={current === "report" ? "page" : undefined}>
-        Report
-      </Link>
-      <Link to={`/websites/${siteId}/reliability`} aria-current={current === "reliability" ? "page" : undefined}>
-        Reliability
-      </Link>
-      <Link to={`/websites/${siteId}/visitors`} aria-current={current === "visitors" ? "page" : undefined}>
-        Visitors
-      </Link>
+      {TABS.map((t) => (
+        <Link key={t.id} to={`/websites/${siteId}${t.path}`} aria-current={current === t.id ? "page" : undefined}>
+          {t.label}
+        </Link>
+      ))}
     </nav>
   );
 }

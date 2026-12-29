@@ -61,7 +61,7 @@ describe("wording", () => {
 describe("website page", () => {
   it("shows the three ways and checks", async () => {
     const user = userEvent.setup();
-    const api = show(`/websites/${SITE}`, {}, (c) =>
+    const api = show(`/websites/${SITE}/settings`, {}, (c) =>
       c.path.endsWith("/verify")
         ? {
             body: {
@@ -86,14 +86,19 @@ describe("website page", () => {
     expect(results).toHaveTextContent("Meta tag: Found a different code");
     expect(results).toHaveTextContent("File: Not there yet (the address answers 404).");
     expect(api.calls.filter((c) => c.path.endsWith("/verify")).map((c) => c.method)).toEqual(["POST"]);
-    // The report form follows the limits.
+  });
+
+  it("follows the limits on the report page and leads to the verification", async () => {
+    show(`/websites/${SITE}/report`, {});
+    expect(await screen.findByLabelText("Pages to read")).toBeInTheDocument();
     expect(screen.getByLabelText("Pages to read")).toHaveValue(25);
     expect(screen.getByLabelText("Pages to read")).toHaveAttribute("max", "25");
+    expect(screen.getByRole("link", { name: "Verify it" })).toHaveAttribute("href", `/websites/${SITE}/settings`);
   });
 
   it("says so when it is verified", async () => {
     const user = userEvent.setup();
-    show(`/websites/${SITE}`, {}, (c) =>
+    show(`/websites/${SITE}/settings`, {}, (c) =>
       c.path.endsWith("/verify")
         ? {
             body: {
@@ -109,25 +114,24 @@ describe("website page", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Check now" }));
     expect(await screen.findByText(/Verified by file/)).toBeInTheDocument();
-    expect(await screen.findByLabelText("Pages to read")).toHaveAttribute("max", "500");
+    expect(screen.getByText(/Reports can read up to 500 pages/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Verify that this is your website" })).toBeNull();
   });
 
   it("blocks a second report of an unverified website", async () => {
-    show(`/websites/${SITE}`, { free_report_used: true });
+    show(`/websites/${SITE}/report`, { free_report_used: true });
     expect(await screen.findByText(/An unverified website gets one report/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start report" })).toBeDisabled();
   });
 
   it("warns during the 14 days", async () => {
-    show(`/websites/${SITE}`, { status: "grace", grace_until: "2027-01-01T10:00:00Z", report_pages: 500 });
+    show(`/websites/${SITE}/settings`, { status: "grace", grace_until: "2027-01-01T10:00:00Z", report_pages: 500 });
     const card = within(await screen.findByRole("region", { name: "Verify that this is your website" }));
     expect(card.getByText(/added before verification existed/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Pages to read")).toHaveAttribute("max", "500");
   });
 
   it("shows nothing for a verified website", async () => {
-    show(`/websites/${SITE}`, { status: "verified", method: "dns", report_pages: 500 });
+    show(`/websites/${SITE}/report`, { status: "verified", method: "dns", report_pages: 500 });
     expect(await screen.findByRole("button", { name: "Start report" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Verify that this is your website" })).toBeNull();
   });
@@ -154,6 +158,6 @@ describe("elsewhere", () => {
     );
     expect(await screen.findByText(/Regular checks need a verified website/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check regularly" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Verify it" })).toHaveAttribute("href", `/websites/${SITE}#verify`);
+    expect(screen.getByRole("link", { name: "Verify it" })).toHaveAttribute("href", `/websites/${SITE}/settings`);
   });
 });

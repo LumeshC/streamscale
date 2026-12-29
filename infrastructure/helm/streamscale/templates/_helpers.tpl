@@ -182,6 +182,7 @@ readinessProbe:
 {{- if not .Values.config.cookieSecure -}}{{ fail "production needs config.cookieSecure=true (HTTPS)" }}{{- end -}}
 {{- if not .Values.database.roles.enabled -}}{{ fail "production needs database.roles.enabled: every service with its own database role" }}{{- end -}}
 {{- if .Values.workloads.eventGenerator.enabled -}}{{ fail "the event generator writes synthetic events: not in production" }}{{- end -}}
+{{- if .Values.demoAnalytics -}}{{ fail "demoAnalytics shows generated events: not in production" }}{{- end -}}
 {{- if not .Values.ingress.tlsSecret -}}{{ fail "production needs ingress.tlsSecret" }}{{- end -}}
 {{- if .Values.workloads.collector.enabled -}}
 {{- if or (not .Values.ingress.collectorHost) (not .Values.ingress.collectorTlsSecret) -}}{{ fail "production needs ingress.collectorHost and ingress.collectorTlsSecret for the collector" }}{{- end -}}

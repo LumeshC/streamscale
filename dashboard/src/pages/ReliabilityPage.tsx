@@ -123,7 +123,7 @@ function Switch({ site, on, onChanged }: { site: Site; on: boolean; onChanged: (
   if (!on && !fullRights(site)) {
     return (
       <span className="muted">
-        Regular checks need a verified website. <Link to={`/websites/${site.site_id}#verify`}>Verify it</Link>
+        Regular checks need a verified website. <Link to={`/websites/${site.site_id}/settings`}>Verify it</Link>
       </span>
     );
   }
@@ -347,7 +347,7 @@ function Weeks({ site, data, weeks }: { site: Site; data: Reliability; weeks: We
               render: (w) => {
                 const r = w.digest?.report;
                 const text = r ? `${r.problems} problems, ${r.warnings} warnings` : w.digest ? "none" : "running";
-                return w.report_id ? <Link to={`/websites/${site.site_id}?report=${w.report_id}`}>{text}</Link> : text;
+                return w.report_id ? <Link to={`/websites/${site.site_id}/report?report=${w.report_id}`}>{text}</Link> : text;
               },
             },
           ]}

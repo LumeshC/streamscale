@@ -37,7 +37,7 @@ function show(r: Report) {
     if (c.path.endsWith("/pages")) return { body: { data: [], page: { limit: 100 } } };
     return undefined;
   });
-  window.history.pushState(null, "", `/websites/${SITE}`);
+  window.history.pushState(null, "", `/websites/${SITE}/report`);
   return render(<App />);
 }
 

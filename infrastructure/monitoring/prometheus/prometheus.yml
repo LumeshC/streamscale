@@ -16,8 +16,11 @@ alerting:
 scrape_configs:
   - job_name: stream-processor
     static_configs: [{ targets: ["stream-processor:8081"] }]
+  # Runs only with the Compose profile "demo" (P1-3): found by its name, so that without it there is no target
+  # and no ServiceDown alert (a stopped generator raises none either).
   - job_name: event-generator
-    static_configs: [{ targets: ["event-generator:8080"] }]
+    dns_sd_configs: [{ names: ["event-generator"], type: A, port: 8080, refresh_interval: 15s }]
+    relabel_configs: [{ target_label: instance, replacement: "event-generator:8080" }]
   - job_name: analytics-api
     static_configs: [{ targets: ["analytics-api:8092"] }]
   - job_name: collector

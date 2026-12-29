@@ -168,6 +168,9 @@ func TestSiteVerification(t *testing.T) {
 		ana := signIn(t, "ana@example.com", "user")
 		s := add(t, ana, "https://www.shop.example/")
 		v := verification(s)
+		if code, m := ana.call(t, "GET", "/v1/sites", nil); code != 200 || m["counts_visitors"] != false {
+			t.Errorf("list without a collector: %d %v", code, m)
+		}
 		if v["status"] != "pending" || v["report_pages"] != 25.0 || v["free_report_used"] != false || v["dns_name"] != "shop.example" ||
 			v["dns_value"] != "streamscale-verify="+v["token"].(string) || v["file_url"] != "https://www.shop.example/.well-known/streamscale-verify.txt" {
 			t.Fatalf("new website: %v", v)

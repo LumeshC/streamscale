@@ -209,6 +209,9 @@ func phase13Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		}
 		_, m := hana.json(t, "GET", "/v1/sites", nil)
 		list := m["data"].([]any)
+		if m["counts_visitors"] != true {
+			t.Errorf("list with a collector: %v", m["counts_visitors"])
+		}
 		if len(list) != 1 || list[0].(map[string]any)["latest_report"].(map[string]any)["report_id"] != rep {
 			t.Errorf("site list: %v", m)
 		}

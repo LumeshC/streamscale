@@ -32,6 +32,9 @@ func (h *Handler) Routes() []httpx.MethodRoute {
 		{Method: http.MethodPost, Path: "/v1/auth/password/forgot", Handler: h.forgot},
 		{Method: http.MethodPost, Path: "/v1/auth/password/reset", Handler: h.reset},
 		{Method: http.MethodPost, Path: "/v1/auth/password", Handler: h.Svc.Require(h.changePassword)},
+		// P1-3: where the account is signed in.
+		{Method: http.MethodGet, Path: "/v1/auth/sessions", Handler: h.Svc.Require(h.listSessions)},
+		{Method: http.MethodDelete, Path: "/v1/auth/sessions", Handler: h.Svc.Require(h.endOtherSessions)},
 	}
 }
 

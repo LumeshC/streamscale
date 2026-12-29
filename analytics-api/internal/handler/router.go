@@ -19,11 +19,14 @@ type Route struct {
 // publicPaths need no sign-in: probes call /health, and the API description holds no data.
 var publicPaths = map[string]bool{"/health": true, "/openapi.yaml": true}
 
-// Routes lists every read-only (GET) endpoint. Extraction routes are
+// Routes lists every read-only (GET) endpoint: the demo analytics only where they are switched on (P1-3). Extraction routes are
 // method-qualified and listed by ExtractionRoutes.
 func (a *API) Routes() []Route {
-	return []Route{
-		{"/health", a.Health},
+	routes := []Route{{"/health", a.Health}, {"/openapi.yaml", a.OpenAPI}}
+	if a.hideDemo {
+		return routes
+	}
+	return append(routes, []Route{
 		{"/metrics/overview", a.Overview},
 		{"/metrics/events", a.Events},
 		{"/metrics/revenue", a.Revenue},
@@ -34,8 +37,7 @@ func (a *API) Routes() []Route {
 		{"/metrics/latency", a.Latency},
 		{"/anomalies", a.Anomalies},
 		{"/errors", a.Errors},
-		{"/openapi.yaml", a.OpenAPI},
-	}
+	}...)
 }
 
 // MethodRoutes lists the mounted method-qualified /v1 operations.

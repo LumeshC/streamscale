@@ -40,6 +40,10 @@ type Config struct {
 	KafkaTopic   string
 	KafkaTimeout time.Duration
 
+	// DemoAnalytics (P1-3, DEMO_ANALYTICS) serves /metrics/*, /anomalies and /errors, which show the generated
+	// events of the event generator. For development and load tests; off unless set to "true".
+	DemoAnalytics bool
+
 	// LatencyMaxRange caps /metrics/latency, which computes percentiles over raw rows.
 	LatencyMaxRange time.Duration
 
@@ -187,6 +191,7 @@ func Load() (Config, error) {
 		LatencyMaxRange:    time.Duration(envcfg.Int("API_LATENCY_MAX_RANGE_MINUTES", 180)) * time.Minute,
 		RequestTimeout:     ms("API_REQUEST_TIMEOUT_MS", 5*time.Second),
 		ShutdownTimeout:    ms("API_SHUTDOWN_TIMEOUT_MS", 10*time.Second),
+		DemoAnalytics:      envcfg.String("DEMO_ANALYTICS", "false") == "true",
 		DefaultRange:       time.Duration(envcfg.Int("API_DEFAULT_RANGE_MINUTES", 60)) * time.Minute,
 		MaxRange:           time.Duration(envcfg.Int("API_MAX_RANGE_HOURS", 168)) * time.Hour,
 	}

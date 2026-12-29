@@ -178,6 +178,6 @@ describe("account page", () => {
       new_password: GOOD,
     });
     // Still signed in: the page and the header stay.
-    expect(screen.getByRole("link", { name: /ada@example.com/ })).toHaveAttribute("href", "/account");
+    expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
   });
 });

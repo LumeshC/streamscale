@@ -215,6 +215,7 @@ export interface Week {
 }
 
 export interface SiteChange {
+  name?: string;
   monitoring?: boolean;
   expected_text?: string;
   time_zone?: string;
@@ -374,8 +375,13 @@ export interface Paged<T> {
   page: Page;
 }
 
+export interface SiteList {
+  data: Site[];
+  counts_visitors?: boolean; // false: this StreamScale has no address for websites; missing in an older API
+}
+
 export const sitesApi = {
-  list: (signal?: AbortSignal) => request<{ data: Site[] }>("/v1/sites", { signal }),
+  list: (signal?: AbortSignal) => request<SiteList>("/v1/sites", { signal }),
   add: (url: string, name: string, authorized: boolean) =>
     request<Site>("/v1/sites", { method: "POST", body: { url, authorized, ...(name ? { name } : {}) } }),
   get: (id: string, signal?: AbortSignal) => request<Site>(`/v1/sites/${id}`, { signal }),

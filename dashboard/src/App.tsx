@@ -7,18 +7,20 @@ import { AccountPage } from "./pages/AccountPages";
 
 // Code-split: the pages with charts carry the chart library, the others load
 // separately; none loads until it is opened.
-const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+// The demo analytics exist only in the development server: Vite leaves this import out of a production build (P1-3).
+const AnalyticsPage = import.meta.env.DEV ? lazy(() => import("./pages/AnalyticsPage")) : null;
 const VisitorsPage = lazy(() => import("./pages/VisitorsPage"));
 const ReliabilityPage = lazy(() => import("./pages/ReliabilityPage"));
 const pages = () => import("./pages/extractionRoutes");
 const ExtractionsPage = lazy(() => pages().then((m) => ({ default: m.ExtractionsPage })));
 const JobPage = lazy(() => pages().then((m) => ({ default: m.JobPage })));
-const KeysPage = lazy(() => pages().then((m) => ({ default: m.KeysPage })));
 const SearchPage = lazy(() => pages().then((m) => ({ default: m.SearchPage })));
 const SourcePage = lazy(() => pages().then((m) => ({ default: m.SourcePage })));
 const DocumentPage = lazy(() => pages().then((m) => ({ default: m.DocumentPage })));
 const OperationsPage = lazy(() => pages().then((m) => ({ default: m.OperationsPage })));
 const WebsitesPage = lazy(() => pages().then((m) => ({ default: m.WebsitesPage })));
+const SiteOverviewPage = lazy(() => pages().then((m) => ({ default: m.SiteOverviewPage })));
+const SiteSettingsPage = lazy(() => pages().then((m) => ({ default: m.SiteSettingsPage })));
 const WebsitePage = lazy(() => pages().then((m) => ({ default: m.WebsitePage })));
 
 function NotFound() {
@@ -46,18 +48,22 @@ export function Routes() {
   const { location } = useRouter();
   const path = location.path.replace(/\/+$/, "") || "/";
   if (path === "/" || path === "/websites") return <WebsitesPage />;
-  if (path === "/demo-analytics") return <AnalyticsPage />;
+  if (AnalyticsPage && path === "/demo-analytics") return <AnalyticsPage />;
   if (path === "/extractions") return <ExtractionsPage />;
   if (path === "/search") return <SearchPage />;
-  if (path === "/keys") return <KeysPage />;
-  if (path === "/account") return <AccountPage />;
+  if (path === "/account" || path === "/keys") return <AccountPage at={path === "/keys" ? "keys" : undefined} />;
   if (path === "/operations") return <OperationsPage />;
   let m = matchPath("/extractions/:jobId/sources/:sourceId", path);
   if (m) return <SourcePage jobId={m.jobId} sourceId={m.sourceId} />;
   m = matchPath("/documents/:documentId", path);
   if (m) return <DocumentPage documentId={m.documentId} />;
   m = matchPath("/websites/:siteId", path);
+  // Links to a report from before P1-3 had its ID here.
+  if (m) return location.search.get("report") ? <WebsitePage siteId={m.siteId} /> : <SiteOverviewPage siteId={m.siteId} />;
+  m = matchPath("/websites/:siteId/report", path);
   if (m) return <WebsitePage siteId={m.siteId} />;
+  m = matchPath("/websites/:siteId/settings", path);
+  if (m) return <SiteSettingsPage siteId={m.siteId} />;
   m = matchPath("/websites/:siteId/visitors", path);
   if (m) return <VisitorsPage siteId={m.siteId} />;
   m = matchPath("/websites/:siteId/reliability", path);

@@ -70,3 +70,14 @@ func TestRole(t *testing.T) {
 		}
 	}
 }
+
+// P1-3: the demo analytics are for development only, so nothing but "true" switches them on.
+func TestDemoAnalyticsAreOffByDefault(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "1": false, "true": true} {
+		t.Setenv("DEMO_ANALYTICS", v)
+		c, err := Load()
+		if err != nil || c.DemoAnalytics != want {
+			t.Fatalf("%q: %v %v", v, c.DemoAnalytics, err)
+		}
+	}
+}

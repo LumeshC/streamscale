@@ -13,7 +13,6 @@ import {
 } from "../api/sites";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
-import { Confirm } from "../components/extraction/Confirm";
 import { ExternalLink } from "../components/extraction/ResultView";
 import { Expander } from "../components/sites/Expander";
 import { Guide } from "../components/sites/Guide";
@@ -22,7 +21,7 @@ import { Appearance, Customers, LoadTime } from "../components/sites/Insights";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { DownNotice } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
-import { VerifyCard } from "../components/sites/Verification";
+import { VerifyNotice } from "../components/sites/Verification";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
 import { StatusBadge } from "../components/StatusBadge";
@@ -33,10 +32,9 @@ import { useRouter } from "../lib/router";
 
 const toApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(String(e), 0, "internal"));
 
-/** One website: start a report, follow it, and read its results. ?report= selects an earlier one. */
+/** The reports of a website: start one, follow it, and read its results. ?report= selects an earlier one. */
 export function WebsitePage({ siteId }: { siteId: string }) {
   const { location, navigate } = useRouter();
-  const [verifiedBy, setVerifiedBy] = useState<string | null>(null);
   const state = useResource(
     async (signal) => {
       const [site, reports] = await Promise.all([sitesApi.get(siteId, signal), sitesApi.reports(siteId, signal)]);
@@ -69,25 +67,13 @@ export function WebsitePage({ siteId }: { siteId: string }) {
         <BackLink />
         <SiteTabs siteId={siteId} current="report" />
         <DownNotice site={site} />
-        {verifiedBy ? (
-          <div className="notice" role="status">
-            Verified by {verifiedBy}. Reports can read up to {site.page_limit.max} pages, and regular checks are available.
-          </div>
-        ) : null}
-        <VerifyCard
-          site={site}
-          onVerified={(s) => {
-            const m = s.verification?.method;
-            if (s.verification?.status === "verified" && m) setVerifiedBy(m === "dns" ? "DNS record" : m === "meta" ? "meta tag" : "file");
-            if (s.verification?.status !== site.verification?.status) state.reload();
-          }}
-        />
+        <VerifyNotice site={site} />
         <SiteCard
           site={site}
           reports={reports}
           report={report}
           onStarted={() => {
-            navigate(`/websites/${siteId}`, { replace: true });
+            navigate(`/websites/${siteId}/report`, { replace: true });
             state.reload();
           }}
         />
@@ -131,8 +117,7 @@ function SiteCard({
   const used = limited && Boolean(v?.free_report_used);
   const [pages, setPages] = useState(String(Math.min(site.page_limit.default, max)));
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"start" | "delete" | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState<"start" | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const running = reports.some((r) => r.status === "running");
 
@@ -154,18 +139,6 @@ function SiteCard({
       setBusy(null);
     }
   };
-  const remove = async () => {
-    setError(null);
-    setBusy("delete");
-    try {
-      await sitesApi.remove(site.site_id);
-      navigate("/websites?deleted=1", { replace: true });
-    } catch (e) {
-      setError(toApiError(e));
-      setConfirming(false);
-      setBusy(null);
-    }
-  };
 
   return (
     <Card title={site.name} subtitle={<ExternalLink href={site.url} />} id="site">
@@ -176,7 +149,7 @@ function SiteCard({
             <select
               className="select"
               value={report.report_id}
-              onChange={(e) => navigate(`/websites/${site.site_id}?report=${e.target.value}`)}
+              onChange={(e) => navigate(`/websites/${site.site_id}/report?report=${e.target.value}`)}
             >
               {reports.map((r, i) => (
                 <option key={r.report_id} value={r.report_id}>
@@ -202,33 +175,14 @@ function SiteCard({
         <button className="btn btn-primary" onClick={() => void start()} disabled={busy !== null || running || used}>
           {busy === "start" ? "Starting…" : running ? "Report running" : "Start report"}
         </button>
-        <button className="btn btn-danger-outline" onClick={() => setConfirming(true)} disabled={busy !== null}>
-          Delete website
-        </button>
       </div>
-      {limited ? (
-        <p className="muted">
-          {used
-            ? "An unverified website gets one report. Verify it above to run more."
-            : `Not verified yet: one report of at most ${max} pages.`}
-        </p>
-      ) : null}
+      {used ? <p className="muted">An unverified website gets one report. Verify it to run more.</p> : null}
       {problem ? (
         <p id="pages-problem" className="field-error" role="alert">
           {problem}
         </p>
       ) : null}
       {error ? <ErrorState error={error} /> : null}
-      {confirming ? (
-        <Confirm
-          title={`Delete “${site.name}”?`}
-          body="The website is removed from StreamScale with all of its reports and visitor statistics. This cannot be undone. The website itself is not touched."
-          confirmLabel="Delete permanently"
-          busy={busy === "delete"}
-          onConfirm={() => void remove()}
-          onCancel={() => setConfirming(false)}
-        />
-      ) : null}
     </Card>
   );
 }
@@ -352,7 +306,7 @@ function Overview({ report }: { report: Report }) {
   const ended = report.completed_at ?? report.updated_at;
   return (
     <Card
-      title="Overview"
+      title="Summary"
       subtitle={`${formatDateTime(report.created_at)}, took ${duration(report.created_at, ended)}`}
       id="report"
       actions={<ReportStatusBadge report={report} />}

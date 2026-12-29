@@ -90,6 +90,9 @@ mailpolicy=$(helm template ss /chart -n streamscale "${production[@]}" --set net
 	awk 'BEGIN {RS = "---\n"} /kind: NetworkPolicy/ && /name: ss-analytics-api\n/')
 grep -A1 '203.0.113.0/24' <<<"$mailpolicy" | grep -q 'port: 587' || fail "the API may not reach the mail server: $mailpolicy"
 
+# P1-3: no demo analytics in production.
+grep -A1 'name: DEMO_ANALYTICS' <<<"$api" | grep -q '"false"' || fail "the production API serves the demo analytics"
+
 # P1-1: the API runs as two deployments of one image. The serving pods start no background loop; the background
 # pod runs them, opens only its ops port, and gets neither the mail settings nor the service keys.
 grep -A1 'name: API_ROLE' <<<"$api" | grep -q 'value: serve' || fail "the serving API is not API_ROLE=serve"
@@ -138,6 +141,7 @@ ai=$(helm template ss /chart -n streamscale "${production[@]}" --set workloads.i
 	awk 'BEGIN {RS = "---\n"} /kind: Deployment/ && /name: ss-intelligence-worker\n/')
 grep -A1 'name: DATABASE_URL' <<<"$ai" | grep -q 'key: intelligence}' || fail "the AI worker does not use its own database role"
 refused "event generator" --set workloads.eventGenerator.enabled=true
+refused "demoAnalytics" --set demoAnalytics=true
 refused "ingress.tlsSecret" --set ingress.tlsSecret=
 refused "test clusters only" --set testing.enabled=true
 refused "config.accounts.publicUrl with https://" --set config.accounts.publicUrl=http://streamscale.example

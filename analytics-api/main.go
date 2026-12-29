@@ -90,6 +90,7 @@ func main() {
 		Repo:            repo.NewPostgres(pool),
 		Live:            src,
 		Lag:             lag,
+		HideDemo:        !cfg.DemoAnalytics,
 		LatencyMaxRange: cfg.LatencyMaxRange,
 		Log:             log,
 		DefaultRange:    cfg.DefaultRange,

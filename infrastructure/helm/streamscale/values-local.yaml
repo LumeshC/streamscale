@@ -20,6 +20,7 @@ ingress:
   enabled: false
 networkPolicy:
   ingressNamespace: ""
+demoAnalytics: true # the load tests read them
 workloads:
   analyticsApi:
     autoscaling: {minReplicas: 2, maxReplicas: 3, cpuUtilization: 70}

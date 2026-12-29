@@ -123,7 +123,7 @@ Not scripted, because it replaces the live data. With the stack running:
 
 ```bash
 docker compose -f infrastructure/docker/docker-compose.yml --env-file .env stop \
-  stream-processor analytics-api dashboard event-generator extraction-worker extraction-renderer intelligence-worker egress-proxy
+  stream-processor analytics-api dashboard extraction-worker extraction-renderer intelligence-worker egress-proxy
 B=$HOME/streamscale-backups/compose/20261214-011012Z
 docker run --rm --network docker_ss-backend -v "$PWD/infrastructure/helm/streamscale/files/backup:/scripts:ro" -v "$B:/backup:ro" \
   -e DATABASE_URL="postgres://streamscale:streamscale@postgres:5432/streamscale?sslmode=disable" \
