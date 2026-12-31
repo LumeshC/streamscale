@@ -195,7 +195,7 @@ Phase 9 (Ollama, `llama3.2:3b` by default) writes; StreamScale decides what may 
 |---|---|---|
 | **What to do first** | chooses up to 5 findings, orders them, writes why each matters to customers | the findings, their repair steps (`how`, one text per check, written for this phase), severities, counts and example pages |
 | **Titles and descriptions** | a title (10 to 60 characters) and a description (70 to 160) for up to 5 pages whose title or description is missing, too long or used twice | picks the pages; marks names and numbers it saw nowhere on the page ("check before using") |
-| **Questions** (at most 300 characters) | answers from the report and names the findings or facts it used | refuses an answer that names nothing, something unknown, or a number that is not in the report: then "The report does not say." |
+| **Questions** (at most 300 characters) | chooses the finding or fact of the report that answers | tells it in its own words: what was found, where, what to do. If nothing in the report fits: "The report does not say." (before [P1-4](p1-4-ai-quality.md) the model wrote the answer) |
 
 Decisions of 2026-12-18 (C1 to C4): questions are answered from the report only; suggestions may be worded freely (only lengths are enforced, unknown
 words are marked); English; an optional one-line description of the business per website (`business`, at most 120 characters), which the plan and the
@@ -226,7 +226,7 @@ suggestions use to say why something matters to its customers.
   made per user and UTC day; one already made is shown again without counting (`429 guide_limit` beyond).
 - The intelligence worker takes guidance and document runs in turn, so that an owner does not wait behind a batch of documents.
 - Deleted with the report, the website and the account.
-- Without the AI service, runs wait; after a minute the dashboard says that the AI service is not answering. Reports are not affected.
+- Without the AI service, runs wait; after a minute the dashboard says that the AI has not started yet. Reports are not affected.
 - Metrics: `streamscale_ai_runs_total{feature="guide_plan"|"guide_suggestions"|"guide_answer"}` and the other AI metrics.
 
 ### Upgrading to 15.3

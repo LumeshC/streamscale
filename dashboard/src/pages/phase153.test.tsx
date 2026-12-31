@@ -26,11 +26,11 @@ const PLAN: PlanOutput = {
     how: "Restore each page, or redirect its address.", why: 'Customers see an error. <img src=x onerror="alert(1)">' }],
 };
 
-function show(start: Partial<Guide>, opts: { business?: string | null; guide404?: boolean; refuse?: boolean } = {}) {
+function show(start: Partial<Guide>, opts: { business?: string | null; guide404?: boolean; refuse?: boolean; role?: string } = {}) {
   let guide: Guide = { plan: null, suggestions: null, questions: [], questions_left_today: 30, ...start };
   let business = opts.business ?? null;
   const api = mockApi((c) => {
-    if (c.path === "/v1/auth/me") return { body: { principal: "user:u1", user_id: "u1", email: "ada@example.com", role: "user", via: "session" } };
+    if (c.path === "/v1/auth/me") return { body: { principal: "user:u1", user_id: "u1", email: "ada@example.com", role: opts.role ?? "user", via: "session" } };
     if (c.path === `/v1/sites/${SITE}`) {
       if (c.method === "PATCH") {
         business = (c.body as { business: string }).business || null;
@@ -100,12 +100,20 @@ describe("guide", () => {
     expect(await g.findByRole("button", { name: "Make a new plan" })).toBeInTheDocument();
     expect(g.getByText(/Made before you changed your business line/)).toBeInTheDocument();
     expect(g.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    expect(g.getByRole("alert")).toHaveTextContent("The AI could not make it: title must be 10 to 60 characters");
+    expect(g.getByRole("alert")).toHaveTextContent("did not pass StreamScale's checks");
+    expect(g.queryByText(/title must be/)).not.toBeInTheDocument();
+  });
+
+  it("shows the technical reason to administrators only", async () => {
+    show({ plan: run<PlanOutput>("plan", { status: "failed", error: { code: "provider_unavailable", message: "cannot reach the model server" } }) }, { role: "admin" });
+    const alert = await (await card()).findByRole("alert");
+    expect(alert).toHaveTextContent("The AI is not reachable at the moment. Please try again later.");
+    expect(alert).toHaveTextContent("provider_unavailable: cannot reach the model server");
   });
 
   it("says when the AI service does not answer", async () => {
     show({ plan: run<PlanOutput>("plan", { created_at: new Date(Date.now() - 5 * 60_000).toISOString() }) });
-    expect(await (await card()).findByText(/the AI service is not answering/)).toBeInTheDocument();
+    expect(await (await card()).findByText(/The AI has not started yet/)).toBeInTheDocument();
   });
 
   it("marks words of suggestions that were not on the page", async () => {

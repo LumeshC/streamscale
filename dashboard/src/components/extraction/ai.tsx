@@ -14,6 +14,7 @@ import {
 } from "../../api/extraction";
 import { useResource } from "../../hooks/useResource";
 import { formatDateTime, humanize } from "../../lib/format";
+import { AIFailure } from "../AIFailure";
 import { Card } from "../Card";
 import { ErrorState, LoadingState } from "../States";
 import { StatusBadge, type Tone } from "../StatusBadge";
@@ -324,14 +325,13 @@ function RunView({ feature, run }: { feature: AIFeature; run: AIRun }) {
         run.output ? (
           <FeatureOutput feature={feature} out={run.output} />
         ) : null
-      ) : run.error ? (
-        <p className={run.status === "failed" ? "form-error" : "muted"}>
-          <strong>{humanize(run.error.code)}</strong>
-          {run.error.message ? `: ${run.error.message}` : ""}
-          {run.status === "queued" && run.next_attempt_at
-            ? ` · next attempt ${formatDateTime(run.next_attempt_at)}`
-            : ""}
+      ) : run.status === "queued" && run.error ? (
+        <p className="muted">
+          The first try did not work. StreamScale tries again by itself
+          {run.next_attempt_at ? ` at ${formatDateTime(run.next_attempt_at)}` : ""}.
         </p>
+      ) : run.error ? (
+        <AIFailure error={run.error} className={run.status === "failed" ? "form-error" : "muted"} />
       ) : (
         <p className="muted">{run.status === "running" ? "Running…" : "Waiting for the model…"}</p>
       )}

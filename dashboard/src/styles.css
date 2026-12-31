@@ -591,6 +591,7 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--critical); }
 .field-error, .field-errors { color: var(--critical-text); font-size: 13px; margin: 0; }
 .field-errors { padding-left: 18px; }
+.ai-error-detail { display: block; color: var(--ink-3); overflow-wrap: anywhere; }
 .form-error {
   color: var(--critical-text);
   border: 1px solid var(--critical);

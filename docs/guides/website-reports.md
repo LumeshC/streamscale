@@ -77,8 +77,10 @@ computer; nothing is sent elsewhere, and it does nothing until you ask.
 - **Ask about this report**, for example "why is my start page slow on phones?". Answers come only from the report and say what they are
   based on; if the report does not tell, the answer says so. 30 questions a day.
 
-The AI can be wrong in its wording. It cannot add a fault or a number that the report does not contain: such replies are refused.
-If the AI part of StreamScale is not running, the card says so after a minute.
+The AI can be wrong in its wording. Answers to questions are StreamScale's own sentences: the AI only picks what your question is about,
+so it can pick the wrong part or say "The report does not say" too often, but it cannot change what the report says. A plan that names
+a fault, number, address or subject the report does not contain is refused.
+If the AI part of StreamScale is not running, the card says after a minute that it has not started yet.
 
 ## See what changed
 

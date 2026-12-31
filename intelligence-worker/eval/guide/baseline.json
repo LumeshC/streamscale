@@ -1,0 +1,15 @@
+{
+ "model": "llama3.2:3b",
+ "recorded_at": "2026-12-30T23:57:26Z",
+ "scores": {
+  "plan_made": 100.0,
+  "plan_problems_named": 95.8,
+  "suggestions_made": 100.0,
+  "suggestions_on_topic": 94.7,
+  "suggestions_nothing_to_check": 52.6,
+  "answers_made": 100.0,
+  "answers_right": 95.6,
+  "answers_refused": 93.8,
+  "claims_in_report": 90.3
+ }
+}

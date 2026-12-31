@@ -2,6 +2,7 @@
 	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
+	guide-reports guide-eval-record guide-eval guide-eval-accept search-eval \
 	staticcheck audit audit-go audit-python audit-npm scan-secrets scan-image scan-images workflow-lint \
 	compact-events grafana-password up-monitoring down-monitoring monitoring-dashboards monitoring-check
 
@@ -61,6 +62,13 @@ test-report-perf: postgres-image
 	@$(COLIMA_ENV); \
 	SITE_REPORT_PERF=1 SITE_REPORT_PERF_OUT=$(CURDIR)/docs/benchmarks/phase-13-reports.json \
 	go test ./analytics-api/e2e -run 'TestSiteReportPerf' -count=1 -timeout 45m -v; status=$$?; \
+	$(E2E_PRUNE); exit $$status
+
+# P1-4: scans the made-up websites and saves what the AI guide sees of their reports. Afterwards: make guide-eval-record.
+guide-reports: postgres-image
+	@$(COLIMA_ENV); \
+	GUIDE_REPORTS_OUT=$(CURDIR)/intelligence-worker/eval/guide/reports.json \
+	go test ./analytics-api/e2e -run 'TestGuideReports' -count=1 -timeout 45m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
 test: test-unit test-e2e
@@ -370,6 +378,26 @@ ai-eval: intelligence-image
 		-e AI_OLLAMA_URL=$(or $(AI_OLLAMA_URL),http://host.docker.internal:11434) \
 		-e AI_TEXT_MODEL=$(or $(AI_TEXT_MODEL),llama3.2:3b) -e AI_EMBED_MODEL=$(or $(AI_EMBED_MODEL),nomic-embed-text) \
 		$(INTEL_TEST_IMAGE) python -m eval.run_eval --out /repo/docs/benchmarks/phase-9-eval.json
+
+# P1-4: how good the website guide is, on the reports of 32 made-up websites (docs/p1-4-ai-quality.md). Recording
+# asks the local model; the check replays the recording and needs none. CI runs the same check with the unit tests.
+GUIDE_RESULTS := /repo/docs/benchmarks/p1-4-guide-eval.json
+OLLAMA_RUN := docker run --rm -v $(CURDIR):/repo --add-host=host.docker.internal:host-gateway \
+	-e AI_OLLAMA_URL=$(or $(AI_OLLAMA_URL),http://host.docker.internal:11434) \
+	-e AI_TEXT_MODEL=$(or $(AI_TEXT_MODEL),llama3.2:3b) -e AI_EMBED_MODEL=$(or $(AI_EMBED_MODEL),nomic-embed-text) \
+	$(INTEL_TEST_IMAGE)
+
+guide-eval-record: intelligence-image
+	$(OLLAMA_RUN) python -m eval.guide_eval record --out $(GUIDE_RESULTS)
+
+guide-eval: intelligence-image
+	$(INTEL_RUN) python -m eval.guide_eval check --out $(GUIDE_RESULTS)
+
+guide-eval-accept: intelligence-image
+	$(INTEL_RUN) python -m eval.guide_eval accept --out $(GUIDE_RESULTS)
+
+search-eval: intelligence-image
+	$(OLLAMA_RUN) python -m eval.search_eval --out /repo/docs/benchmarks/p1-4-search-eval.json
 
 # ---- renderer (Playwright, in Docker) ----
 RENDERER_TEST_IMAGE := streamscale-renderer-test

@@ -18,6 +18,9 @@ var watchState atomic.Value
 
 // Whole websites for the Phase 13 reports, told apart by host.
 func siteFor(host string) http.HandlerFunc {
+	if s, ok := guideSites[host]; ok {
+		return s.serve
+	}
 	switch host {
 	case "www.shop.test": // the start page redirects to the bare host
 		return func(w http.ResponseWriter, r *http.Request) {

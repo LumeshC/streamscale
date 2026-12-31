@@ -24,6 +24,8 @@ type QueryVector struct {
 	Model   string    `json:"model"`
 	Version string    `json:"version"`
 	Vector  []float32 `json:"vector"`
+	// MinScore leaves out passages that are less similar (P1-4). Zero: the model has no measured cut-off.
+	MinScore float64 `json:"min_score"`
 }
 
 // Embedder embeds search queries.
@@ -174,6 +176,10 @@ func (p *Postgres) NearestSources(ctx context.Context, owner string, qv *QueryVe
 	if q.SourceType != "" {
 		stype = q.SourceType
 	}
+	minScore := -1.0 // every cosine similarity
+	if qv.MinScore > 0 {
+		minScore = qv.MinScore
+	}
 	rows, err := tx.Query(ctx, `
 		WITH near AS (
 			SELECT c.source_id, c.job_id, c.text, c.char_start, c.char_end, c.embedding <=> $1::vector AS dist
@@ -191,10 +197,10 @@ func (p *Postgres) NearestSources(ctx context.Context, owner string, qv *QueryVe
 		  JOIN extraction_jobs j ON j.job_id = b.job_id AND j.status <> 'deleting'
 		  JOIN extraction_sources s ON s.source_id = b.source_id
 		  JOIN extraction_results r ON r.source_id = b.source_id
-		 WHERE ($6::text IS NULL OR r.source_type = $6)
+		 WHERE ($6::text IS NULL OR r.source_type = $6) AND 1 - b.dist >= $9
 		 ORDER BY b.dist, b.source_id
 		 LIMIT $7 OFFSET $8`,
-		vectorLiteral(qv.Vector), owner, qv.Model, qv.Version, job, stype, q.Limit, q.Offset)
+		vectorLiteral(qv.Vector), owner, qv.Model, qv.Version, job, stype, q.Limit, q.Offset, minScore)
 	if err != nil {
 		return nil, err
 	}

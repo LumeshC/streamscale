@@ -106,13 +106,13 @@ func TestEmbedClient(t *testing.T) {
 		case body["text"] == "garbage":
 			_, _ = w.Write([]byte(`{"vector":[]}`))
 		default:
-			_, _ = w.Write([]byte(`{"model":"nomic-embed-text","version":"chunks-2000-250/v1","dim":2,"vector":[0.5,-0.25]}`))
+			_, _ = w.Write([]byte(`{"model":"nomic-embed-text","version":"chunks-2000-250/v1","dim":2,"vector":[0.5,-0.25],"min_score":null}`))
 		}
 	}))
 	defer srv.Close()
 	c := &EmbedClient{URL: srv.URL + "/", Timeout: 100 * time.Millisecond}
 	qv, err := c.EmbedQuery(context.Background(), "bread")
-	if err != nil || qv.Model != "nomic-embed-text" || len(qv.Vector) != 2 || qv.Vector[1] != -0.25 {
+	if err != nil || qv.Model != "nomic-embed-text" || len(qv.Vector) != 2 || qv.Vector[1] != -0.25 || qv.MinScore != 0 {
 		t.Fatalf("embed: %v %+v", err, qv)
 	}
 	for _, text := range []string{"down", "slow", "garbage"} {

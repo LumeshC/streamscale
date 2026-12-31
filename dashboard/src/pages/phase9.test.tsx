@@ -138,7 +138,8 @@ describe("AI panel on the result page", () => {
     expect(within(fields).getByText("Isaac Newton")).toBeInTheDocument(); // shown as a proposal, labelled uncertain
     expect(within(fields).getByText("not stated")).toBeInTheDocument();
     expect(screen.getByText(/Some required fields were not found/)).toBeInTheDocument();
-    expect(screen.getByText(/Provider unavailable/)).toBeInTheDocument();
+    expect(screen.getByText("The AI is not reachable at the moment. Please try again later.")).toBeInTheDocument();
+    expect(screen.queryByText(/model server/)).not.toBeInTheDocument(); // for administrators only
     const before = polls;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
