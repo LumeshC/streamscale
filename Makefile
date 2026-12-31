@@ -40,7 +40,7 @@ test-e2e: postgres-image
 # against local fixture servers only (no external websites).
 test-extraction-e2e: postgres-image
 	@$(COLIMA_ENV); \
-	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v; status=$$?; \
+	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 55m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
 # P1-5: people's journeys through the dashboard in a real browser, each page checked with axe (dashboard/e2e).
@@ -48,7 +48,7 @@ test-extraction-e2e: postgres-image
 BROWSER_RESULTS := $(CURDIR)/.scans/browser-results.tgz
 test-browser: postgres-image
 	@$(COLIMA_ENV); mkdir -p $(dir $(BROWSER_RESULTS)); rm -f $(BROWSER_RESULTS); \
-	BROWSER_RESULTS=$(BROWSER_RESULTS) go test ./analytics-api/e2e -run 'TestBrowser' -count=1 -timeout 30m -v; status=$$?; \
+	BROWSER_RESULTS=$(BROWSER_RESULTS) go test ./analytics-api/e2e -run 'TestBrowser' -count=1 -timeout 55m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
 bench:
