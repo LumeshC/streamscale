@@ -371,7 +371,8 @@ What each part does, how it works and its limits: the documents linked in the [s
 - [docs/guides/](docs/guides/): for operators [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
   [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md), [security](docs/guides/security.md),
   [backup and restore](docs/guides/backup.md); for website owners [reports](docs/guides/website-reports.md),
-  [visitor tracking](docs/guides/visitor-tracking.md), [reliability](docs/guides/website-reliability.md)
+  [visitor tracking](docs/guides/visitor-tracking.md), [reliability](docs/guides/website-reliability.md);
+  the [usability test](docs/guides/usability-test.md) script
 - [docs/extraction/](docs/extraction/): [connectors](docs/extraction/connectors.md), [Kafka](docs/extraction/kafka.md),
   [result schema](docs/extraction/schema.md), [security](docs/extraction/security.md)
 - [docs/specs/](docs/specs/): specifications and acceptance criteria of phases 7 to 15
