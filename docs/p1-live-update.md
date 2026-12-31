@@ -1,7 +1,7 @@
 # Live update from P0 to P1
 
 Plan for the Compose stack on the Mac, from `e09c7b7` (P0, live since 2026-12-18) to `9b9136a` (P1-1 to P1-5 and the release retries, version 0.12.14).
-Prepared 2026-12-30. **Done 2026-12-31, steps 0 to 8.** Step 9 is due on 2027-01-03.
+Prepared 2026-12-30. **Done 2026-12-31.** The dashboard has been on 0.12.16 since the same day ([P2-4](p2-4-phone-tables.md)).
 
 ## Result (2026-12-31)
 
@@ -13,6 +13,18 @@ Prepared 2026-12-30. **Done 2026-12-31, steps 0 to 8.** Step 9 is due on 2027-01
 | First base backup | 8 s; the disk lost 1.1 GB. Log archiving goes on, no failures |
 | Point-in-time restore check | Passed; 4.8 GB free at the lowest point |
 | Afterwards | 14 containers run, no errors in the logs, 8.1 GB free |
+
+Step 9 was done the same day instead of waiting three days: at the owner's request, the remaining 2.1 million demo events were
+deleted, not left to expire. Both event tables were emptied (`TRUNCATE`), so nothing was left to compact.
+
+| Step 9 | Before | After |
+|---|---:|---:|
+| Database | 3.1 GB | 438 MB |
+| Base backup | 1,055 MB | 104 MB, made in 2 s |
+| Free on the Docker disk | 7.6 GB | 10.1 GB |
+
+The row counts of the other 34 tables did not change. The stream processor was stopped for about 20 seconds. The new backup
+passed the restore check.
 
 The owner signed in and found everything as usual. Not checked: counting a real visit; none was sent, so the data stays real.
 
