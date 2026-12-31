@@ -1,5 +1,5 @@
 .PHONY: demo demo-stop country-db chart-check backup-test backup restore-check backup-prune pitr-status pitr-restore-check pitr-drill test test-unit test-e2e bench up down logs psql count topic status windows realtime redis-cli api dashboard-install dashboard-test dashboard-dev dashboard-build \
-	test-extraction-e2e worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
+	test-extraction-e2e test-browser worker-image worker-lint worker-test worker-test-integration extraction-key extraction-logs lint \
 	renderer-image renderer-lint renderer-test bench-extraction test-extraction-perf test-report-perf create-user list-users delete-user dead-letters replay-dead-letter discard-dead-letter \
 	postgres-image intelligence-image intelligence-lint intelligence-test intelligence-test-integration ai-eval \
 	guide-reports guide-eval-record guide-eval guide-eval-accept search-eval \
@@ -34,13 +34,21 @@ E2E_PRUNE := docker image prune -f --filter label=streamscale.e2e=true
 # images and runs separately (make test-extraction-e2e).
 test-e2e: postgres-image
 	@$(COLIMA_ENV); \
-	go test ./stream-processor/e2e ./analytics-api/e2e ./egress-proxy/e2e -count=1 -timeout 15m -skip 'TestExtraction'
+	go test ./stream-processor/e2e ./analytics-api/e2e ./egress-proxy/e2e -count=1 -timeout 15m -skip 'TestExtraction|TestBrowser'
 
 # Phase 7: API -> Kafka -> egress-proxy -> Python worker -> PostgreSQL + object store,
 # against local fixture servers only (no external websites).
 test-extraction-e2e: postgres-image
 	@$(COLIMA_ENV); \
 	go test ./analytics-api/e2e -run 'TestExtraction' -count=1 -timeout 30m -v; status=$$?; \
+	$(E2E_PRUNE); exit $$status
+
+# P1-5: people's journeys through the dashboard in a real browser, each page checked with axe (dashboard/e2e).
+# After a failure, $(BROWSER_RESULTS) has screenshots and traces.
+BROWSER_RESULTS := $(CURDIR)/.scans/browser-results.tgz
+test-browser: postgres-image
+	@$(COLIMA_ENV); mkdir -p $(dir $(BROWSER_RESULTS)); rm -f $(BROWSER_RESULTS); \
+	BROWSER_RESULTS=$(BROWSER_RESULTS) go test ./analytics-api/e2e -run 'TestBrowserJourneys' -count=1 -timeout 30m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
 bench:

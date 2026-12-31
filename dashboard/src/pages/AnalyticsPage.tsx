@@ -1,3 +1,4 @@
+import { PageTitle } from "../components/PageTitle";
 import { useAuth } from "../auth/AuthContext";
 import { Toolbar } from "../components/Toolbar";
 import { DashboardProvider } from "../hooks/useDashboard";
@@ -20,6 +21,7 @@ export function Dashboard() {
         <Toolbar />
       </div>
       <main className="grid">
+        <div className="span-12"><PageTitle title="Demo analytics" /></div>
         <div className="span-12"><SystemOverview /></div>
         <div className="span-8"><Throughput /></div>
         <div className="span-4"><ConsumerLag /></div>
@@ -42,7 +44,7 @@ export default function AnalyticsPage() {
     return (
       <main className="narrow">
         <div className="state">
-          <strong>Demo analytics are for administrators</strong>
+          <PageTitle title="Demo analytics are for administrators" />
           <small>The visitors of your own websites are under Websites.</small>
         </div>
       </main>

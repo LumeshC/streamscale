@@ -209,7 +209,7 @@ describe("submitting URLs", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("only http and https URLs are allowed");
     expect(url).toHaveAttribute("aria-invalid", "true");
 
-    await user.click(screen.getByRole("tab", { name: "Batch" }));
+    await user.click(screen.getByRole("button", { name: "Batch" }));
     await user.type(screen.getByLabelText(/^URLs/), "https://a.example/1\nhttps://user:pw@b.example/\nhttps://a.example/1");
     await user.click(screen.getByRole("button", { name: "Extract" }));
     const alert = screen.getByRole("alert");
@@ -236,7 +236,7 @@ describe("submitting URLs", () => {
       return undefined;
     });
     renderAt("/extractions");
-    await user.click(await screen.findByRole("tab", { name: "Batch" }));
+    await user.click(await screen.findByRole("button", { name: "Batch" }));
     await user.type(screen.getByLabelText(/^URLs/), "https://a.example/1\nhttps://internal-thing.example/");
     await user.selectOptions(screen.getByLabelText("Profile"), "news");
     await user.click(screen.getByRole("button", { name: "Extract" }));

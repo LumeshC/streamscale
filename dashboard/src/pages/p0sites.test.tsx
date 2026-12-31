@@ -81,7 +81,7 @@ describe("website page", () => {
     expect(card.getByLabelText("Content of the file")).toHaveTextContent(TOKEN);
     expect(card.getByText(/at most 25 pages of it, in one report/)).toBeInTheDocument();
     await user.click(card.getByRole("button", { name: "Check now" }));
-    const results = await screen.findByRole("status", { name: "What the check found" });
+    const results = await screen.findByRole("list", { name: "What the check found" });
     expect(results).toHaveTextContent("DNS record: Not there yet.");
     expect(results).toHaveTextContent("Meta tag: Found a different code");
     expect(results).toHaveTextContent("File: Not there yet (the address answers 404).");

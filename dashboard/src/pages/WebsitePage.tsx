@@ -22,6 +22,7 @@ import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { DownNotice } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { VerifyNotice } from "../components/sites/Verification";
+import { PageTitle } from "../components/PageTitle";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
 import { StatusBadge } from "../components/StatusBadge";
@@ -54,6 +55,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
     return (
       <main>
         <BackLink />
+        <PageTitle title="Report" />
         {state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
       </main>
     );
@@ -65,7 +67,7 @@ export function WebsitePage({ siteId }: { siteId: string }) {
     <main className="grid">
       <div className="span-12">
         <BackLink />
-        <SiteTabs siteId={siteId} current="report" />
+        <SiteTabs siteId={siteId} current="report" name={site.name} />
         <DownNotice site={site} />
         <VerifyNotice site={site} />
         <SiteCard

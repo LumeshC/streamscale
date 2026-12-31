@@ -3,6 +3,7 @@
 // to http(s) with noopener/noreferrer, and remote images are linked, not loaded
 // (loading them would contact third-party servers from the viewer's browser).
 import type { ReactNode } from "react";
+import { ScrollArea } from "../ScrollArea";
 import { apiHref, type ExtractionResult } from "../../api/extraction";
 import { humanize } from "../../lib/format";
 import { typeLabel } from "./badges";
@@ -59,7 +60,7 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
 function Rows({ header, rows, caption }: { header: unknown[]; rows: unknown[][]; caption: string }) {
   const width = Math.max(header.length, ...rows.map((r) => r.length), 0);
   return (
-    <div className="table-wrap" style={{ maxHeight: 360, overflow: "auto" }}>
+    <ScrollArea label={caption} style={{ maxHeight: 360, overflow: "auto" }}>
       <table className="data">
         <caption className="sr-only">{caption}</caption>
         {header.length ? (
@@ -83,7 +84,7 @@ function Rows({ header, rows, caption }: { header: unknown[]; rows: unknown[][];
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -110,7 +111,7 @@ function Structured({ r }: { r: ExtractionResult }) {
     const a = sd.article;
     parts.push(
       <section key="article" aria-label="Article">
-        <h3>Article</h3>
+        <h2>Article</h2>
         <KV
           rows={[
             ["Headline", str(a.headline)],
@@ -131,7 +132,7 @@ function Structured({ r }: { r: ExtractionResult }) {
     const rating = isObj(p.aggregate_rating) ? p.aggregate_rating : null;
     parts.push(
       <section key="product" aria-label="Product">
-        <h3>Product</h3>
+        <h2>Product</h2>
         <KV
           rows={[
             ["Name", str(p.name)],
@@ -166,9 +167,9 @@ function Structured({ r }: { r: ExtractionResult }) {
     const cols = Array.isArray(sd.columns) ? (sd.columns as Obj[]) : [];
     parts.push(
       <section key="csv" aria-label="Table preview">
-        <h3>
+        <h2>
           Table <span className="hint">{str(sd.row_count)} rows · first {Math.min(MAX_TABLE_ROWS, (sd.rows as unknown[]).length)} shown</span>
-        </h3>
+        </h2>
         <Rows caption="CSV rows" header={cols.map((c) => `${str(c.name)} (${str(c.type)})`)} rows={sd.rows as unknown[][]} />
       </section>,
     );
@@ -177,9 +178,9 @@ function Structured({ r }: { r: ExtractionResult }) {
     for (const [i, sh] of (sd.sheets as Obj[]).entries()) {
       parts.push(
         <section key={`sheet-${i}`} aria-label={`Sheet ${str(sh.name)}`}>
-          <h3>
+          <h2>
             Sheet “{str(sh.name)}” <span className="hint">{str(sh.row_count)} rows</span>
-          </h3>
+          </h2>
           <Rows caption={`Sheet ${str(sh.name)}`} header={(sh.header as unknown[]) ?? []} rows={(sh.rows as unknown[][]) ?? []} />
         </section>,
       );
@@ -188,7 +189,7 @@ function Structured({ r }: { r: ExtractionResult }) {
   if (r.source_type === "zip" && Array.isArray(sd.entries)) {
     parts.push(
       <section key="zip" aria-label="Archive entries">
-        <h3>Archive entries</h3>
+        <h2>Archive entries</h2>
         <Rows
           caption="ZIP entries"
           header={["Name", "Type", "Status", "Size", "Note"]}
@@ -201,7 +202,7 @@ function Structured({ r }: { r: ExtractionResult }) {
     const im = sd.image;
     parts.push(
       <section key="image" aria-label="Image">
-        <h3>Image</h3>
+        <h2>Image</h2>
         <KV
           rows={[
             ["Format", str(im.format)],
@@ -216,16 +217,16 @@ function Structured({ r }: { r: ExtractionResult }) {
   if (r.source_type === "pdf" && Array.isArray(sd.pages)) {
     parts.push(
       <section key="pdf" aria-label="Pages">
-        <h3>
+        <h2>
           Pages <span className="hint">{str(sd.page_count)}</span>
-        </h3>
+        </h2>
       </section>,
     );
   }
   if (r.source_type === "rest_api") {
     parts.push(
       <section key="api" aria-label="API pages">
-        <h3>API response</h3>
+        <h2>API response</h2>
         <KV rows={[["Pages fetched", str(sd.page_count)], ["Records", str(sd.record_count)]]} />
       </section>,
     );
@@ -262,7 +263,7 @@ export function ResultView({ r }: { r: ExtractionResult }) {
       ) : null}
       {r.warnings.length ? (
         <section aria-label="Warnings" className="warnings">
-          <h3>Warnings</h3>
+          <h2>Warnings</h2>
           <ul>
             {r.warnings.map((w, i) => (
               <li key={i}>
@@ -274,9 +275,9 @@ export function ResultView({ r }: { r: ExtractionResult }) {
       ) : null}
       <Structured r={r} />
       <section aria-label="Extracted text">
-        <h3>
+        <h2>
           Text <span className="hint">{r.text_length.toLocaleString()} characters</span>
-        </h3>
+        </h2>
         {r.extracted_text ? (
           <pre className="text">{r.extracted_text}</pre>
         ) : r.text_length ? (
@@ -287,9 +288,9 @@ export function ResultView({ r }: { r: ExtractionResult }) {
       </section>
       {r.discovered_links.length ? (
         <section aria-label="Links">
-          <h3>
+          <h2>
             Links <span className="hint">{r.discovered_links.length} found (not followed)</span>
-          </h3>
+          </h2>
           <ul className="links">
             {r.discovered_links.slice(0, 100).map((l, i) => (
               <li key={i}>
@@ -306,7 +307,7 @@ export function ResultView({ r }: { r: ExtractionResult }) {
         </details>
       ) : null}
       <section aria-label="Downloads">
-        <h3>Downloads</h3>
+        <h2>Downloads</h2>
         <div className="row wrap">
           {r.artifacts.map((a) => (
             <a key={a.name} className="btn" href={apiHref(a.href)} download>

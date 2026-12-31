@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -20,6 +21,10 @@ export interface Location {
 interface RouterState {
   location: Location;
   navigate: (to: string, opts?: { replace?: boolean }) => void;
+  /** The next page title that appears gets the focus: for a new page on the same address (signing in or out). */
+  wantFocus: () => void;
+  /** Whether the page changed since the last call; PageTitle then takes the focus. */
+  takeFocus: () => boolean;
 }
 
 const RouterContext = createContext<RouterState | null>(null);
@@ -30,18 +35,34 @@ function current(): Location {
 
 export function RouterProvider({ children }: { children: ReactNode }) {
   const [location, setLocation] = useState<Location>(current);
-  useEffect(() => {
-    const onPop = () => setLocation(current());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+  const path = useRef(location.path);
+  const focusWanted = useRef(false);
+  const update = useCallback(() => {
+    const next = current();
+    // Only another page moves the focus; a changed filter or period (?…) leaves it on its control.
+    if (next.path !== path.current) focusWanted.current = true;
+    path.current = next.path;
+    setLocation(next);
   }, []);
+  const wantFocus = useCallback(() => {
+    focusWanted.current = true;
+  }, []);
+  const takeFocus = useCallback(() => {
+    const wanted = focusWanted.current;
+    focusWanted.current = false;
+    return wanted;
+  }, []);
+  useEffect(() => {
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, [update]);
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
     if (opts?.replace) window.history.replaceState(null, "", to);
     else window.history.pushState(null, "", to);
-    setLocation(current());
+    update();
     window.scrollTo?.(0, 0);
-  }, []);
-  const value = useMemo(() => ({ location, navigate }), [location, navigate]);
+  }, [update]);
+  const value = useMemo(() => ({ location, navigate, wantFocus, takeFocus }), [location, navigate, wantFocus, takeFocus]);
   return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
 

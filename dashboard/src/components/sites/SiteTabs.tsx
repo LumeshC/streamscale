@@ -1,4 +1,5 @@
 import { Link } from "../../lib/router";
+import { PageTitle } from "../PageTitle";
 
 export function BackLink() {
   return (
@@ -16,9 +17,14 @@ const TABS = [
   { id: "settings", path: "/settings", label: "Settings" },
 ] as const;
 
-/** The sides of a website: what matters now, what a report found, whether it can be reached, who visits it, its settings. */
-export function SiteTabs({ siteId, current }: { siteId: string; current: (typeof TABS)[number]["id"] }) {
+/**
+ * The sides of a website: what matters now, what a report found, whether it can be reached, who visits it, its settings.
+ * With the page's title, except on the overview, whose title is the website's name.
+ */
+export function SiteTabs({ siteId, current, name }: { siteId: string; current: (typeof TABS)[number]["id"]; name?: string }) {
+  const title = TABS.find((t) => t.id === current)!.label;
   return (
+    <>
     <nav className="nav site-tabs" aria-label="Website">
       {TABS.map((t) => (
         <Link key={t.id} to={`/websites/${siteId}${t.path}`} aria-current={current === t.id ? "page" : undefined}>
@@ -26,5 +32,7 @@ export function SiteTabs({ siteId, current }: { siteId: string; current: (typeof
         </Link>
       ))}
     </nav>
+    {current === "overview" ? null : <PageTitle title={title} of={name} />}
+    </>
   );
 }

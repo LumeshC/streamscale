@@ -371,10 +371,11 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 				"AI_CONCURRENCY":    "2",
 				"AI_CONSUMER_GROUP": "streamscale-intelligence-e2e",
 			},
-			// pub only so the in-process API can reach /internal/embed through a mapped port.
-			Networks:     []string{backend.Name, pub.Name},
-			ExposedPorts: []string{"8086/tcp"},
-			WaitingFor:   wait.ForLog("intelligence worker started").WithStartupTimeout(3 * time.Minute),
+			// pub so that the API can reach /internal/embed: in process through a mapped port, in a container by name.
+			Networks:       []string{backend.Name, pub.Name},
+			NetworkAliases: map[string][]string{pub.Name: {"intelligence-worker"}},
+			ExposedPorts:   []string{"8086/tcp"},
+			WaitingFor:     wait.ForLog("intelligence worker started").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
 	})

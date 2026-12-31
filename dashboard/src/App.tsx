@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { AuthProvider } from "./auth/AuthContext";
+import { PageTitle } from "./components/PageTitle";
 import { Shell } from "./components/Shell";
 import { matchPath, RouterProvider, useRouter } from "./lib/router";
 import { SignInGate } from "./pages/LoginPage";
@@ -27,7 +28,7 @@ function NotFound() {
   return (
     <main className="narrow">
       <div className="state">
-        <strong>Page not found</strong>
+        <PageTitle title="Page not found" />
         <small>Use the navigation above.</small>
       </div>
     </main>
@@ -36,8 +37,10 @@ function NotFound() {
 
 function PageLoading() {
   return (
-    <main className="narrow" role="status" aria-live="polite">
-      <span className="sr-only">Loading page…</span>
+    <main className="narrow">
+      <div role="status" aria-live="polite">
+        <span className="sr-only">Loading page…</span>
+      </div>
       <div className="skeleton" style={{ height: 180 }} aria-hidden />
     </main>
   );

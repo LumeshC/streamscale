@@ -2,6 +2,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { api, type AuthOptions } from "../api/extraction";
+import { PageTitle } from "../components/PageTitle";
 import { useAuth } from "../auth/AuthContext";
 import { ApiKeys } from "../components/ApiKeys";
 import { Card } from "../components/Card";
@@ -39,16 +40,12 @@ function messageOf(err: unknown, fallback: string): string {
 
 /** A narrow card for the signed-out pages. */
 function Panel({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
   return (
     <main className="narrow">
       <section className="card" aria-labelledby="panel-title">
         <header className="card-head">
           <div>
-            <h2 id="panel-title" ref={heading} tabIndex={-1}>
-              {title}
-            </h2>
+            <PageTitle id="panel-title" title={title} always />
             {lead ? <p>{lead}</p> : null}
           </div>
         </header>
@@ -196,7 +193,7 @@ export function SignupPage() {
           Already have an account? <Link to="/">Sign in</Link>
         </p>
       </form>
-      <h3 className="subhead">What happens next</h3>
+      <h2 className="subhead">What happens next</h2>
       <ol className="next-steps">
         <li>We send you an email. Open its link to confirm the address.</li>
         <li>Sign in and enter the address of your website.</li>
@@ -479,7 +476,7 @@ export function AccountPage({ at }: { at?: "keys" }) {
   return (
     <main className="grid">
       <div className="span-12">
-        <Card title="Account" subtitle="You are signed in as" id="account">
+        <Card title="Account" subtitle="You are signed in as" id="account" page>
           <p className="account-email">
             {me?.email ?? me?.principal} {me?.role === "admin" ? <span className="pill">Administrator</span> : null}
           </p>

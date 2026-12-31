@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ApiError } from "../api/client";
 import { api, type DeadLetter } from "../api/extraction";
+import { PageTitle } from "../components/PageTitle";
 import { useAuth } from "../auth/AuthContext";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
@@ -248,7 +249,7 @@ export function OperationsPage() {
     return (
       <main className="narrow">
         <div className="state">
-          <strong>Operations are for administrators</strong>
+          <PageTitle title="Operations are for administrators" />
           <small>Ask an administrator if you need something replayed.</small>
         </div>
       </main>
@@ -256,6 +257,9 @@ export function OperationsPage() {
   }
   return (
     <main className="grid">
+      <div className="span-12">
+        <PageTitle title="Operations" />
+      </div>
       <div className="span-12">
         <DeadLetters />
       </div>

@@ -15,6 +15,9 @@
   --border: rgba(11, 11, 11, 0.1);
   --wash: rgba(11, 11, 11, 0.04);
   --focus: #2a78d6;
+  /* text needs 4.5:1 (WCAG AA), more than --series-1 has: links on every surface, white on buttons */
+  --link: #2163b5;
+  --button: #2163b5;
 
   --series-1: #2a78d6; /* blue */
   --series-2: #eb6834; /* orange */
@@ -50,6 +53,8 @@
     --border: rgba(255, 255, 255, 0.1);
     --wash: rgba(255, 255, 255, 0.05);
     --focus: #3987e5;
+    --link: #5a9cee;
+    --button: #2a6fc4;
     --series-1: #3987e5;
     --series-2: #d95926;
     --series-1-wash: rgba(57, 135, 229, 0.12);
@@ -75,6 +80,8 @@
   --border: rgba(255, 255, 255, 0.1);
   --wash: rgba(255, 255, 255, 0.05);
   --focus: #3987e5;
+  --link: #5a9cee;
+  --button: #2a6fc4;
   --series-1: #3987e5;
   --series-2: #d95926;
   --series-1-wash: rgba(57, 135, 229, 0.12);
@@ -121,6 +128,15 @@ select {
   white-space: nowrap;
 }
 
+/* ---------- page titles, skip link (P1-5) ---------- */
+
+.page-title { margin: 4px 0 0; font-size: 20px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.site-tabs + .page-title { margin: 4px 0 12px; }
+.state .page-title { font-size: 16px; }
+#content:focus { outline: none; }
+.skip-link { position: absolute; left: -9999px; z-index: 10; padding: 10px 16px; border-radius: var(--radius); background: var(--ink-1); color: var(--page); }
+.skip-link:focus { left: 16px; top: 8px; }
+
 /* ---------- layout ---------- */
 
 .app {
@@ -143,8 +159,8 @@ select {
   align-items: center;
   gap: 10px;
 }
-.brand h1 {
-  margin: 0;
+.brand strong {
+  display: block;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -261,7 +277,7 @@ select {
   margin-bottom: 12px;
 }
 .card-head > div:first-child { flex: 1 1 200px; min-width: 0; }
-.card-head h2 {
+.card-head :is(h1, h2) {
   margin: 0;
   font-size: 14px;
   font-weight: 620;
@@ -545,7 +561,7 @@ table.data code { font-size: 11.5px; color: var(--ink-2); }
 .who { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
 .who-email { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-intro { margin: 0; color: var(--ink-2); font-size: 14px; }
-a { color: var(--series-1); }
+a { color: var(--link); }
 a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -609,11 +625,11 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
   margin-bottom: 12px;
 }
 .btn { color: var(--ink-1); text-decoration: none; }
-.btn-primary { background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; padding: 7px 14px; }
+.btn-primary { background: var(--button); border-color: var(--button); color: #fff; font-weight: 600; padding: 7px 14px; }
 .btn-danger { background: var(--critical); border-color: var(--critical); color: #fff; font-weight: 600; }
 .btn-danger-outline { color: var(--critical-text); border-color: var(--critical); }
 /* .btn:hover would take the background away and leave white text on grey. */
-.btn-primary:hover { background: color-mix(in srgb, var(--series-1) 85%, #000); }
+.btn-primary:hover { background: color-mix(in srgb, var(--button) 85%, #000); }
 .btn-danger:hover { background: color-mix(in srgb, var(--critical) 85%, #000); }
 /* Every kind of button looks the same when it cannot be used, and stays readable. */
 .btn:disabled, .btn:disabled:hover { background: var(--wash); border-color: var(--border); color: var(--ink-3); cursor: not-allowed; }
@@ -644,7 +660,7 @@ a:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible, 
 .err-cell small { color: var(--ink-2); }
 .err-cell .pill { align-self: flex-start; }
 
-.result h3 { font-size: 14px; margin: 18px 0 8px; }
+.result h2 { font-size: 14px; margin: 18px 0 8px; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
 .kv > div { display: contents; }
 .kv dt { color: var(--ink-3); }
@@ -671,7 +687,7 @@ pre.text, .json pre {
 .hit-title { font-weight: 600; font-size: 15px; }
 .hit-meta { font-size: 12px; color: var(--ink-3); margin-top: 2px; overflow-wrap: anywhere; }
 .snippet { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
-mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px; padding: 0 1px; }
+mark { background: rgba(250, 178, 25, 0.35); color: var(--ink-1); border-radius: 2px; padding: 0 1px; }
 
 .secret {
   display: flex;
@@ -812,7 +828,7 @@ mark { background: rgba(250, 178, 25, 0.35); color: inherit; border-radius: 2px;
 .next-steps strong { color: var(--ink-1); font-weight: 600; }
 
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 4px 0 12px; font-size: 13px; }
-.page-head h2 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
+.page-head .page-title { margin: 0; }
 .page-head .btn { margin-left: auto; }
 
 .setup { list-style: none; margin: 0; padding: 0; }

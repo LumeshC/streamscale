@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ScrollArea } from "./ScrollArea";
 
 export interface Column<T> {
   key: string;
@@ -22,7 +23,7 @@ export function DataTable<T>({
   maxHeight?: number;
 }) {
   return (
-    <div className="table-wrap" style={{ maxHeight, overflowY: "auto" }}>
+    <ScrollArea label={caption} style={{ maxHeight, overflowY: "auto" }}>
       <table className="data">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -46,6 +47,6 @@ export function DataTable<T>({
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }

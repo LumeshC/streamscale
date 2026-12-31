@@ -121,13 +121,15 @@ export function VerifyCard({ site, onVerified }: { site: Site; onVerified: (site
         {v.checked_at && !attempts ? <span className="muted">Last checked {formatDateTime(v.checked_at)}: not found.</span> : null}
       </div>
       {attempts ? (
-        <ul className="verify-results" aria-label="What the check found" role="status">
-          {attempts.map((a) => (
-            <li key={a.method} className={a.found ? "ok" : undefined}>
-              <strong>{WAYS[a.method]}:</strong> {reasonText(a.reason)}
-            </li>
-          ))}
-        </ul>
+        <div role="status">
+          <ul className="verify-results" aria-label="What the check found">
+            {attempts.map((a) => (
+              <li key={a.method} className={a.found ? "ok" : undefined}>
+                <strong>{WAYS[a.method]}:</strong> {reasonText(a.reason)}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {error ? (
         <p className="field-error" role="alert">

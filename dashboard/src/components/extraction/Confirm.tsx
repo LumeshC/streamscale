@@ -17,7 +17,14 @@ export function Confirm({
   onCancel: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancelRef.current?.focus(), []);
+  useEffect(() => {
+    const before = document.activeElement;
+    cancelRef.current?.focus();
+    // Closed: back to the button that asked, if it is still there.
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus();
+    };
+  }, []);
   return (
     <div
       className="confirm"
