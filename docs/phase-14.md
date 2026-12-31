@@ -102,7 +102,7 @@ Days are those of the website's time zone. Without `from` and `to`: the last 7 d
 - **Settings:** time zone, counting on or off, new key, deleting the statistics, and the code for the website again.
 
 The former *Analytics* page shows generated test events. It is now called **Demo analytics** (`/demo-analytics`) and is **for admins only**
-(V2). The API enforces it too, since 1.11.0: `/metrics/*`, `/errors` and `/anomalies` answer 403 to the sessions and
+(V2). The API enforces it too, since 1.11.0: `/v1/demo/*` (then `/metrics/*`, `/errors` and `/anomalies`) answers 403 to the sessions and
 keys of other users. Service keys (`EXTRACTION_API_KEYS`) still work there, because only the operator can create them.
 
 ## How visits are stored (14.2)

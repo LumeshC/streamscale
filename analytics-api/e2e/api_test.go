@@ -99,11 +99,11 @@ func setup(t *testing.T, ctx context.Context) *env {
 	return e
 }
 
-// applyProcessorMigrations runs the stream-processor's migration files, so the
+// applyProcessorMigrations runs the migration files that the stream-processor's image applies, so the
 // API is tested against the real schema the processor writes.
 func applyProcessorMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "..", "stream-processor", "internal", "store", "migrations", "*.sql"))
+	files, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("migrations not found: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 		if err := rdb.ZAdd(ctx, rtstate.ActiveUsersKey(), redis.Z{Score: float64(time.Now().UnixMilli()), Member: "u1"}).Err(); err != nil {
 			t.Fatal(err)
 		}
-		code, body := getJSON(t, srv.URL, "/metrics/overview?"+rng)
+		code, body := getJSON(t, srv.URL, "/v1/demo/metrics/overview?"+rng)
 		if code != 200 {
 			t.Fatalf("%d %v", code, body)
 		}
@@ -269,7 +269,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 
 	t.Run("event series paginates through every window exactly once", func(t *testing.T) {
 		seen := map[string]bool{}
-		target := "/metrics/events?limit=7&" + rng
+		target := "/v1/demo/metrics/events?limit=7&" + rng
 		for pages := 0; pages < 20; pages++ {
 			code, body := getJSON(t, srv.URL, target)
 			if code != 200 {
@@ -286,7 +286,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 			if !ok {
 				break
 			}
-			target = "/metrics/events?limit=7&cursor=" + url.QueryEscape(next) + "&" + rng
+			target = "/v1/demo/metrics/events?limit=7&cursor=" + url.QueryEscape(next) + "&" + rng
 		}
 		if len(seen) != 60 {
 			t.Fatalf("saw %d windows, want 60", len(seen))
@@ -294,17 +294,17 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 	})
 
 	t.Run("intervals select the right window spec", func(t *testing.T) {
-		_, body := getJSON(t, srv.URL, "/metrics/events?interval=1s&limit=1000&from="+e.now.Add(-time.Minute).Format(time.RFC3339)+"&to="+to)
+		_, body := getJSON(t, srv.URL, "/v1/demo/metrics/events?interval=1s&limit=1000&from="+e.now.Add(-time.Minute).Format(time.RFC3339)+"&to="+to)
 		if n := len(body["data"].([]any)); n != 60 {
 			t.Fatalf("1s windows in last minute: %d", n)
 		}
-		_, body = getJSON(t, srv.URL, "/metrics/events?interval=5m&"+rng)
+		_, body = getJSON(t, srv.URL, "/v1/demo/metrics/events?interval=5m&"+rng)
 		if n := len(body["data"].([]any)); n != 10 {
 			t.Fatalf("5m sliding windows: %d", n)
 		}
 		// Summaries ignore interval: sliding windows must not inflate totals.
-		_, b1 := getJSON(t, srv.URL, "/metrics/revenue?interval=1m&"+rng)
-		_, b5 := getJSON(t, srv.URL, "/metrics/revenue?interval=5m&"+rng)
+		_, b1 := getJSON(t, srv.URL, "/v1/demo/metrics/revenue?interval=1m&"+rng)
+		_, b5 := getJSON(t, srv.URL, "/v1/demo/metrics/revenue?interval=5m&"+rng)
 		s1, s5 := b1["summary"].(map[string]any), b5["summary"].(map[string]any)
 		if s1["revenue"] != s5["revenue"] {
 			t.Fatalf("summary differs by interval: %v vs %v", s1, s5)
@@ -317,7 +317,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 	})
 
 	t.Run("payments summary", func(t *testing.T) {
-		_, body := getJSON(t, srv.URL, "/metrics/payments?"+rng)
+		_, body := getJSON(t, srv.URL, "/v1/demo/metrics/payments?"+rng)
 		s := body["summary"].(map[string]any)
 		if num(s, "success") != 2700 || num(s, "failure") != 300 || num(s, "success_rate") != 0.9 {
 			t.Fatalf("%v", s)
@@ -325,9 +325,9 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 	})
 
 	t.Run("region and event-type breakdowns add up to total events", func(t *testing.T) {
-		_, ov := getJSON(t, srv.URL, "/metrics/overview?"+rng)
+		_, ov := getJSON(t, srv.URL, "/v1/demo/metrics/overview?"+rng)
 		total := num(ov["totals"].(map[string]any), "events")
-		for _, p := range []string{"/metrics/regions", "/metrics/event-types"} {
+		for _, p := range []string{"/v1/demo/metrics/regions", "/v1/demo/metrics/event-types"} {
 			_, body := getJSON(t, srv.URL, p+"?"+rng)
 			var sum, share float64
 			for _, d := range body["data"].([]any) {
@@ -338,14 +338,14 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 				t.Fatalf("%s: sum=%v total=%v share=%v", p, sum, total, share)
 			}
 		}
-		_, body := getJSON(t, srv.URL, "/metrics/regions?"+rng)
+		_, body := getJSON(t, srv.URL, "/v1/demo/metrics/regions?"+rng)
 		if first := body["data"].([]any)[0].(map[string]any); first["key"] != "us-east-1" {
 			t.Fatalf("regions not sorted by events: %v", body["data"])
 		}
 	})
 
 	t.Run("anomalies finds the seeded spike", func(t *testing.T) {
-		code, body := getJSON(t, srv.URL, "/anomalies?kind=event_rate_spike&"+rng)
+		code, body := getJSON(t, srv.URL, "/v1/demo/anomalies?kind=event_rate_spike&"+rng)
 		data := body["data"].([]any)
 		if code != 200 || len(data) != 1 {
 			t.Fatalf("%d %v", code, body)
@@ -358,7 +358,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 	})
 
 	t.Run("validation errors use the envelope", func(t *testing.T) {
-		code, body := getJSON(t, srv.URL, "/metrics/events?limit=0&from=bad")
+		code, body := getJSON(t, srv.URL, "/v1/demo/metrics/events?limit=0&from=bad")
 		errObj := body["error"].(map[string]any)
 		if code != 400 || errObj["code"] != "invalid_parameter" || len(errObj["details"].([]any)) != 2 {
 			t.Fatalf("%d %v", code, body)
@@ -394,7 +394,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 		}
 		fast := server(t, pg, src, 300*time.Millisecond)
 		start := time.Now()
-		code, body := getJSON(t, fast.URL, "/metrics/overview?"+rng)
+		code, body := getJSON(t, fast.URL, "/v1/demo/metrics/overview?"+rng)
 		if code != 504 || body["error"].(map[string]any)["code"] != "timeout" {
 			t.Fatalf("%d %v", code, body)
 		}
@@ -411,7 +411,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 		if code != 200 || body["status"] != "degraded" {
 			t.Fatalf("health %d %v", code, body)
 		}
-		code, body = getJSON(t, s.URL, "/metrics/overview?"+rng)
+		code, body = getJSON(t, s.URL, "/v1/demo/metrics/overview?"+rng)
 		if code != 200 || body["live"] != nil || body["degraded"].([]any)[0] != "live" {
 			t.Fatalf("overview %d %v", code, body)
 		}
@@ -431,7 +431,7 @@ func TestAnalyticsAPIIntegration(t *testing.T) {
 		if code != 503 || body["status"] != "unavailable" {
 			t.Fatalf("health %d %v", code, body)
 		}
-		code, body = getJSON(t, s.URL, "/metrics/regions")
+		code, body = getJSON(t, s.URL, "/v1/demo/metrics/regions")
 		if code != 503 || body["error"].(map[string]any)["code"] != "unavailable" {
 			t.Fatalf("regions %d %v", code, body)
 		}

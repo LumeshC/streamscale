@@ -16,7 +16,8 @@ runtime; test fixtures exist only in `*.test.tsx`.
 
 ## Backend additions (analytics-api)
 
-Three sections needed data the Phase 5 API did not expose:
+Three sections needed data the Phase 5 API did not expose. Since [P2-2](p2-2-migrations-demo.md) their addresses start with
+`/v1/demo`.
 
 | Endpoint | Source | Notes |
 |---|---|---|

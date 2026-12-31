@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: StreamScale Analytics API
-  version: 1.18.0
+  version: 1.19.0
   description: |
     REST API over StreamScale's stream analytics (read-only `GET` routes) and,
     since Phase 7, the URL/document **extraction** routes under `/v1/extractions`.
@@ -16,19 +16,20 @@ info:
     link-local or internal destinations) and fetched asynchronously by workers
     through an SSRF-enforcing egress proxy.
 
-    **Analytics routes** (`/metrics/*`, `/anomalies`, `/errors`) show generated
+    **Demo routes** (`/v1/demo/*`) show generated
     demo data, not visits of a website. They need a session or key of an **admin**, or a service
     key; other users get `403 forbidden` (since 1.11.0). Only `/health` and this document are public.
     They are for development and load tests: unless the server runs with `DEMO_ANALYTICS=true`
-    they answer `404` (since 1.18.0).
+    they answer `404` (since 1.18.0). Until 1.18 their addresses had no `/v1/demo`; where the demo is
+    on, the old ones (`/metrics/*`, `/anomalies`, `/errors`) redirect with `308`.
 
     **Data sources**
     - Totals, time series, breakdowns and anomalies come from **closed** analytics
       windows in PostgreSQL (`metrics_windows`), written by the stream-processor.
       A window closes once the event-time watermark passes its end (allowed
       lateness defaults to 30 s), so the newest ~1–2 minutes are not yet included.
-      `coverage` in `/metrics/overview` shows exactly which windows were summed.
-    - The `live` block of `/metrics/overview` comes from Redis (last N seconds,
+      `coverage` in `/v1/demo/metrics/overview` shows exactly which windows were summed.
+    - The `live` block of `/v1/demo/metrics/overview` comes from Redis (last N seconds,
       best-effort). If Redis is unavailable the request still succeeds and
       `degraded` contains `"live"`.
 
@@ -88,7 +89,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
 
-  /metrics/overview:
+  /v1/demo/metrics/overview:
     get:
       tags: [metrics]
       summary: Totals over a range plus the live real-time view
@@ -115,7 +116,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/events:
+  /v1/demo/metrics/events:
     get:
       tags: [metrics]
       summary: Event-rate time series (paginated)
@@ -149,7 +150,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/revenue:
+  /v1/demo/metrics/revenue:
     get:
       tags: [metrics]
       summary: Purchases and revenue time series with a range summary (paginated)
@@ -185,7 +186,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/payments:
+  /v1/demo/metrics/payments:
     get:
       tags: [metrics]
       summary: Payment success/failure time series with a range summary (paginated)
@@ -220,7 +221,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/regions:
+  /v1/demo/metrics/regions:
     get:
       tags: [metrics]
       summary: Event counts by region over a range
@@ -244,7 +245,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/event-types:
+  /v1/demo/metrics/event-types:
     get:
       tags: [metrics]
       summary: Event counts by event type over a range
@@ -272,7 +273,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/consumer-lag:
+  /v1/demo/metrics/consumer-lag:
     get:
       tags: [operations]
       summary: Kafka consumer-group lag of the stream-processor (point in time)
@@ -297,7 +298,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /metrics/latency:
+  /v1/demo/metrics/latency:
     get:
       tags: [operations]
       summary: End-to-end processing latency percentiles
@@ -326,7 +327,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /errors:
+  /v1/demo/errors:
     get:
       tags: [operations]
       summary: Recent processing errors (dead-lettered messages, paginated)
@@ -360,7 +361,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
         "504": { $ref: "#/components/responses/Timeout" }
 
-  /anomalies:
+  /v1/demo/anomalies:
     get:
       tags: [anomalies]
       summary: Statistical anomalies in 1-minute windows (paginated)

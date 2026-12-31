@@ -91,7 +91,7 @@ describe("routing and sign-in", () => {
   it("returns to sign-in when the session ends while analytics is open", async () => {
     mockApi((c) =>
       c.path === "/v1/auth/me" ? { body: { ...ME, role: "admin" } }
-        : c.path.startsWith("/metrics/") ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } }
+        : c.path.startsWith("/v1/demo/") ? { status: 401, body: { error: { code: "unauthorized", message: "x" } } }
           : undefined,
     );
     renderAt("/demo-analytics");

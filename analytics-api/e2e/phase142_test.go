@@ -255,7 +255,7 @@ func phase142Subtests(t *testing.T, ctx context.Context, e *xenv) {
 			t.Fatal(err)
 		}
 		admin := e.login(t, "operator@example.com")
-		for _, p := range []string{"/metrics/overview", "/metrics/events", "/metrics/regions", "/errors", "/anomalies"} {
+		for _, p := range []string{"/v1/demo/metrics/overview", "/v1/demo/metrics/events", "/v1/demo/metrics/regions", "/v1/demo/errors", "/v1/demo/anomalies"} {
 			if code, _ := victor.json(t, "GET", p, nil); code != 403 {
 				t.Errorf("%s as a user: %d", p, code)
 			}

@@ -12,7 +12,7 @@ import (
 
 // Operational endpoints (Phase 6): consumer lag, processing latency, errors.
 
-// ---- GET /metrics/consumer-lag ----
+// ---- GET /v1/demo/metrics/consumer-lag ----
 
 // ConsumerLag is a point-in-time read of the processor group's lag. Kafka
 // being unreachable is a 503 `unavailable` (the dashboard shows it as such).
@@ -35,7 +35,7 @@ func (a *API) ConsumerLag(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, rep)
 }
 
-// ---- GET /metrics/latency ----
+// ---- GET /v1/demo/metrics/latency ----
 
 type latencyStatsJSON struct {
 	Count int64   `json:"count"`

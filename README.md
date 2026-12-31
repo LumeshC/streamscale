@@ -61,6 +61,7 @@ the agreed scope is open. **Planned**: not started. A test keeps the table compl
 | [P1-4](docs/p1-4-ai-quality.md) | AI quality: evaluation on made-up websites as a CI gate, answers in StreamScale's own words, AI errors in plain words | Done | – | `make guide-eval` |
 | [P1-5](docs/p1-5-browser-tests.md) | Browser tests: 12 journeys through the built product, every page checked with axe | Done | – | `make test-browser` |
 | [P2-1](docs/p2-1-status.md) | This table, and the test that keeps it complete | Done | – | `make test-unit` |
+| [P2-2](docs/p2-2-migrations-demo.md) | The database schema in a package of its own; the demo routes under `/v1/demo` | Done | – | `make test-e2e` |
 | [P2-4](docs/p2-4-phone-tables.md) | Tables that fit on phones: every row a card; one stylesheet per topic | Done | – | `make test-browser` |
 
 Nothing runs at a public address yet: StreamScale has been run with Docker Compose and on a local test cluster only. Until
@@ -229,16 +230,16 @@ following one time range (15m / 1h / 6h / 24h) and one auto-refresh cadence (5s�
 
 | Section | Endpoint |
 |---|---|
-| System overview | `/health`, `/metrics/overview` |
-| Event throughput | `/metrics/events` (1m, or 1s for the last 15 min) |
-| Kafka consumer lag | `/metrics/consumer-lag` |
-| Processing latency | `/metrics/latency` (p50/p95/p99, max 3 h) |
-| Revenue | `/metrics/revenue` |
-| Payment success/failure | `/metrics/payments` |
-| Active users | `/metrics/events` (per minute) + `/metrics/overview` (live) |
-| Regional distribution | `/metrics/regions` |
-| Event type distribution | `/metrics/event-types` |
-| Recent errors | `/errors` |
+| System overview | `/health`, `/v1/demo/metrics/overview` |
+| Event throughput | `/v1/demo/metrics/events` (1m, or 1s for the last 15 min) |
+| Kafka consumer lag | `/v1/demo/metrics/consumer-lag` |
+| Processing latency | `/v1/demo/metrics/latency` (p50/p95/p99, max 3 h) |
+| Revenue | `/v1/demo/metrics/revenue` |
+| Payment success/failure | `/v1/demo/metrics/payments` |
+| Active users | `/v1/demo/metrics/events` (per minute) + `/v1/demo/metrics/overview` (live) |
+| Regional distribution | `/v1/demo/metrics/regions` |
+| Event type distribution | `/v1/demo/metrics/event-types` |
+| Recent errors | `/v1/demo/errors` |
 
 Every section has loading, error (with retry and request ID), empty, and "showing last
 good data" states; charts have a table view; light and dark themes; responsive down to
@@ -293,10 +294,10 @@ make logs       # follow processor, generator and API logs
 ```bash
 # With DEMO_ANALYTICS=true (make demo). KEY: an admin's API key (dashboard → Account) or a service key
 AUTH="Authorization: Bearer $KEY"
-curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/consumer-lag
-curl -s -H "$AUTH" http://127.0.0.1:8082/metrics/latency
-curl -s -H "$AUTH" "http://127.0.0.1:8082/errors?limit=5"
-curl -s -H "$AUTH" "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
+curl -s -H "$AUTH" http://127.0.0.1:8082/v1/demo/metrics/consumer-lag
+curl -s -H "$AUTH" http://127.0.0.1:8082/v1/demo/metrics/latency
+curl -s -H "$AUTH" "http://127.0.0.1:8082/v1/demo/errors?limit=5"
+curl -s -H "$AUTH" "http://127.0.0.1:8082/v1/demo/metrics/events?interval=1m&limit=10"
 ```
 
 ## Configuration

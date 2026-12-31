@@ -18,7 +18,7 @@ from streamscale_intelligence.errors import AIError, LeaseLost, Usage
 
 pytestmark = pytest.mark.integration
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "stream-processor" / "internal" / "store" / "migrations"
+MIGRATIONS = Path(__file__).resolve().parents[3] / "migrations"
 IMAGE = "streamscale-postgres:16-pgvector"
 
 

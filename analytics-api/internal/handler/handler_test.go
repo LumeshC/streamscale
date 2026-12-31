@@ -235,7 +235,7 @@ func TestOverviewTotalsAndLive(t *testing.T) {
 	r := &fakeRepo{wins: minuteWins(60, 600)}
 	l := fakeLive{snap: rtstate.Snapshot{AsOf: now, WindowSeconds: 60, Events: 6000, EventsPerSecond: 100,
 		Revenue: "5.00", ActiveUsers: 42, ByType: map[string]int64{}, ByRegion: map[string]int64{}}}
-	rec, body := get(t, newAPI(r, l), "/metrics/overview")
+	rec, body := get(t, newAPI(r, l), "/v1/demo/metrics/overview")
 	if rec.Code != 200 {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
@@ -252,7 +252,7 @@ func TestOverviewTotalsAndLive(t *testing.T) {
 }
 
 func TestOverviewDegradesWhenRedisDown(t *testing.T) {
-	rec, body := get(t, newAPI(&fakeRepo{wins: minuteWins(5, 10)}, fakeLive{err: errors.New("i/o timeout")}), "/metrics/overview")
+	rec, body := get(t, newAPI(&fakeRepo{wins: minuteWins(5, 10)}, fakeLive{err: errors.New("i/o timeout")}), "/v1/demo/metrics/overview")
 	if rec.Code != 200 || body["live"] != nil {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
@@ -263,7 +263,7 @@ func TestOverviewDegradesWhenRedisDown(t *testing.T) {
 
 func TestValidationErrorsUseEnvelopeWithAllFields(t *testing.T) {
 	h := newAPI(&fakeRepo{}, fakeLive{})
-	rec, body := get(t, h, "/metrics/events?from=nope&limit=5000&interval=2h&bogus=1")
+	rec, body := get(t, h, "/v1/demo/metrics/events?from=nope&limit=5000&interval=2h&bogus=1")
 	if rec.Code != 400 || errCode(body) != "invalid_parameter" {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
@@ -282,7 +282,7 @@ func TestRangeLimits(t *testing.T) {
 		"from=2026-11-20T12:00:00Z&to=2026-11-20T11:00:00Z", // inverted
 		"from=2026-01-01T00:00:00Z",                         // > 7 days
 	} {
-		rec, body := get(t, h, "/metrics/revenue?"+q)
+		rec, body := get(t, h, "/v1/demo/metrics/revenue?"+q)
 		if rec.Code != 400 || errFields(body)[0] != "from" {
 			t.Fatalf("%s → %d %v", q, rec.Code, body)
 		}
@@ -293,7 +293,7 @@ func TestSeriesPaginationWalksAllPages(t *testing.T) {
 	r := &fakeRepo{wins: minuteWins(25, 100)}
 	h := newAPI(r, fakeLive{})
 	var seen []string
-	target := "/metrics/events?limit=10"
+	target := "/v1/demo/metrics/events?limit=10"
 	for pages := 0; ; pages++ {
 		if pages > 5 {
 			t.Fatal("pagination did not terminate")
@@ -310,7 +310,7 @@ func TestSeriesPaginationWalksAllPages(t *testing.T) {
 		if !ok {
 			break
 		}
-		target = "/metrics/events?limit=10&cursor=" + url.QueryEscape(next)
+		target = "/v1/demo/metrics/events?limit=10&cursor=" + url.QueryEscape(next)
 	}
 	if len(seen) != 25 {
 		t.Fatalf("saw %d windows, want 25", len(seen))
@@ -326,7 +326,7 @@ func TestIntervalMapsToRepo(t *testing.T) {
 	r := &fakeRepo{}
 	h := newAPI(r, fakeLive{})
 	for _, iv := range []string{"1s", "1m", "5m"} {
-		rec, body := get(t, h, "/metrics/events?interval="+iv)
+		rec, body := get(t, h, "/v1/demo/metrics/events?interval="+iv)
 		if rec.Code != 200 || body["interval"] != iv || r.lastQ.Interval != iv {
 			t.Fatalf("%s: %d %v", iv, rec.Code, body)
 		}
@@ -335,13 +335,13 @@ func TestIntervalMapsToRepo(t *testing.T) {
 
 func TestRevenueAndPaymentsSummaries(t *testing.T) {
 	h := newAPI(&fakeRepo{wins: minuteWins(60, 100)}, fakeLive{})
-	_, body := get(t, h, "/metrics/revenue?limit=5")
+	_, body := get(t, h, "/v1/demo/metrics/revenue?limit=5")
 	s := body["summary"].(map[string]any)
 	if s["purchases"].(float64) != 120 || s["revenue"] != "1230.00" || s["average_order_value"] != "10.25" ||
 		s["revenue_per_minute"] != "20.50" || len(body["data"].([]any)) != 5 {
 		t.Fatalf("revenue %v", body)
 	}
-	_, body = get(t, h, "/metrics/payments")
+	_, body = get(t, h, "/v1/demo/metrics/payments")
 	s = body["summary"].(map[string]any)
 	if s["success"].(float64) != 540 || s["failure"].(float64) != 60 || s["total"].(float64) != 600 ||
 		s["failure_rate"].(float64) != 0.1 {
@@ -355,27 +355,27 @@ func TestRegionsAndEventTypes(t *testing.T) {
 		repo.DimEventType: {{Key: "PAGE_VIEW", Count: 90}, {Key: "PURCHASE", Count: 10}},
 	}}
 	h := newAPI(r, fakeLive{})
-	_, body := get(t, h, "/metrics/regions")
+	_, body := get(t, h, "/v1/demo/metrics/regions")
 	data := body["data"].([]any)
 	if body["total_events"].(float64) != 100 || len(data) != 2 || data[0].(map[string]any)["share"].(float64) != 0.75 {
 		t.Fatalf("regions %v", body)
 	}
 
-	_, body = get(t, h, "/metrics/event-types")
+	_, body = get(t, h, "/v1/demo/metrics/event-types")
 	if n := len(body["data"].([]any)); n != 7 {
 		t.Fatalf("all 7 types must be listed (zero-filled), got %d", n)
 	}
-	_, body = get(t, h, "/metrics/event-types?event_type=PURCHASE")
+	_, body = get(t, h, "/v1/demo/metrics/event-types?event_type=PURCHASE")
 	data = body["data"].([]any)
 	if len(data) != 1 || data[0].(map[string]any)["events"].(float64) != 10 || data[0].(map[string]any)["share"].(float64) != 0.1 {
 		t.Fatalf("filtered %v", body)
 	}
-	rec, body := get(t, h, "/metrics/event-types?event_type=CLICK")
+	rec, body := get(t, h, "/v1/demo/metrics/event-types?event_type=CLICK")
 	if rec.Code != 400 || errFields(body)[0] != "event_type" {
 		t.Fatalf("invalid type: %d %v", rec.Code, body)
 	}
 	// event_type is not a regions parameter.
-	if rec, _ := get(t, h, "/metrics/regions?event_type=PURCHASE"); rec.Code != 400 {
+	if rec, _ := get(t, h, "/v1/demo/metrics/regions?event_type=PURCHASE"); rec.Code != 400 {
 		t.Fatalf("regions must reject event_type: %d", rec.Code)
 	}
 }
@@ -388,7 +388,7 @@ func TestAnomaliesDetectFilterAndPaginate(t *testing.T) {
 	}
 	h := newAPI(&fakeRepo{wins: wins}, fakeLive{})
 
-	_, body := get(t, h, "/anomalies?kind=event_rate_spike")
+	_, body := get(t, h, "/v1/demo/anomalies?kind=event_rate_spike")
 	data := body["data"].([]any)
 	if len(data) != 3 {
 		t.Fatalf("want 3 spikes, got %v", body)
@@ -400,7 +400,7 @@ func TestAnomaliesDetectFilterAndPaginate(t *testing.T) {
 
 	// Page through with limit=1.
 	var ids []string
-	target := "/anomalies?kind=event_rate_spike&limit=1"
+	target := "/v1/demo/anomalies?kind=event_rate_spike&limit=1"
 	for i := 0; i < 5; i++ {
 		_, body := get(t, h, target)
 		for _, d := range body["data"].([]any) {
@@ -410,13 +410,13 @@ func TestAnomaliesDetectFilterAndPaginate(t *testing.T) {
 		if !ok {
 			break
 		}
-		target = "/anomalies?kind=event_rate_spike&limit=1&cursor=" + url.QueryEscape(next)
+		target = "/v1/demo/anomalies?kind=event_rate_spike&limit=1&cursor=" + url.QueryEscape(next)
 	}
 	if len(ids) != 3 || ids[0] <= ids[1] || ids[1] <= ids[2] {
 		t.Fatalf("paged ids %v", ids)
 	}
 
-	rec, body := get(t, h, "/anomalies?min_z=1&severity=fatal")
+	rec, body := get(t, h, "/v1/demo/anomalies?min_z=1&severity=fatal")
 	if rec.Code != 400 || strings.Join(errFields(body), ",") != "min_z,severity" {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
@@ -425,7 +425,7 @@ func TestAnomaliesDetectFilterAndPaginate(t *testing.T) {
 func TestTimeoutReturns504(t *testing.T) {
 	h := newAPI(&fakeRepo{block: true}, fakeLive{})
 	start := time.Now()
-	rec, body := get(t, h, "/metrics/overview")
+	rec, body := get(t, h, "/v1/demo/metrics/overview")
 	if rec.Code != http.StatusGatewayTimeout || errCode(body) != "timeout" {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
@@ -435,7 +435,7 @@ func TestTimeoutReturns504(t *testing.T) {
 }
 
 func TestRepoErrorIs500WithoutLeakingCause(t *testing.T) {
-	rec, body := get(t, newAPI(&fakeRepo{err: errors.New("password=hunter2 failed")}, fakeLive{}), "/metrics/regions")
+	rec, body := get(t, newAPI(&fakeRepo{err: errors.New("password=hunter2 failed")}, fakeLive{}), "/v1/demo/metrics/regions")
 	if rec.Code != 500 || errCode(body) != "internal" || strings.Contains(rec.Body.String(), "hunter2") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -448,7 +448,7 @@ func TestNotFoundAndMethodNotAllowed(t *testing.T) {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/metrics/events", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/demo/metrics/events", nil))
 	if rec.Code != 405 || rec.Header().Get("Allow") != "GET, HEAD" || !strings.Contains(rec.Body.String(), "method_not_allowed") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -456,7 +456,7 @@ func TestNotFoundAndMethodNotAllowed(t *testing.T) {
 
 func TestDatabaseOutageIs503(t *testing.T) {
 	err := fmt.Errorf("summary: %w: %w", repo.ErrUnavailable, errors.New("dial tcp: connection refused"))
-	rec, body := get(t, newAPI(&fakeRepo{err: err}, fakeLive{}), "/metrics/overview")
+	rec, body := get(t, newAPI(&fakeRepo{err: err}, fakeLive{}), "/v1/demo/metrics/overview")
 	if rec.Code != 503 || errCode(body) != "unavailable" || strings.Contains(rec.Body.String(), "dial tcp") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -470,12 +470,12 @@ func TestHTTPMetricsUseRouteTemplates(t *testing.T) {
 		MethodRoutes: []httpx.MethodRoute{{Method: "GET", Path: "/v1/things/{id}",
 			Handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }}}})
 	h := a.Router(slog.New(slog.NewTextHandler(io.Discard, nil)), time.Second)
-	for _, p := range []string{"/metrics/overview", "/v1/things/0d4c2e11-1111-4111-8111-111111111111", "/v1/things/x",
+	for _, p := range []string{"/v1/demo/metrics/overview", "/v1/things/0d4c2e11-1111-4111-8111-111111111111", "/v1/things/x",
 		"/no/such/path"} {
 		get(t, h, p)
 	}
 	body := scrape(t, reg)
-	for _, want := range []string{`route="/metrics/overview"`, `code="204",method="GET",route="/v1/things/{id}"`, `route="/"`} {
+	for _, want := range []string{`route="/v1/demo/metrics/overview"`, `code="204",method="GET",route="/v1/things/{id}"`, `route="/"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s in\n%s", want, body)
 		}

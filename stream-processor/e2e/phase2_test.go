@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/event"
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
 	"github.com/LumeshC/streamscale/stream-processor/internal/dlq"
@@ -39,7 +40,7 @@ func TestPhase2IdempotencyAndDLQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	st := store.New(pool)

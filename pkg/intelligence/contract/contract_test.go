@@ -90,7 +90,7 @@ func TestFeatureListsAgree(t *testing.T) {
 	if !slices.Equal(s.Defs.Feature.Enum, Features) {
 		t.Errorf("schema features %v != Go %v", s.Defs.Feature.Enum, Features)
 	}
-	mig, err := os.ReadFile("../../../stream-processor/internal/store/migrations/0007_intelligence.sql")
+	mig, err := os.ReadFile("../../../migrations/0007_intelligence.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

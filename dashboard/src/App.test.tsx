@@ -14,23 +14,23 @@ function fixtures(url: URL) {
   switch (p) {
     case "/health":
       return { body: { status: "degraded", time: win(3), checks: { postgres: { status: "ok" }, redis: { status: "ok" }, kafka: { status: "down", error: "dial tcp" } } } };
-    case "/metrics/overview":
+    case "/v1/demo/metrics/overview":
       return { body: { range, totals: { events: 12900, events_per_minute: 4300, purchases: 10, revenue: "1234.50", revenue_per_minute: "411.50", payment_success: 9, payment_failure: 1, payment_success_rate: 0.9, payment_failure_rate: 0.1, peak_active_users_per_minute: 250, windows: 3 }, coverage: { first_window_start: win(0), last_window_end: win(3) }, live: null, degraded: ["live"] } };
-    case "/metrics/events":
+    case "/v1/demo/metrics/events":
       return { body: { range, interval: "1m", data: [0, 1, 2].map((i) => ({ window_start: win(i), window_end: win(i + 1), events: 4000 + i, events_per_second: 66.7, events_per_minute: 4000, active_users: 240 + i })), page: { limit: 1000 } } };
-    case "/metrics/revenue":
+    case "/v1/demo/metrics/revenue":
       return { body: { range, interval: "1m", summary: { purchases: 10, revenue: "1234.50", revenue_per_minute: "411.50", average_order_value: "123.45" }, data: [], page: { limit: 1000 } } };
-    case "/metrics/payments":
+    case "/v1/demo/metrics/payments":
       return { body: { range, interval: "1m", summary: { success: 9, failure: 1, total: 10, success_rate: 0.9, failure_rate: 0.1 }, data: [{ window_start: win(0), window_end: win(1), success: 9, failure: 1, success_rate: 0.9, failure_rate: 0.1 }], page: { limit: 1000 } } };
-    case "/metrics/regions":
+    case "/v1/demo/metrics/regions":
       return { body: { range, dimension: "region", total_events: 100, data: [{ key: "us-east-1", events: 60, share: 0.6 }, { key: "eu-west-1", events: 40, share: 0.4 }] } };
-    case "/metrics/event-types":
+    case "/v1/demo/metrics/event-types":
       return { body: { range, dimension: "event_type", total_events: 100, data: [{ key: "PAGE_VIEW", events: 100, share: 1 }] } };
-    case "/metrics/consumer-lag":
+    case "/v1/demo/metrics/consumer-lag":
       return { status: 503, body: { error: { code: "unavailable", message: "kafka is unavailable" }, request_id: "rid-lag" } };
-    case "/metrics/latency":
+    case "/v1/demo/metrics/latency":
       return { body: { range, definition: "x", summary: { count: 100, p50_ms: 12, p95_ms: 40, p99_ms: 80, max_ms: 120 }, data: [] } };
-    case "/errors":
+    case "/v1/demo/errors":
       return { body: { range, totals: { processed: 99, duplicate: 0, dlq: 1, error_rate: 0.01 }, by_reason: [{ failure_class: "malformed", failure_reason: "invalid_json", count: 1 }], data: [{ id: 1, event_id: null, topic: "events", partition: 2, offset: 7, failure_class: "malformed", failure_reason: "invalid_json", attempts: 0, occurred_at: win(2) }], page: { limit: 25 } } };
   }
   return undefined;
@@ -74,15 +74,15 @@ describe("Dashboard", () => {
     // allowed sets mirror analytics-api/api/openapi.yaml).
     const allowed: Record<string, string[]> = {
       "/api/health": [],
-      "/api/metrics/overview": ["from", "to", "live_window"],
-      "/api/metrics/events": ["from", "to", "interval", "limit", "cursor"],
-      "/api/metrics/revenue": ["from", "to", "interval", "limit", "cursor"],
-      "/api/metrics/payments": ["from", "to", "interval", "limit", "cursor"],
-      "/api/metrics/regions": ["from", "to"],
-      "/api/metrics/event-types": ["from", "to", "event_type"],
-      "/api/metrics/consumer-lag": [],
-      "/api/metrics/latency": ["from", "to"],
-      "/api/errors": ["from", "to", "class", "limit", "cursor"],
+      "/api/v1/demo/metrics/overview": ["from", "to", "live_window"],
+      "/api/v1/demo/metrics/events": ["from", "to", "interval", "limit", "cursor"],
+      "/api/v1/demo/metrics/revenue": ["from", "to", "interval", "limit", "cursor"],
+      "/api/v1/demo/metrics/payments": ["from", "to", "interval", "limit", "cursor"],
+      "/api/v1/demo/metrics/regions": ["from", "to"],
+      "/api/v1/demo/metrics/event-types": ["from", "to", "event_type"],
+      "/api/v1/demo/metrics/consumer-lag": [],
+      "/api/v1/demo/metrics/latency": ["from", "to"],
+      "/api/v1/demo/errors": ["from", "to", "class", "limit", "cursor"],
     };
     for (const u of calls) {
       const ok = allowed[u.pathname];
@@ -92,7 +92,7 @@ describe("Dashboard", () => {
 
     // Only analytics-api paths are called, all through /api.
     expect(calls.every((u) => u.pathname.startsWith("/api/"))).toBe(true);
-    const ev = calls.find((u) => u.pathname === "/api/metrics/events")!;
+    const ev = calls.find((u) => u.pathname === "/api/v1/demo/metrics/events")!;
     expect(ev.searchParams.get("interval")).toBe("1m");
     expect(ev.searchParams.get("from")).toBeTruthy();
   });

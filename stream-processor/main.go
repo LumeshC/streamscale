@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/analytics"
 	"github.com/LumeshC/streamscale/pkg/conn"
 	"github.com/LumeshC/streamscale/pkg/dbroles"
@@ -212,7 +213,7 @@ func main() {
 // schema this binary needs is there.
 func setupSchema(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log *slog.Logger) error {
 	if !cfg.Migrate {
-		err := store.WaitForSchema(ctx, pool, func() {
+		err := migrations.WaitForSchema(ctx, pool, func() {
 			log.Info("waiting for the database migrations")
 			select {
 			case <-ctx.Done():
@@ -224,7 +225,7 @@ func setupSchema(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log
 		}
 		return err
 	}
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	log.Info("migrations applied")

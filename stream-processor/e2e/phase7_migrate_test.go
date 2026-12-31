@@ -2,12 +2,12 @@ package e2e_test
 
 import (
 	"context"
+	"github.com/LumeshC/streamscale/migrations"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/LumeshC/streamscale/stream-processor/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -43,7 +43,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 
 	// Simulate a pre-Phase-7 database: apply everything, then roll back 0005
 	// so the DB is exactly at version 4, and insert Phase 1 data.
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
@@ -76,7 +76,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 				return
 			}
 			defer p.Close()
-			errs <- store.Migrate(ctx, p)
+			errs <- migrations.Migrate(ctx, p)
 		}()
 	}
 	wg.Wait()
@@ -92,7 +92,7 @@ func TestPhase7MigrateConcurrentAndUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Every migration file is applied once, so a new migration needs no change here.
-	files, err := filepath.Glob("../internal/store/migrations/*.sql")
+	files, err := filepath.Glob("../../migrations/*.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("migration files: %d, %v", len(files), err)
 	}

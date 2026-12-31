@@ -105,21 +105,21 @@ func strp(s string) *string { return &s }
 func TestConsumerLag(t *testing.T) {
 	rep := kafkalag.Report{Group: "g", Topic: "events", AsOf: now, TotalLag: 42,
 		Partitions: []kafkalag.PartitionLag{{Partition: 0, EndOffset: 100, CommittedOffset: 58, Lag: 42}}}
-	rec, body := get(t, newAPIWithLag(&fakeRepo{}, fakeLag{rep: rep}), "/metrics/consumer-lag")
+	rec, body := get(t, newAPIWithLag(&fakeRepo{}, fakeLag{rep: rep}), "/v1/demo/metrics/consumer-lag")
 	if rec.Code != 200 || body["total_lag"].(float64) != 42 || len(body["partitions"].([]any)) != 1 {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
 
 	down := fakeLag{err: fmt.Errorf("%w: dial tcp: refused", kafkalag.ErrUnavailable)}
-	rec, body = get(t, newAPIWithLag(&fakeRepo{}, down), "/metrics/consumer-lag")
+	rec, body = get(t, newAPIWithLag(&fakeRepo{}, down), "/v1/demo/metrics/consumer-lag")
 	if rec.Code != 503 || errCode(body) != "unavailable" {
 		t.Fatalf("kafka down: %d %v", rec.Code, body)
 	}
-	rec, body = get(t, newAPIWithLag(&fakeRepo{}, nil), "/metrics/consumer-lag")
+	rec, body = get(t, newAPIWithLag(&fakeRepo{}, nil), "/v1/demo/metrics/consumer-lag")
 	if rec.Code != 503 || errCode(body) != "unavailable" {
 		t.Fatalf("disabled: %d %v", rec.Code, body)
 	}
-	if rec, _ := get(t, newAPIWithLag(&fakeRepo{}, fakeLag{rep: rep}), "/metrics/consumer-lag?x=1"); rec.Code != 400 {
+	if rec, _ := get(t, newAPIWithLag(&fakeRepo{}, fakeLag{rep: rep}), "/v1/demo/metrics/consumer-lag?x=1"); rec.Code != 400 {
 		t.Fatalf("unknown param: %d", rec.Code)
 	}
 }
@@ -142,7 +142,7 @@ func TestLatency(t *testing.T) {
 			LatencyStats: repo.LatencyStats{Count: 60, P50: 10, P95: 40, P99: 90, Max: 100}}},
 	}
 	h := newAPIWithLag(r, nil)
-	rec, body := get(t, h, "/metrics/latency")
+	rec, body := get(t, h, "/v1/demo/metrics/latency")
 	s := body["summary"].(map[string]any)
 	if rec.Code != 200 || s["p50_ms"].(float64) != 12.3 || s["p99_ms"].(float64) != 95.6 || len(body["data"].([]any)) != 1 {
 		t.Fatalf("%d %v", rec.Code, body)
@@ -150,7 +150,7 @@ func TestLatency(t *testing.T) {
 	if got := r.lastLatency[1].Sub(r.lastLatency[0]); got != 15*time.Minute {
 		t.Fatalf("default latency range %s, want 15m", got)
 	}
-	rec, body = get(t, h, "/metrics/latency?from="+now.Add(-4*time.Hour).Format(time.RFC3339))
+	rec, body = get(t, h, "/v1/demo/metrics/latency?from="+now.Add(-4*time.Hour).Format(time.RFC3339))
 	if rec.Code != 400 || errFields(body)[0] != "from" {
 		t.Fatalf("range over 3h cap must be rejected: %d %v", rec.Code, body)
 	}
@@ -173,7 +173,7 @@ func TestErrorsPaginationFilterAndRate(t *testing.T) {
 	h := newAPIWithLag(&fakeRepo{errs: errs}, nil)
 
 	var ids []float64
-	target := "/errors?limit=3"
+	target := "/v1/demo/errors?limit=3"
 	for i := 0; i < 5; i++ {
 		rec, body := get(t, h, target)
 		if rec.Code != 200 {
@@ -195,17 +195,17 @@ func TestErrorsPaginationFilterAndRate(t *testing.T) {
 		if !ok {
 			break
 		}
-		target = "/errors?limit=3&cursor=" + url.QueryEscape(next)
+		target = "/v1/demo/errors?limit=3&cursor=" + url.QueryEscape(next)
 	}
 	if fmt.Sprint(ids) != "[2 1 4 3 6 5 7]" {
 		t.Fatalf("page order %v", ids)
 	}
 
-	_, body := get(t, h, "/errors?class=permanent")
+	_, body := get(t, h, "/v1/demo/errors?class=permanent")
 	if n := len(body["data"].([]any)); n != 3 {
 		t.Fatalf("class filter: %d", n)
 	}
-	rec, body := get(t, h, "/errors?class=fatal&limit=501")
+	rec, body := get(t, h, "/v1/demo/errors?class=fatal&limit=501")
 	if rec.Code != 400 || len(errFields(body)) != 2 {
 		t.Fatalf("%d %v", rec.Code, body)
 	}

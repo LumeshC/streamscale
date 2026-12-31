@@ -24,7 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// LockKey is the advisory lock that serializes role setup with the migrations (store.MigrationLockKey).
+// LockKey is the advisory lock that serializes role setup with the migrations (migrations.LockKey).
 const LockKey int64 = 7_420_017
 
 // The services that get a role of their own.

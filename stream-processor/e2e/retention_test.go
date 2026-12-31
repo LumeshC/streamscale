@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/event"
 	"github.com/LumeshC/streamscale/stream-processor/internal/retention"
 	"github.com/LumeshC/streamscale/stream-processor/internal/store"
@@ -37,7 +38,7 @@ func TestEventRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	count := func(q string) (n int) {

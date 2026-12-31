@@ -14,8 +14,8 @@ default `0` keeps everything. Deleted events cannot be restored.
 | Kafka topic `events` | kept for 1 day instead of 7, in 1-hour segments |
 | Extraction and AI data | not affected (see [phase-10.md](phase-10.md#data-lifecycle-102)) |
 
-API queries further back than N days return only what is left: `/metrics/latency` finds no events
-and `/errors` counts no processed or duplicate events, so its `error_rate` is too high there.
+API queries further back than N days return only what is left: `/v1/demo/metrics/latency` finds no events
+and `/v1/demo/errors` counts no processed or duplicate events, so its `error_rate` is too high there.
 
 ## How it works
 

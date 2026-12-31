@@ -11,7 +11,7 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wil
 
 # CI adds GOTESTFLAGS=-race.
 test-unit:
-	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/status/ ./infrastructure/security/...
+	go test $(GOTESTFLAGS) ./pkg/... ./migrations/ ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/status/ ./infrastructure/security/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists, unless it is
 # already set (for example to the test VM: heavy tests must not run beside the live stack).
@@ -204,7 +204,7 @@ redis-cli:
 
 api:
 	curl -s http://127.0.0.1:8082/health; echo
-	@echo "demo analytics (make demo) need an admin's API key: curl -H 'Authorization: Bearer <key>' http://127.0.0.1:8082/metrics/overview"
+	@echo "demo analytics (make demo) need an admin's API key: curl -H 'Authorization: Bearer <key>' http://127.0.0.1:8082/v1/demo/metrics/overview"
 
 # Go + Python static checks.
 lint: worker-lint renderer-lint intelligence-lint

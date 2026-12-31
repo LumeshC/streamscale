@@ -76,7 +76,7 @@ func TestSiteVerification(t *testing.T) {
 
 	// Before P0-2: a user's website, an admin's website and a service key's website.
 	const oldUser, oldAdmin = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2"
-	files, _ := filepath.Glob(filepath.Join("..", "..", "stream-processor", "internal", "store", "migrations", "*.sql"))
+	files, _ := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
 	sort.Strings(files)
 	for _, f := range files {
 		if strings.Contains(f, "0024_") {

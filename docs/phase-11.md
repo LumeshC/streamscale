@@ -13,7 +13,7 @@ listener**. Nothing is published on the host beyond the ports that already were.
 |---|---|---|
 | stream-processor | `:8081` (health) | |
 | event-generator | `:8080` (health) | |
-| analytics-api | **`:8092` (`API_OPS_ADDR`)**, also `/healthz`, `/readyz` | never on the public `:8082`, whose `/metrics/*` routes are business data |
+| analytics-api | **`:8092` (`API_OPS_ADDR`)**, also `/healthz`, `/readyz` | never on the public `:8082`, which is open to users |
 | egress-proxy | `:8083` (health) | |
 | extraction-worker | `:8084` (`WORKER_HEALTH_ADDR`) | |
 | extraction-renderer | `:8085` (its internal API) | |
