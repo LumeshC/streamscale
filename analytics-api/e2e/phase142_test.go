@@ -118,6 +118,8 @@ func phase142Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		}
 		if code, m := vera.json(t, "GET", "/v1/sites/"+id, nil); code != 200 || m["last_visit_at"] == nil {
 			t.Errorf("last visit: %d %v", code, m)
+		} else if m["visits_spike_at"] == nil { // P2-6: from the collector through Kafka and the processor's own role
+			t.Errorf("no notice of the spike: %v", m)
 		}
 	})
 
@@ -295,8 +297,8 @@ func phase142Subtests(t *testing.T, ctx context.Context, e *xenv) {
 		if n := rows(); n != 0 {
 			t.Errorf("%d rows left", n)
 		}
-		if _, m := vera.json(t, "GET", "/v1/sites/"+id, nil); m["last_visit_at"] != nil {
-			t.Errorf("last visit %v", m["last_visit_at"])
+		if _, m := vera.json(t, "GET", "/v1/sites/"+id, nil); m["last_visit_at"] != nil || m["visits_spike_at"] != nil {
+			t.Errorf("last visit %v, spike %v", m["last_visit_at"], m["visits_spike_at"])
 		}
 		send(t, time.Now(), "/new", "anna", false)
 		waitFor(t, "a visit after the deletion", func() bool { return rows() > 0 })

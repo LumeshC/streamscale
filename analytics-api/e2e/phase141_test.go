@@ -115,7 +115,8 @@ func phase141Subtests(t *testing.T, ctx context.Context, e *xenv) {
 				FromDockerfile: e.build("collector/Dockerfile", ""),
 				Files: []testcontainers.ContainerFile{{ContainerFilePath: "/geo.mmdb", FileMode: 0o444,
 					Reader: bytes.NewReader(countrytest.File(map[string]string{"172.16.0.0/12": "IN", "192.168.0.0/16": "IN", "10.0.0.0/8": "IN"}))}},
-				Env:            map[string]string{"KAFKA_BROKERS": "kafka:9092", "COLLECTOR_COUNTRY_DB": "/geo.mmdb"},
+				Env: map[string]string{"KAFKA_BROKERS": "kafka:9092", "COLLECTOR_COUNTRY_DB": "/geo.mmdb",
+					"COLLECTOR_SPIKE_VISITS": "12"}, // all 12 visits below come from one network; phase 14.2 looks for the notice
 				Networks:       []string{e.public},
 				NetworkAliases: map[string][]string{e.public: {"collector.test"}},
 				ExposedPorts:   []string{"8085/tcp"},

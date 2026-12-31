@@ -43,6 +43,7 @@ type Site struct {
 	TimeZone  string
 	LastVisit *time.Time
 	Limited   *time.Time // when a visit was last left out because of the daily limit
+	Spike     *time.Time // when one network last sent most of the visits (P2-6)
 	Expected  *string    // what the start page must contain (Phase 15.2)
 	Business  *string    // what the business is, in the owner's words (Phase 15.3)
 	Key       string
@@ -139,7 +140,7 @@ func (p *Postgres) AddSite(ctx context.Context, owner string, s Site, operator b
 // Sites returns the owner's websites by name, or only the one with the given ID.
 func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) {
 	rows, err := p.pool.Query(ctx, `SELECT s.site_id::text, s.url, s.host, s.name, s.created_at,
-			s.tracking, s.time_zone, s.last_visit_at, s.visits_limited_at, s.expected_text, s.business, s.tracking_key, `+monitorCols+`,
+			s.tracking, s.time_zone, s.last_visit_at, s.visits_limited_at, s.visits_spike_at, s.expected_text, s.business, s.tracking_key, `+monitorCols+`,
 			`+verificationCols+`,
 			(SELECT r.report_id::text FROM site_reports r WHERE r.site_id = s.site_id ORDER BY r.created_at DESC LIMIT 1)
 		FROM sites s LEFT JOIN site_monitors m USING (site_id)`+joinVerification+` WHERE s.owner = $1 AND ($2 = '' OR s.site_id = NULLIF($2, '')::uuid)
@@ -152,7 +153,7 @@ func (p *Postgres) Sites(ctx context.Context, owner, id string) ([]Site, error) 
 		var s Site
 		var rep *string
 		err := r.Scan(append(append([]any{&s.ID, &s.URL, &s.Host, &s.Name, &s.CreatedAt, &s.Tracking, &s.TimeZone,
-			&s.LastVisit, &s.Limited, &s.Expected, &s.Business, &s.Key}, append(s.Monitor.fields(), s.Verify.fields()...)...), &rep)...)
+			&s.LastVisit, &s.Limited, &s.Spike, &s.Expected, &s.Business, &s.Key}, append(s.Monitor.fields(), s.Verify.fields()...)...), &rep)...)
 		if err == nil && rep != nil {
 			ids = append(ids, *rep)
 		}

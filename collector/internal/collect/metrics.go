@@ -18,8 +18,8 @@ const (
 
 // Metrics of the collector. No label names a website or a visitor.
 type Metrics struct {
-	requests   *prometheus.CounterVec
-	sent, lost prometheus.Counter
+	requests           *prometheus.CounterVec
+	sent, lost, spikes prometheus.Counter
 }
 
 func NewMetrics(reg prometheus.Registerer) *Metrics {
@@ -30,11 +30,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Help: "Visits that Kafka accepted."}),
 		lost: prometheus.NewCounter(prometheus.CounterOpts{Namespace: obs.Namespace, Name: "collector_visits_lost_total",
 			Help: "Accepted visits that Kafka did not accept in time."}),
+		spikes: prometheus.NewCounter(prometheus.CounterOpts{Namespace: obs.Namespace, Name: "collector_visits_spike_total",
+			Help: "Visits from a network that sent a website most of its visits."}),
 	}
 	for _, o := range []string{accepted, invalid, bot, optedOut, addressLimited, siteLimited, queueFull} {
 		m.requests.WithLabelValues(o)
 	}
-	reg.MustRegister(m.requests, m.sent, m.lost)
+	reg.MustRegister(m.requests, m.sent, m.lost, m.spikes)
 	return m
 }
 

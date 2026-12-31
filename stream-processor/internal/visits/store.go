@@ -62,7 +62,7 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 			on       bool
 			today    int
 		}
-		limited := map[string]bool{}
+		limited, spikes := map[string]bool{}, map[string]bool{}
 		sites := map[string]site{}
 		// In a fixed order, so that two processors cannot block each other. The lock keeps the website from
 		// being deleted, or its data, until this is done.
@@ -81,6 +81,9 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 		var c columns
 		for _, e := range batch {
 			w, ok := sites[e.Key]
+			if e.Spike && ok && w.on && w.host == e.Host {
+				spikes[w.id] = true
+			}
 			switch {
 			case !ok:
 				out[unknownKey]++
@@ -97,11 +100,14 @@ func (s *Store) Add(ctx context.Context, batch []visit.Event) (map[string]int, e
 				sites[e.Key] = w
 			}
 		}
-		if len(limited) > 0 { // for the owner's notice; not more often than it says anything new
-			if _, err := tx.Exec(ctx, `UPDATE sites SET visits_limited_at = now() WHERE site_id = ANY($1::uuid[])
-				AND (visits_limited_at IS NULL OR visits_limited_at < now() - interval '10 minutes')`,
-				slices.Sorted(maps.Keys(limited))); err != nil {
-				return fmt.Errorf("daily limit: %w", err)
+		// For the owner's notices; not more often than they say anything new.
+		for column, ids := range map[string]map[string]bool{"visits_limited_at": limited, "visits_spike_at": spikes} {
+			if len(ids) == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE sites SET `+column+` = now() WHERE site_id = ANY($1::uuid[])
+				AND (`+column+` IS NULL OR `+column+` < now() - interval '10 minutes')`, slices.Sorted(maps.Keys(ids))); err != nil {
+				return fmt.Errorf("%s: %w", column, err)
 			}
 		}
 		if len(c.id) == 0 {

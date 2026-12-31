@@ -118,6 +118,7 @@ export interface Site {
   monitoring?: Monitoring; // missing from an older API
   expected_text?: string | null; // what regular checks look for on the start page
   visits_limited_at?: string | null; // when the daily limit last left out a visit
+  visits_spike_at?: string | null; // when one network last sent most of the visits
   business?: string | null; // what the business is, in the owner's words (Phase 15.3)
   verification?: SiteVerification; // P0-2; missing from an older API
 }

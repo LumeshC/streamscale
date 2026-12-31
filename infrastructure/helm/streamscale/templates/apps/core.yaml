@@ -230,6 +230,7 @@ spec:
             - {name: COLLECTOR_ADDRESS_BURST, value: {{ $w.collector.addressBurst | quote }}}
             - {name: COLLECTOR_SITE_RPS, value: {{ $w.collector.siteRps | quote }}}
             - {name: COLLECTOR_SITE_BURST, value: {{ $w.collector.siteBurst | quote }}}
+            - {name: COLLECTOR_SPIKE_VISITS, value: {{ $w.collector.spikeVisits | quote }}}
             {{- with $w.collector.countryDbUrl }}
             - {name: COLLECTOR_COUNTRY_DB, value: /geo/country.mmdb}
             - {name: COLLECTOR_COUNTRY_DB_URL, value: {{ . | quote }}}
