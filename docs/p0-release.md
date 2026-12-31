@@ -44,6 +44,17 @@ infrastructure/k8s/tests.sh smoke
 fails, nothing is deployed. `make chart-check` renders staging and checks that every released image is pulled by its
 digest and only the never-released test images are local builds.
 
+## Registry faults (2026-12-30)
+
+Releases 0.12.8, 0.12.12 and 0.12.13 stopped because ghcr.io did not know an image or a layer that had just been uploaded
+("manifest unknown", "blob unknown to registry"); 0.12.13 also once because an Ubuntu mirror timed out. The first two went
+through on a rerun; 0.12.13 failed three times and was never published.
+
+- Building and pushing, pulling for the scan, signing and tagging are tried up to 4 times, 15, 30 and 60 s apart
+  (`infrastructure/retry.sh`). Each failed try is a warning on the run's page. A security finding is never retried.
+- A failed image no longer cancels the other builds, so "Re-run failed jobs" repeats only that one.
+- `docker buildx build` replaces `docker/build-push-action`, which cannot repeat itself, with the same options.
+
 ## First release and staging run (2026-12-18)
 
 Version **0.12.7** (release run 50386973382) published all 13 images for amd64 and arm64, signed. On staging, every
