@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -164,5 +165,41 @@ func TestMiddlewareRequestIDPanicAndTimeout(t *testing.T) {
 	h.ServeHTTP(rec, req("/slow"))
 	if rec.Code != http.StatusGatewayTimeout || time.Since(start) > time.Second {
 		t.Fatalf("timeout: %d after %s", rec.Code, time.Since(start))
+	}
+}
+
+// P2-5: the access log names the parameters of a request, never their values.
+func TestAccessLogHasNoQueryValues(t *testing.T) {
+	cases := map[string]string{
+		"/v1/search?q=my+private+words&limit=5":           "q=*&limit=*",
+		"/v1/search?q=private%zz&q=":                      "q=*&q=*", // malformed
+		"/v1/search?private-words":                        "?=*",
+		"/v1/search?my%20private=1&limit=2":               "?=*&limit=*",
+		"/v1/search?&&":                                   "",
+		"/v1/search":                                      "",
+		"/v1/search?" + strings.Repeat("a=private&", 500): strings.Repeat("a=*&", 20) + "...",
+	}
+	for target, want := range cases {
+		for _, fail := range []bool{false, true} {
+			var buf bytes.Buffer
+			h := Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if fail {
+					WriteError(w, r, errors.New("database gone"))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}), slog.New(slog.NewJSONHandler(&buf, nil)), 0)
+			h.ServeHTTP(httptest.NewRecorder(), req(target))
+			var line struct{ Path, Query string }
+			if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+				t.Fatalf("%s: %v in %s", target, err, buf.String())
+			}
+			if line.Path != "/v1/search" || line.Query != want {
+				t.Errorf("%.60s: path %q query %q, want %q", target, line.Path, line.Query, want)
+			}
+			if strings.Contains(buf.String(), "private") {
+				t.Errorf("%.60s: a value is in the log: %s", target, buf.String())
+			}
+		}
 	}
 }

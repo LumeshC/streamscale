@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestBrowserJourneys(t *testing.T) {
 		Env: map[string]string{"KAFKA_BROKERS": "kafka:9092", "REDIS_ENABLED": "false",
 			"DATABASE_URL": inNetwork(e.roles[dbroles.Processor]) + "?sslmode=disable", "DATABASE_MIGRATE": "false"},
 		ExposedPorts: []string{"8081/tcp"}, WaitingFor: wait.ForHTTP("/healthz").WithPort("8081/tcp")}, "stream-processor")
-	start("analytics-api", testcontainers.ContainerRequest{FromDockerfile: e.build("analytics-api/Dockerfile", ""),
+	api := start("analytics-api", testcontainers.ContainerRequest{FromDockerfile: e.build("analytics-api/Dockerfile", ""),
 		Env: map[string]string{
 			"DATABASE_URL":  inNetwork(e.roles[dbroles.API]) + "?sslmode=disable",
 			"REDIS_ENABLED": "false", "KAFKA_BROKERS": "kafka:9092",
@@ -77,7 +78,7 @@ func TestBrowserJourneys(t *testing.T) {
 			"SITE_CHECK_REFERENCE_URLS": "http://good.test/",
 		},
 		ExposedPorts: []string{"8082/tcp"}, WaitingFor: wait.ForHTTP("/health").WithPort("8082/tcp")}, "analytics-api")
-	start("dashboard", testcontainers.ContainerRequest{FromDockerfile: fromDashboard("dashboard", "Dockerfile"),
+	dashboard := start("dashboard", testcontainers.ContainerRequest{FromDockerfile: fromDashboard("dashboard", "Dockerfile"),
 		ExposedPorts: []string{"8080/tcp"}, WaitingFor: wait.ForHTTP("/healthz").WithPort("8080/tcp")}, "app.test")
 
 	br := start("browser", testcontainers.ContainerRequest{FromDockerfile: fromDashboard("browser", "e2e/Dockerfile"),
@@ -94,6 +95,18 @@ func TestBrowserJourneys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st.ExitCode == 0 {
+		// P2-5: the journeys opened emailed links and searched; the logs have the addresses without the values.
+		for name, c := range map[string]testcontainers.Container{"dashboard": dashboard, "analytics-api": api} {
+			log := containerLog(t, ctx, c)
+			if !strings.Contains(log, "/v1/search") {
+				t.Errorf("%s: the search is not in the log", name)
+			}
+			for _, value := range []string{"token=", "readable text", "readable+text", "readable%20text"} {
+				if strings.Contains(strings.ReplaceAll(log, "token=*", ""), value) {
+					t.Errorf("%s: the log contains %q", name, value)
+				}
+			}
+		}
 		return
 	}
 	t.Errorf("the journeys failed (exit code %d)", st.ExitCode)

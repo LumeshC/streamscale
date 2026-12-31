@@ -11,7 +11,7 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wil
 
 # CI adds GOTESTFLAGS=-race.
 test-unit:
-	go test $(GOTESTFLAGS) ./pkg/... ./migrations/ ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/status/ ./infrastructure/security/...
+	go test $(GOTESTFLAGS) ./pkg/... ./migrations/ ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/docker/ ./infrastructure/monitoring/ ./infrastructure/status/ ./infrastructure/security/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists, unless it is
 # already set (for example to the test VM: heavy tests must not run beside the live stack).
@@ -48,7 +48,7 @@ test-extraction-e2e: postgres-image
 BROWSER_RESULTS := $(CURDIR)/.scans/browser-results.tgz
 test-browser: postgres-image
 	@$(COLIMA_ENV); mkdir -p $(dir $(BROWSER_RESULTS)); rm -f $(BROWSER_RESULTS); \
-	BROWSER_RESULTS=$(BROWSER_RESULTS) go test ./analytics-api/e2e -run 'TestBrowserJourneys' -count=1 -timeout 30m -v; status=$$?; \
+	BROWSER_RESULTS=$(BROWSER_RESULTS) go test ./analytics-api/e2e -run 'TestBrowser' -count=1 -timeout 30m -v; status=$$?; \
 	$(E2E_PRUNE); exit $$status
 
 bench:
@@ -300,7 +300,7 @@ dashboard-build:
 # Dev server with hot reload on http://localhost:5173, proxying /api to the
 # analytics-api on the host (start the backend with `make up` first).
 dashboard-dev:
-	$(NODE) -p 5173:5173 --add-host=host.docker.internal:host-gateway \
+	$(NODE) -p 127.0.0.1:5173:5173 --add-host=host.docker.internal:host-gateway \
 		-e API_TARGET=http://host.docker.internal:8082 $(NODE_IMAGE) npm run dev
 
 # ---- extraction (Phase 7) ----

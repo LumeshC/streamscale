@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,35 @@ func (r *recorder) Write(b []byte) (int, error) {
 // extend the write deadline for long downloads).
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// queryName is what our own parameter names look like. Anything else is the client's text.
+var queryName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+const maxLoggedParams = 20
+
+// redactQuery keeps the names of a query's parameters and drops their values: search terms, tokens and
+// addresses do not belong in a log (P2-5). It never fails, so a malformed query is redacted too.
+func redactQuery(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, "&") {
+		if part == "" {
+			continue
+		}
+		if len(out) == maxLoggedParams {
+			out = append(out, "...")
+			break
+		}
+		name, _, hasValue := strings.Cut(part, "=")
+		if !hasValue || !queryName.MatchString(name) {
+			name = "?"
+		}
+		out = append(out, name+"=*")
+	}
+	return strings.Join(out, "&")
+}
+
 func withAccessLog(next http.Handler, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -87,7 +117,7 @@ func withAccessLog(next http.Handler, log *slog.Logger) http.Handler {
 			"request_id", RequestID(r.Context()),
 			"method", r.Method,
 			"path", r.URL.Path,
-			"query", r.URL.RawQuery,
+			"query", redactQuery(r.URL.RawQuery),
 			"status", rec.status,
 			"bytes", rec.bytes,
 			"duration_ms", float64(time.Since(start).Microseconds()) / 1000,

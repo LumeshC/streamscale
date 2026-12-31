@@ -49,7 +49,9 @@ threat model (SSRF, hostile documents, browser isolation) is in
 - The SMTP login comes from `.env` (Compose) or the Secret in `config.accounts.smtp.secret` (Kubernetes).
   A login is refused without TLS, and production refuses `smtp.tls: none`.
 - Logs never contain passwords, API keys, cookies, URL queries or page content: URLs are logged as
-  `scheme://host/path?<redacted>` and keys by ID.
+  `scheme://host/path?<redacted>` and keys by ID. The access logs have the path and at most the names of parameters
+  ([P2-5](../p2-5-logs-ports.md)). An ingress controller in front usually logs full addresses, with the secrets of emailed links: change its format.
+- The local stack answers only the computer it runs on, unless `.env` opens it (`DASHBOARD_BIND_ADDR`, `API_BIND_ADDR`).
 
 ## Connections
 
