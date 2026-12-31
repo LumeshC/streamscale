@@ -60,7 +60,7 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
 function Rows({ header, rows, caption }: { header: unknown[]; rows: unknown[][]; caption: string }) {
   const width = Math.max(header.length, ...rows.map((r) => r.length), 0);
   return (
-    <ScrollArea label={caption} style={{ maxHeight: 360, overflow: "auto" }}>
+    <ScrollArea label={caption} maxHeight={360} sideways>
       <table className="data">
         <caption className="sr-only">{caption}</caption>
         {header.length ? (

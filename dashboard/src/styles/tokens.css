@@ -1,0 +1,94 @@
+/* StreamScale dashboard — tokens follow the validated reference palette
+   (categorical slots 1–2, blue ordinal ramp for latency percentiles, fixed
+   status palette). Dark values are their own validated steps, not a flip. */
+
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-raised: #ffffff;
+  --ink-1: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #6f6e69;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.1);
+  --wash: rgba(11, 11, 11, 0.04);
+  --focus: #2a78d6;
+  /* text needs 4.5:1 (WCAG AA), more than --series-1 has: links on every surface, white on buttons */
+  --link: #2163b5;
+  --button: #2163b5;
+
+  --series-1: #2a78d6; /* blue */
+  --series-2: #eb6834; /* orange */
+  --series-1-wash: rgba(42, 120, 214, 0.1);
+
+  --ord-1: #86b6ef; /* p50 */
+  --ord-2: #2a78d6; /* p95 */
+  --ord-3: #104281; /* p99 */
+
+  --good: #0ca30c;
+  --good-text: #006300;
+  --warning: #fab219;
+  --serious: #ec835a;
+  --critical: #d03b3b;
+  --critical-text: #b42727;
+
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(11, 11, 11, 0.04), 0 1px 1px rgba(11, 11, 11, 0.03);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface: #1a1a19;
+    --surface-raised: #1f1f1e;
+    --ink-1: #f0efec;
+    --ink-2: #c3c2b7;
+    --ink-3: #a3a29a;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.1);
+    --wash: rgba(255, 255, 255, 0.05);
+    --focus: #3987e5;
+    --link: #5a9cee;
+    --button: #2a6fc4;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-1-wash: rgba(57, 135, 229, 0.12);
+    --ord-1: #1c5cab;
+    --ord-2: #3987e5;
+    --ord-3: #9ec5f4;
+    --good-text: #0ca30c;
+    --critical-text: #e66767;
+    --shadow: none;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface: #1a1a19;
+  --surface-raised: #1f1f1e;
+  --ink-1: #f0efec;
+  --ink-2: #c3c2b7;
+  --ink-3: #a3a29a;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.1);
+  --wash: rgba(255, 255, 255, 0.05);
+  --focus: #3987e5;
+  --link: #5a9cee;
+  --button: #2a6fc4;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-1-wash: rgba(57, 135, 229, 0.12);
+  --ord-1: #1c5cab;
+  --ord-2: #3987e5;
+  --ord-3: #9ec5f4;
+  --good-text: #0ca30c;
+  --critical-text: #e66767;
+  --shadow: none;
+}

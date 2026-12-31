@@ -64,6 +64,9 @@ test("journey 9: count a visitor", async ({ browser }) => {
 
   await expect(page.getByRole("heading", { name: "Per day" })).toBeVisible({ timeout: 60_000 });
   await accessible(page, "visitors");
+  await page.getByRole("button", { name: "Table" }).first().click();
+  await expect(page.getByRole("table", { name: "Visits per day" })).toBeVisible();
+  await accessible(page, "visits as a table");
 });
 
 test("journey 10: rename the website and delete it", async () => {

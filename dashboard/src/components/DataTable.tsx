@@ -8,39 +8,50 @@ export interface Column<T> {
   numeric?: boolean;
 }
 
-/** Plain accessible table; values are rendered as text (never innerHTML). */
+/**
+ * Plain accessible table; values are rendered as text (never innerHTML).
+ *
+ * On phones every row becomes a card: the first column is its title, the others follow with their header beside them
+ * (P2-4, styles/table.css). `cards={false}` is for tables that are narrow enough to stay tables. Browsers drop the
+ * meaning of a table whose rows are laid out as blocks, so the roles are written out.
+ */
 export function DataTable<T>({
   columns,
   rows,
   rowKey,
   caption,
+  showCaption = false,
   maxHeight = 280,
+  cards = true,
 }: {
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string | number;
   caption: string;
-  maxHeight?: number;
+  showCaption?: boolean;
+  /** In pixels, or "none" for as long as it is. */
+  maxHeight?: number | "none";
+  cards?: boolean;
 }) {
   return (
-    <ScrollArea label={caption} style={{ maxHeight, overflowY: "auto" }}>
-      <table className="data">
-        <caption className="sr-only">{caption}</caption>
-        <thead>
-          <tr>
+    <ScrollArea label={caption} maxHeight={maxHeight === "none" ? undefined : maxHeight}>
+      <table className={cards ? "data cards" : "data"} role="table">
+        <caption className={showCaption ? undefined : "sr-only"}>{caption}</caption>
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={c.numeric ? "num" : undefined}>
+              <th key={c.key} scope="col" role="columnheader" className={c.numeric ? "num" : undefined}>
                 {c.header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((r) => (
-            <tr key={rowKey(r)}>
+            <tr key={rowKey(r)} role="row">
               {columns.map((c) => (
-                <td key={c.key} className={c.numeric ? "num" : undefined}>
-                  {c.render(r)}
+                <td key={c.key} role="cell" data-label={c.header} className={c.numeric ? "num" : undefined}>
+                  <div>{c.render(r)}</div>
                 </td>
               ))}
             </tr>

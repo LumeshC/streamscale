@@ -5,7 +5,6 @@ import { api, type ChangeSummary, type DocumentVersion, type Hunk, type KeyedCha
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
 import { PageTitle } from "../components/PageTitle";
-import { ScrollArea } from "../components/ScrollArea";
 import { ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatDateTime } from "../lib/format";
@@ -54,29 +53,18 @@ const show = (v: unknown) => (v == null ? "—" : typeof v === "string" ? v : JS
 function Changes({ title, rows }: { title: string; rows?: KeyedChange[] }) {
   if (!rows?.length) return null;
   return (
-    <ScrollArea label={title}>
-      <table className="data">
-        <caption>{title}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Key</th>
-            <th scope="col">Before</th>
-            <th scope="col">After</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <td>
-                <code>{r.key}</code>
-              </td>
-              <td>{show(r.from)}</td>
-              <td>{show(r.to)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </ScrollArea>
+    <DataTable
+      caption={title}
+      showCaption
+      maxHeight="none"
+      rows={rows}
+      rowKey={(r) => r.key}
+      columns={[
+        { key: "key", header: "Key", render: (r) => <code>{r.key}</code> },
+        { key: "from", header: "Before", render: (r) => show(r.from) },
+        { key: "to", header: "After", render: (r) => show(r.to) },
+      ]}
+    />
   );
 }
 

@@ -1,0 +1,58 @@
+/* ---------- table ---------- */
+
+.table-wrap { overflow: auto; max-height: var(--table-height, none); margin: 0 -4px; }
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+table.data th {
+  text-align: left;
+  font-weight: 560;
+  color: var(--ink-3);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--grid);
+  white-space: nowrap;
+}
+table.data td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--grid);
+  white-space: nowrap;
+}
+table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data tr:last-child td { border-bottom: 0; }
+table.data code { font-size: 11.5px; color: var(--ink-2); }
+
+.url-cell { display: flex; flex-direction: column; min-width: 0; max-width: 420px; }
+.url-cell > a, .url-cell > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.url-cell small { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err-cell { display: flex; flex-direction: column; gap: 2px; max-width: 360px; }
+.err-cell small { color: var(--ink-2); }
+.err-cell .pill { align-self: flex-start; }
+
+/* On phones a table does not fit, so each row becomes a card (P2-4): the first column is the title, the others follow
+   with their header beside them. The header row stays for screen readers. */
+@media (max-width: 720px) {
+  .table-wrap[style] { max-height: max(var(--table-height), 75vh); }
+  table.cards, table.cards tbody, table.cards tr, table.cards td, table.cards caption:not(.sr-only) { display: block; }
+  table.cards { font-size: 13.5px; }
+  .segmented + .table-wrap, .row + .table-wrap { margin-top: 10px; }
+  table.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.cards tr { margin: 0 4px 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+  table.cards tr:last-child { margin-bottom: 0; }
+  table.cards td {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; align-items: baseline;
+    padding: 4px 0; border: 0; white-space: normal; overflow-wrap: anywhere;
+  }
+  /* The / "" keeps the header from being read twice: screen readers have it from the header row. */
+  table.cards td::before { content: attr(data-label); content: attr(data-label) / ""; color: var(--ink-3); font-size: 12.5px; }
+  table.cards td.num { text-align: left; }
+  table.cards td:first-child:not(.num) { display: block; padding: 0 0 6px; font-weight: 600; }
+  table.cards td:first-child:not(.num)::before { content: none; }
+  table.cards .url-cell, table.cards .err-cell { max-width: none; }
+  /* Nobody can point at a shortened address on a phone to read the rest. */
+  table.cards .url-cell > * { white-space: normal; overflow-wrap: anywhere; }
+  table.cards .url-cell > .status { align-self: flex-start; }
+  table.cards td > div > .btn-ghost:first-child { margin-left: -11px; } /* its text starts where the other values do */
+  table.cards td:first-child small { font-weight: 400; }
+}

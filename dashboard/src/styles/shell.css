@@ -1,0 +1,28 @@
+/* ---------- header, navigation ---------- */
+.shell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin-bottom: 16px;
+}
+.shell .brand { text-decoration: none; color: inherit; }
+.nav { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.nav a {
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  text-decoration: none;
+  font-size: 14px;
+}
+.nav a:hover { background: var(--wash); color: var(--ink-1); }
+.nav a[aria-current="page"] { background: var(--wash); color: var(--ink-1); font-weight: 600; }
+.who { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.who-email { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .shell { gap: 8px; }
+  .nav { order: 3; flex-basis: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .who { margin-left: auto; }
+  .who-email { max-width: 140px; }
+}

@@ -1,0 +1,69 @@
+/* ---------- charts ---------- */
+
+.chart { width: 100%; height: 240px; }
+.chart.short { height: 180px; }
+.chart .recharts-cartesian-axis-tick-value { fill: var(--ink-3); font-size: 11px; }
+.chart .recharts-text { font-variant-numeric: tabular-nums; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.key-line { width: 14px; height: 2px; border-radius: 2px; display: inline-block; }
+.key-rect { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+.tooltip {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  min-width: 140px;
+}
+.tooltip-title { color: var(--ink-3); margin-bottom: 4px; }
+.tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.tooltip-row span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.tooltip-row strong { font-weight: 620; font-variant-numeric: tabular-nums; }
+
+/* Ranked horizontal bars (distributions) */
+/* All rows share the columns, so that the bars start at one line and have one scale. */
+.barlist { display: grid; grid-template-columns: minmax(84px, 140px) 1fr auto; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.barlist li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+.barlist li:hover, .barlist li:focus-visible { background: var(--wash); }
+.barlist .name { color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barlist .track { height: 12px; display: flex; align-items: center; }
+.barlist .bar {
+  height: 12px;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--series-1);
+}
+.barlist .val {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-1);
+  text-align: right;
+  white-space: nowrap;
+}
+.barlist .val small { color: var(--ink-3); margin-left: 6px; }
