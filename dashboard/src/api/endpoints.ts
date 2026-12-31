@@ -27,11 +27,11 @@ export const api = {
   health: (signal: AbortSignal) => getJSON<Health>("/health", {}, signal),
 
   overview: (w: TimeWindow, signal: AbortSignal) =>
-    getJSON<Overview>("/metrics/overview", { ...rng(w), live_window: 60 }, signal),
+    getJSON<Overview>("/v1/demo/metrics/overview", { ...rng(w), live_window: 60 }, signal),
 
   events: async (w: TimeWindow, interval: Interval, signal: AbortSignal) => {
     const { data, truncated } = await getAllPages<EventPoint, Series<EventPoint>>(
-      "/metrics/events",
+      "/v1/demo/metrics/events",
       { ...rng(w), interval, limit: 1000 },
       signal,
     );
@@ -40,7 +40,7 @@ export const api = {
 
   revenue: async (w: TimeWindow, signal: AbortSignal) => {
     const { first, data, truncated } = await getAllPages<RevenuePoint, Series<RevenuePoint, RevenueSummary>>(
-      "/metrics/revenue",
+      "/v1/demo/metrics/revenue",
       { ...rng(w), interval: "1m", limit: 1000 },
       signal,
     );
@@ -49,23 +49,23 @@ export const api = {
 
   payments: async (w: TimeWindow, signal: AbortSignal) => {
     const { first, data, truncated } = await getAllPages<PaymentPoint, Series<PaymentPoint, PaymentSummary>>(
-      "/metrics/payments",
+      "/v1/demo/metrics/payments",
       { ...rng(w), interval: "1m", limit: 1000 },
       signal,
     );
     return { summary: first.summary!, points: chronological(data), truncated };
   },
 
-  regions: (w: TimeWindow, signal: AbortSignal) => getJSON<Breakdown>("/metrics/regions", rng(w), signal),
+  regions: (w: TimeWindow, signal: AbortSignal) => getJSON<Breakdown>("/v1/demo/metrics/regions", rng(w), signal),
 
-  eventTypes: (w: TimeWindow, signal: AbortSignal) => getJSON<Breakdown>("/metrics/event-types", rng(w), signal),
+  eventTypes: (w: TimeWindow, signal: AbortSignal) => getJSON<Breakdown>("/v1/demo/metrics/event-types", rng(w), signal),
 
-  consumerLag: (signal: AbortSignal) => getJSON<ConsumerLag>("/metrics/consumer-lag", {}, signal),
+  consumerLag: (signal: AbortSignal) => getJSON<ConsumerLag>("/v1/demo/metrics/consumer-lag", {}, signal),
 
-  latency: (w: TimeWindow, signal: AbortSignal) => getJSON<Latency>("/metrics/latency", rng(w), signal),
+  latency: (w: TimeWindow, signal: AbortSignal) => getJSON<Latency>("/v1/demo/metrics/latency", rng(w), signal),
 
   errors: (w: TimeWindow, cls: string, signal: AbortSignal) =>
-    getJSON<ErrorList>("/errors", { ...rng(w), class: cls === "all" ? undefined : cls, limit: 25 }, signal),
+    getJSON<ErrorList>("/v1/demo/errors", { ...rng(w), class: cls === "all" ? undefined : cls, limit: 25 }, signal),
 };
 
 /** API pages are newest first; charts want oldest first with numeric time. */

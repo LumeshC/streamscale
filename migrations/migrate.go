@@ -1,4 +1,7 @@
-package store
+// Package migrations is the database schema of StreamScale: numbered SQL files and the code that applies them (P2-2).
+// The setup step runs Migrate as the schema owner, today with the stream processor's image (MIGRATE_ONLY); services
+// that may not change the schema use WaitForSchema.
+package migrations
 
 import (
 	"context"
@@ -14,13 +17,13 @@ import (
 	"github.com/LumeshC/streamscale/pkg/dbroles"
 )
 
-//go:embed migrations/*.sql
+//go:embed *.sql
 var files embed.FS
 
-// MigrationLockKey is the pg_advisory_lock key that serializes Migrate across
+// LockKey is the pg_advisory_lock key that serializes Migrate across
 // processes. Several services may start at once (scaled processors, tests);
 // without the lock two of them could apply the same migration concurrently.
-const MigrationLockKey int64 = dbroles.LockKey // the role setup (P0-3) takes the same lock
+const LockKey int64 = dbroles.LockKey // the role setup (P0-3) takes the same lock
 
 // Migrate applies embedded migrations in version order. It holds a
 // session-level advisory lock on one dedicated connection for the whole run,
@@ -32,13 +35,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrationLockKey); err != nil {
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, LockKey); err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
 	defer func() {
 		// Use a fresh context: ctx may already be canceled, and the lock must
 		// not outlive this call on a pooled connection.
-		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, MigrationLockKey)
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, LockKey)
 	}()
 
 	if _, err := conn.Exec(ctx, `
@@ -49,7 +52,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("schema_migrations: %w", err)
 	}
 
-	names, err := migrationNames()
+	names, err := fileNames()
 	if err != nil {
 		return err
 	}
@@ -63,7 +66,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if err := conn.QueryRow(ctx, `SELECT 1 FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err == nil {
 			continue
 		}
-		body, err := files.ReadFile("migrations/" + name)
+		body, err := files.ReadFile(name)
 		if err != nil {
 			return err
 		}
@@ -86,8 +89,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func migrationNames() ([]string, error) {
-	entries, err := fs.ReadDir(files, "migrations")
+func fileNames() ([]string, error) {
+	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +115,7 @@ func versionOf(name string) (int, error) {
 // WaitForSchema waits until the migrations this binary knows of are applied (by the migration job). For services that
 // may not change the schema themselves.
 func WaitForSchema(ctx context.Context, pool *pgxpool.Pool, retry func()) error {
-	names, err := migrationNames()
+	names, err := fileNames()
 	if err != nil {
 		return err
 	}

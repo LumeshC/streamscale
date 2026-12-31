@@ -26,7 +26,7 @@ threat model (SSRF, hostile documents, browser isolation) is in
   constant time). Every job belongs to its owner; others get 404.
 - **Limits:** 60 submissions per minute per owner, 100 URLs per job, 256 KiB per request body.
 - **One sign-in for everything:** the dashboard shows nothing before sign-in, and the analytics routes
-  (`/metrics/...`, `/errors`, `/anomalies`) need a session or API key as well. Only
+  (`/v1/demo/...`) need a session or API key as well. Only
   `/health` and `/openapi.yaml` are public. The analytics show generated demo data, exist only with
   `DEMO_ANALYTICS=true` (never in production, [p1-3](../p1-3-product-shell.md)) and are for admins and service keys; users see their own websites only ([phase-14](../phase-14.md#dashboard-143)).
 

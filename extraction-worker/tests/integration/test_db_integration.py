@@ -17,7 +17,7 @@ from streamscale_extraction.errors import InfraError, LeaseLost, ResultRejected
 
 pytestmark = pytest.mark.integration
 
-MIGRATIONS = Path(__file__).resolve().parents[3] / "stream-processor" / "internal" / "store" / "migrations"
+MIGRATIONS = Path(__file__).resolve().parents[3] / "migrations"
 
 
 @pytest.fixture(scope="module")

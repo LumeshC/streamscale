@@ -17,6 +17,7 @@ import (
 	"github.com/segmentio/kafka-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/analytics"
 	"github.com/LumeshC/streamscale/pkg/event"
 	procanalytics "github.com/LumeshC/streamscale/stream-processor/internal/analytics"
@@ -45,7 +46,7 @@ func startPG(t *testing.T, ctx context.Context) (*pgxpool.Pool, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	return pool, c.GetContainerID()

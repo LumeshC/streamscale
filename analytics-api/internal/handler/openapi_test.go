@@ -86,7 +86,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 		extRoutes = append(extRoutes, r.Method+" "+r.Path)
 	}
 	for p, ops := range doc.Paths {
-		if !strings.HasPrefix(p, "/v1/") {
+		if !strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, demoPrefix+"/") { // the demo routes are in Routes, compared below
 			continue
 		}
 		for m, op := range ops {
@@ -118,7 +118,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 	}
 
 	for p, ops := range doc.Paths {
-		if strings.HasPrefix(p, "/v1/") {
+		if strings.HasPrefix(p, "/v1/") && !strings.HasPrefix(p, demoPrefix+"/") {
 			continue
 		}
 		if _, documented := ops["get"].Responses["401"]; documented == publicPaths[p] {
@@ -140,7 +140,7 @@ func TestOpenAPIMatchesRouter(t *testing.T) {
 
 	h := a.Router(slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
 	for p, ops := range doc.Paths {
-		if strings.HasPrefix(p, "/v1/") {
+		if strings.HasPrefix(p, "/v1/") && !strings.HasPrefix(p, demoPrefix+"/") {
 			continue
 		}
 		var names []string
@@ -232,11 +232,47 @@ func TestHiddenDemoAnswersNotFound(t *testing.T) {
 			continue
 		}
 		hidden++
+		old := strings.TrimPrefix(rt.Path, demoPrefix)
+		if old == rt.Path {
+			t.Errorf("%s is not under %s", rt.Path, demoPrefix)
+		}
+		recOld := httptest.NewRecorder()
+		h.ServeHTTP(recOld, httptest.NewRequest(http.MethodGet, old, nil))
+		if recOld.Code != http.StatusNotFound {
+			t.Errorf("the old address %s answers %d", old, recOld.Code)
+		}
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"not_found"`) {
 			t.Errorf("%s answers %d %s", rt.Path, rec.Code, rec.Body)
 		}
 	}
 	if hidden != 10 {
 		t.Fatalf("%d demo routes, want 10", hidden)
+	}
+}
+
+// P2-2: where the demo is on, an address from before /v1/demo leads to the new one, with its query and without an answer of its own.
+func TestOldDemoAddressesRedirect(t *testing.T) {
+	a := New(Options{Repo: &fakeRepo{}, Live: fakeLive{}, OpenAPI: api.OpenAPI})
+	h := a.Router(slog.New(slog.DiscardHandler), 0)
+	n := 0
+	for _, rt := range a.Routes() {
+		old, ok := strings.CutPrefix(rt.Path, demoPrefix)
+		if !ok {
+			continue
+		}
+		n++
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, old+"?limit=5&cursor=a%2Bb", nil))
+		if want := rt.Path + "?limit=5&cursor=a%2Bb"; rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != want {
+			t.Errorf("%s: %d to %q, want 308 to %q", old, rec.Code, rec.Header().Get("Location"), want)
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, old, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: %d, want 405", old, rec.Code)
+		}
+	}
+	if n != 10 {
+		t.Fatalf("%d demo routes, want 10", n)
 	}
 }

@@ -35,7 +35,7 @@ type Options struct {
 	MaxRange     time.Duration
 	// HideDemo leaves out the demo analytics routes (P1-3): they answer 404 like any unknown address.
 	HideDemo bool
-	// LatencyMaxRange caps /metrics/latency (percentiles scan raw rows).
+	// LatencyMaxRange caps /v1/demo/metrics/latency (percentiles scan raw rows).
 	LatencyMaxRange time.Duration
 	Now             func() time.Time
 	OpenAPI         []byte // served at GET /openapi.yaml
@@ -178,7 +178,7 @@ func probe(ctx context.Context, fn func(context.Context) error) checkJSON {
 	return checkJSON{Status: "ok", LatencyMS: lat}
 }
 
-// ---- GET /metrics/overview ----
+// ---- GET /v1/demo/metrics/overview ----
 
 type totalsJSON struct {
 	Events                   int64   `json:"events"`
@@ -275,7 +275,7 @@ func totals(s repo.Summary, tr httpx.TimeRange) totalsJSON {
 	return t
 }
 
-// ---- GET /metrics/events ----
+// ---- GET /v1/demo/metrics/events ----
 
 type eventPointJSON struct {
 	WindowStart     time.Time `json:"window_start"`
@@ -304,7 +304,7 @@ func (a *API) Events(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
-// ---- GET /metrics/revenue ----
+// ---- GET /v1/demo/metrics/revenue ----
 
 type revenuePointJSON struct {
 	WindowStart        time.Time `json:"window_start"`
@@ -342,7 +342,7 @@ func (a *API) Revenue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ---- GET /metrics/payments ----
+// ---- GET /v1/demo/metrics/payments ----
 
 type paymentPointJSON struct {
 	WindowStart time.Time `json:"window_start"`
@@ -423,7 +423,7 @@ func (a *API) series(w http.ResponseWriter, r *http.Request, withSummary bool,
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// ---- GET /metrics/regions, /metrics/event-types ----
+// ---- GET /v1/demo/metrics/regions, /v1/demo/metrics/event-types ----
 
 type breakdownItemJSON struct {
 	Key    string  `json:"key"`
@@ -505,7 +505,7 @@ func (a *API) breakdown(w http.ResponseWriter, r *http.Request, dim repo.Dimensi
 	})
 }
 
-// ---- GET /anomalies ----
+// ---- GET /v1/demo/anomalies ----
 
 type anomalyCursor struct {
 	Start time.Time `json:"s"`

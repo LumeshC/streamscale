@@ -200,7 +200,7 @@ func TestAccountLifecycle(t *testing.T) {
 	t.Cleanup(admin.Close)
 
 	// The migration on a database with an account an admin made before P0-1: it counts as confirmed.
-	files, _ := filepath.Glob(filepath.Join("..", "..", "stream-processor", "internal", "store", "migrations", "*.sql"))
+	files, _ := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
 	sort.Strings(files)
 	for _, f := range files {
 		if strings.Contains(f, "0023_") {

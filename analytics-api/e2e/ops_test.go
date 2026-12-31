@@ -20,8 +20,8 @@ import (
 	"github.com/LumeshC/streamscale/analytics-api/internal/repo"
 )
 
-// TestOperationalEndpoints covers /metrics/latency and /errors against real
-// PostgreSQL (with migration 0004's indexes) and /metrics/consumer-lag against
+// TestOperationalEndpoints covers /v1/demo/metrics/latency and /errors against real
+// PostgreSQL (with migration 0004's indexes) and /v1/demo/metrics/consumer-lag against
 // a real Kafka broker with a consumer group that has committed part of the topic.
 func TestOperationalEndpoints(t *testing.T) {
 	requireDocker(t)
@@ -111,7 +111,7 @@ func TestOperationalEndpoints(t *testing.T) {
 	defer srv.Close()
 
 	t.Run("consumer lag matches committed offsets", func(t *testing.T) {
-		code, body := getJSON(t, srv.URL, "/metrics/consumer-lag")
+		code, body := getJSON(t, srv.URL, "/v1/demo/metrics/consumer-lag")
 		if code != 200 || num(body, "total_lag") != 20 || num(body, "end_offset_total") != 30 ||
 			len(body["partitions"].([]any)) != 3 || body["group"] != "test-group" {
 			t.Fatalf("%d %v", code, body)
@@ -143,7 +143,7 @@ func TestOperationalEndpoints(t *testing.T) {
 
 	t.Run("latency percentiles are exact", func(t *testing.T) {
 		q := url.Values{"from": {base.Format(time.RFC3339)}, "to": {time.Now().UTC().Add(time.Minute).Format(time.RFC3339)}}
-		code, body := getJSON(t, srv.URL, "/metrics/latency?"+q.Encode())
+		code, body := getJSON(t, srv.URL, "/v1/demo/metrics/latency?"+q.Encode())
 		s := body["summary"].(map[string]any)
 		// latencies 10..1000 step 10 → p50 = 505, p95 = 950.5, p99 = 990.1, max = 1000
 		if code != 200 || num(s, "count") != 100 || num(s, "p50_ms") != 505 || num(s, "p95_ms") != 950.5 ||
@@ -161,7 +161,7 @@ func TestOperationalEndpoints(t *testing.T) {
 
 	t.Run("latency of a range without events is zero", func(t *testing.T) {
 		q := url.Values{"from": {base.Add(-2 * time.Hour).Format(time.RFC3339)}, "to": {base.Add(-time.Hour).Format(time.RFC3339)}}
-		code, body := getJSON(t, srv.URL, "/metrics/latency?"+q.Encode())
+		code, body := getJSON(t, srv.URL, "/v1/demo/metrics/latency?"+q.Encode())
 		s := body["summary"].(map[string]any)
 		if code != 200 || num(s, "count") != 0 || num(s, "p99_ms") != 0 || len(body["data"].([]any)) != 0 {
 			t.Fatalf("%d %v", code, body)
@@ -169,7 +169,7 @@ func TestOperationalEndpoints(t *testing.T) {
 	})
 
 	t.Run("errors list, reasons, rate and keyset paging", func(t *testing.T) {
-		code, body := getJSON(t, srv.URL, "/errors?limit=2")
+		code, body := getJSON(t, srv.URL, "/v1/demo/errors?limit=2")
 		tot := body["totals"].(map[string]any)
 		if code != 200 || num(tot, "dlq") != 5 || num(tot, "processed") != 90 || num(tot, "error_rate") != 0.052632 {
 			t.Fatalf("%d %v", code, body)
@@ -179,7 +179,7 @@ func TestOperationalEndpoints(t *testing.T) {
 			t.Fatalf("by_reason %v", br)
 		}
 		seen := 0
-		target := "/errors?limit=2"
+		target := "/v1/demo/errors?limit=2"
 		for i := 0; i < 5; i++ {
 			_, b := getJSON(t, srv.URL, target)
 			seen += len(b["data"].([]any))
@@ -187,12 +187,12 @@ func TestOperationalEndpoints(t *testing.T) {
 			if !ok {
 				break
 			}
-			target = "/errors?limit=2&cursor=" + url.QueryEscape(next)
+			target = "/v1/demo/errors?limit=2&cursor=" + url.QueryEscape(next)
 		}
 		if seen != 5 {
 			t.Fatalf("paged %d errors, want 5", seen)
 		}
-		_, b := getJSON(t, srv.URL, "/errors?class=permanent")
+		_, b := getJSON(t, srv.URL, "/v1/demo/errors?class=permanent")
 		if len(b["data"].([]any)) != 2 {
 			t.Fatalf("class filter %v", b["data"])
 		}
@@ -203,7 +203,7 @@ func TestOperationalEndpoints(t *testing.T) {
 		a := handler.New(handler.Options{Repo: repo.NewPostgres(e.pool), Live: live.Disabled{}, Lag: dead, Log: quiet, OpenAPI: api.OpenAPI})
 		s := httptest.NewServer(a.Router(quiet, 5*time.Second))
 		defer s.Close()
-		code, body := getJSON(t, s.URL, "/metrics/consumer-lag")
+		code, body := getJSON(t, s.URL, "/v1/demo/metrics/consumer-lag")
 		if code != 503 || body["error"].(map[string]any)["code"] != "unavailable" {
 			t.Fatalf("%d %v", code, body)
 		}

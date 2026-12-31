@@ -17,6 +17,7 @@ import (
 	"github.com/segmentio/kafka-go"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/event"
 	"github.com/LumeshC/streamscale/pkg/rtstate"
 	"github.com/LumeshC/streamscale/stream-processor/internal/consume"
@@ -340,7 +341,7 @@ func TestPhase4PipelineWithRedis(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := store.Migrate(ctx, pool); err != nil {
+	if err := migrations.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	pg := store.New(pool)

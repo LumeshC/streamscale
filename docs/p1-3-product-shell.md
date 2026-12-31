@@ -27,7 +27,7 @@ Old addresses still work: `/keys` opens Account at the API keys, `/websites/<id>
 | Where | Now |
 |---|---|
 | Dashboard | Only in the development server. `npm run build` fails if the page is in the build |
-| API | `/metrics/*`, `/anomalies` and `/errors` answer 404 unless `DEMO_ANALYTICS=true` |
+| API | `/v1/demo/*` (until [P2-2](p2-2-migrations-demo.md): `/metrics/*`, `/anomalies`, `/errors`) answers 404 unless `DEMO_ANALYTICS=true` |
 | Compose | The event generator is in the profile `demo`; `make demo` starts it with the routes on, `make demo-stop` ends both |
 | Chart | `demoAnalytics: false`; a production render with `true` is refused. On in `values-local.yaml` |
 | Prometheus | Finds the generator by DNS, so there is no alert where it does not run |

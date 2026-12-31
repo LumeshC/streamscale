@@ -96,7 +96,7 @@ type apiResult struct {
 func runAPI(args []string) (any, error) {
 	fs := flag.NewFlagSet("api", flag.ExitOnError)
 	base := fs.String("base", env("API_URL", "http://localhost:8082"), "API base URL")
-	paths := fs.String("paths", "/metrics/overview,/metrics/events?interval=1m,/metrics/regions,/metrics/revenue,/metrics/event-types,/v1/extractions", "paths")
+	paths := fs.String("paths", "/v1/demo/metrics/overview,/v1/demo/metrics/events?interval=1m,/v1/demo/metrics/regions,/v1/demo/metrics/revenue,/v1/demo/metrics/event-types,/v1/extractions", "paths")
 	duration := fs.Duration("duration", 60*time.Second, "how long")
 	conc := fs.Int("concurrency", 16, "concurrent clients")
 	_ = fs.Parse(args)

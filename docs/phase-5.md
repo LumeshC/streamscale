@@ -24,6 +24,8 @@ also served by the running API at `GET /openapi.yaml` (embedded at build time).
 
 ## Endpoints
 
+Since [P2-2](p2-2-migrations-demo.md) these addresses, except `/health` and `/openapi.yaml`, start with `/v1/demo`.
+
 | Endpoint | Source | Paginated | Notes |
 |---|---|---|---|
 | `GET /health` | PG ping + Redis ping | — | `200 ok`, `200 degraded` (Redis down), `503 unavailable` (PG down) |

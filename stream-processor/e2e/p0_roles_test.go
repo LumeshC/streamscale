@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"github.com/LumeshC/streamscale/migrations"
 	"github.com/LumeshC/streamscale/pkg/dbroles"
-	"github.com/LumeshC/streamscale/stream-processor/internal/store"
 )
 
 // e2eRoles are the roles of the tests: users ss_<purpose>, test passwords.
@@ -62,7 +62,7 @@ func TestDatabaseRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
-	if err := store.Migrate(ctx, owner); err != nil {
+	if err := migrations.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	roles := e2eRoles("-1")
@@ -250,7 +250,7 @@ func TestDatabaseRoles(t *testing.T) {
 		}
 		defer pool.Close()
 		calls := 0
-		if err := store.WaitForSchema(ctx, pool, func() { calls++ }); err != nil || calls != 0 {
+		if err := migrations.WaitForSchema(ctx, pool, func() { calls++ }); err != nil || calls != 0 {
 			t.Fatalf("schema there: %v, %d waits", err, calls)
 		}
 		var last int
@@ -259,7 +259,7 @@ func TestDatabaseRoles(t *testing.T) {
 			t.Fatal(err)
 		}
 		wctx, cancel := context.WithCancel(ctx)
-		err = store.WaitForSchema(wctx, pool, func() {
+		err = migrations.WaitForSchema(wctx, pool, func() {
 			calls++
 			if calls == 3 {
 				cancel()
@@ -268,7 +268,7 @@ func TestDatabaseRoles(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || calls != 3 {
 			t.Errorf("schema missing a migration: %v after %d waits", err, calls)
 		}
-		if err := store.Migrate(ctx, pool); err == nil {
+		if err := migrations.Migrate(ctx, pool); err == nil {
 			t.Error("the processor role applied a migration")
 		}
 		if _, err := owner.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, last); err != nil {

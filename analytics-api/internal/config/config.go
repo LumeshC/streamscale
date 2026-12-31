@@ -14,7 +14,7 @@ import (
 type Config struct {
 	HTTPAddr string
 	// OpsAddr serves /metrics, /healthz and /readyz for operators (Phase 11). It is never
-	// published: the public port's /metrics/* routes are business data.
+	// published: these numbers are for operators.
 	OpsAddr string
 	// Role (P1-1, API_ROLE): "serve" answers requests and starts no background loops; "background" runs the
 	// loops (reports, website checks, the extraction sweeper, clean-ups, the dead-letter recorder) and opens
@@ -40,11 +40,11 @@ type Config struct {
 	KafkaTopic   string
 	KafkaTimeout time.Duration
 
-	// DemoAnalytics (P1-3, DEMO_ANALYTICS) serves /metrics/*, /anomalies and /errors, which show the generated
+	// DemoAnalytics (P1-3, DEMO_ANALYTICS) serves /v1/demo/*, which shows the generated
 	// events of the event generator. For development and load tests; off unless set to "true".
 	DemoAnalytics bool
 
-	// LatencyMaxRange caps /metrics/latency, which computes percentiles over raw rows.
+	// LatencyMaxRange caps /v1/demo/metrics/latency, which computes percentiles over raw rows.
 	LatencyMaxRange time.Duration
 
 	// RequestTimeout bounds each request end to end (handler context deadline).

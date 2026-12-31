@@ -563,7 +563,7 @@ visits() {
 # user loads must stay fast, and another website's visits must still count.
 visits_flood() { # name, loadtest arguments
 	local name=$1; shift
-	local paths='/v1/sites,/v1/extractions,/metrics/overview,/metrics/events?interval=1m' other
+	local paths='/v1/sites,/v1/extractions,/v1/demo/metrics/overview,/v1/demo/metrics/events?interval=1m' other
 	log "visits: $name, first without it"
 	collectors "$COLLECT_MIN"
 	measure() { # file prefix

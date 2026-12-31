@@ -19,6 +19,9 @@ type Route struct {
 // publicPaths need no sign-in: probes call /health, and the API description holds no data.
 var publicPaths = map[string]bool{"/health": true, "/openapi.yaml": true}
 
+// demoPrefix is where the demo analytics are since P2-2. Before, they were at the root of the API.
+const demoPrefix = "/v1/demo"
+
 // Routes lists every read-only (GET) endpoint: the demo analytics only where they are switched on (P1-3). Extraction routes are
 // method-qualified and listed by ExtractionRoutes.
 func (a *API) Routes() []Route {
@@ -27,16 +30,16 @@ func (a *API) Routes() []Route {
 		return routes
 	}
 	return append(routes, []Route{
-		{"/metrics/overview", a.Overview},
-		{"/metrics/events", a.Events},
-		{"/metrics/revenue", a.Revenue},
-		{"/metrics/payments", a.Payments},
-		{"/metrics/regions", a.Regions},
-		{"/metrics/event-types", a.EventTypes},
-		{"/metrics/consumer-lag", a.ConsumerLag},
-		{"/metrics/latency", a.Latency},
-		{"/anomalies", a.Anomalies},
-		{"/errors", a.Errors},
+		{demoPrefix + "/metrics/overview", a.Overview},
+		{demoPrefix + "/metrics/events", a.Events},
+		{demoPrefix + "/metrics/revenue", a.Revenue},
+		{demoPrefix + "/metrics/payments", a.Payments},
+		{demoPrefix + "/metrics/regions", a.Regions},
+		{demoPrefix + "/metrics/event-types", a.EventTypes},
+		{demoPrefix + "/metrics/consumer-lag", a.ConsumerLag},
+		{demoPrefix + "/metrics/latency", a.Latency},
+		{demoPrefix + "/anomalies", a.Anomalies},
+		{demoPrefix + "/errors", a.Errors},
 	}...)
 }
 
@@ -52,6 +55,9 @@ func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 			h = a.protect(h)
 		}
 		mux.Handle(rt.Path, getOnly(h))
+		if old, ok := strings.CutPrefix(rt.Path, demoPrefix); ok {
+			mux.Handle(old, getOnly(movedTo(rt.Path)))
+		}
 	}
 	// Method-qualified /v1 routes (each wraps its own sign-in check).
 	methods := map[string][]string{}
@@ -87,6 +93,17 @@ func (a *API) Router(log *slog.Logger, timeout time.Duration) http.Handler {
 	}
 	// Outermost: the server span exists for the whole chain, so the access log has its trace ID.
 	return obs.TraceHTTP(httpx.ChainSkipTimeout(inner, log, timeout, a.skipTimeout))
+}
+
+// movedTo sends callers of an old address to the new one, which checks who they are.
+func movedTo(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		to := path
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusPermanentRedirect)
+	}
 }
 
 func templateMatch(tmpl, path string) bool {
