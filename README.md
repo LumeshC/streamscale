@@ -1,11 +1,25 @@
 # StreamScale
 
-Website health and visitor insights. Add the address of a website and StreamScale reports what to fix (broken links,
-slow pages, missing titles), watches whether it can be reached, and counts its visitors with one line of code. A local
-AI model can explain what to do first.
+Website health and visitor analytics: find broken links and slow pages, watch uptime, and count visitors with one line of code. It runs on an event pipeline built with Go, Kafka, PostgreSQL and Redis, with a React + TypeScript dashboard.
 
-Underneath is an event processing platform (Kafka, Go, PostgreSQL, Redis) and an engine that reads web pages and
-documents, which can also be used on its own (*Data extraction* in the dashboard, `/v1/extractions` in the API).
+## Engineering highlights
+
+- **No lost or duplicated events in 10 failure tests**, including 30-second Kafka and PostgreSQL outages (20,000 events each).
+- **1,000 events/s sustained** on one stream processor, with p99 event-to-database latency of 785 ms.
+- **Fixed a PostgreSQL deadlock** between extraction workers: 6-worker throughput rose from 5.2 to 33.2 pages/s.
+- **Safe page fetching** through an SSRF-blocking proxy, with sandboxed file parsers.
+
+Measured on one laptop with a local test cluster, not in production. See the [load tests](docs/benchmarks/phase-12-load.md) and [failure tests](docs/benchmarks/phase-12-failure.md).
+
+## Run it
+
+```
+make up
+```
+
+Needs Docker. Then create a login with `make create-user EMAIL=you@example.com ROLE=admin` and open http://localhost:3000.
+
+## Architecture
 
 ```
 Event Generator (demo) → Kafka (events) → Stream Processor ─┬→ PostgreSQL (durable: events, status, metrics_windows)
