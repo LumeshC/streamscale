@@ -41,7 +41,8 @@ The audit asked for "the 12 journeys" without naming them; these cover every pag
 skip link, titles, Back and Forward.
 
 On the way, `accessible()` checks each page with [axe](https://github.com/dequelabs/axe-core) against WCAG 2.0 to 2.2, levels
-A and AA, and axe's best practices, three times: light, dark, and 375 px wide. **Any** finding fails the test, not only a
+A and AA, and axe's best practices, three times: light, dark, and 375 px wide. At 375 px, no table or page may scroll
+sideways either ([P2-4](p2-4-phone-tables.md)). **Any** finding fails the test, not only a
 serious one. An error in the page's own code fails it too, and nothing is retried.
 
 CI runs the journeys on every pull request (`End to end (test-browser)`). After a failure, `.scans/browser-results.tgz` (in CI

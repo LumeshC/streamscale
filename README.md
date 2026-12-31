@@ -61,7 +61,7 @@ the agreed scope is open. **Planned**: not started. A test keeps the table compl
 | [P1-4](docs/p1-4-ai-quality.md) | AI quality: evaluation on made-up websites as a CI gate, answers in StreamScale's own words, AI errors in plain words | Done | – | `make guide-eval` |
 | [P1-5](docs/p1-5-browser-tests.md) | Browser tests: 12 journeys through the built product, every page checked with axe | Done | – | `make test-browser` |
 | [P2-1](docs/p2-1-status.md) | This table, and the test that keeps it complete | Done | – | `make test-unit` |
-| [P2-4](docs/p1-3-product-shell.md#not-done) | Tables that fit on phones | Planned | Everything; until then tables scroll sideways | – |
+| [P2-4](docs/p2-4-phone-tables.md) | Tables that fit on phones: every row a card; one stylesheet per topic | Done | – | `make test-browser` |
 
 Nothing runs at a public address yet: StreamScale has been run with Docker Compose and on a local test cluster only. Until
 then, visitors can be counted only where the browser reaches that machine.

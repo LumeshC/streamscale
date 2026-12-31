@@ -22,7 +22,7 @@ const RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-pra
 
 /**
  * The page as it is now has no accessibility problem that axe can find: WCAG 2.2 A and AA and axe's best practices,
- * in the light and dark colors and as wide as a phone. And it has one h1, which names the tab.
+ * in the light and dark colors and as wide as a phone, where no table or page scrolls sideways. And it has one h1, which names the tab.
  */
 export async function accessible(page: Page, what: string) {
   const problems: string[] = [];
@@ -40,6 +40,15 @@ export async function accessible(page: Page, what: string) {
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 375, height: 812 });
   await scan("phone");
+  const wide = await page.evaluate(() => {
+    const found = [...document.querySelectorAll<HTMLElement>(".table-wrap:not([data-sideways])")]
+      .filter((el) => el.scrollWidth > el.clientWidth)
+      .map((el) => `table "${el.querySelector("caption")?.textContent}" is ${el.scrollWidth} px wide in ${el.clientWidth}`);
+    const root = document.documentElement;
+    if (root.scrollWidth > root.clientWidth) found.push(`the page is ${root.scrollWidth} px wide in ${root.clientWidth}`);
+    return found;
+  });
+  expect.soft(wide, `${what}: nothing scrolls sideways on a phone`).toEqual([]);
   await page.setViewportSize(size);
   expect.soft(problems.join("\n"), what).toBe("");
   const h1 = page.locator("h1");

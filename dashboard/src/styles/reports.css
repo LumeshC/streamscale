@@ -1,0 +1,36 @@
+/* ---- Phase 13: website reports ---- */
+.expander { border-top: 1px solid var(--border); }
+.expander-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px;
+  background: none; border: 0; font: inherit; font-size: 13.5px; color: var(--ink-1); text-align: left; cursor: pointer;
+}
+.expander-head:hover { background: var(--wash); }
+.expander-mark { flex: none; width: 1ch; color: var(--ink-3); }
+.expander-title { flex: 1; min-width: 0; }
+.expander-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.expander-body { padding: 4px 4px 14px 24px; }
+.check-group + .check-group { margin-top: 18px; }
+.finding-text { color: var(--ink-2); }
+.finding-from { color: var(--ink-3); font-size: 12.5px; }
+.previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.previews figure { margin: 0; min-width: 0; }
+.preview { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-wrap: anywhere; }
+.preview-image {
+  display: grid; place-items: center; height: 90px; margin-bottom: 10px; border-radius: 6px;
+  background: var(--wash); color: var(--ink-2); font-size: 12.5px;
+}
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 0; font-size: 13.5px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.card .actions + .confirm, .card .row + .field-error { margin-top: 10px; }
+
+/* AI guide */
+.guide-business { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-bottom: 8px; }
+.guide-business .field { flex: 1 1 320px; }
+.guide-business .hint { flex-basis: 100%; margin-left: 0; }
+.guide-part { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; }
+.guide-part h3 { font-size: 14px; margin: 0 0 10px; }
+.guide-steps, .guide-suggestions, .guide-answers { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 14px; }
+.guide-suggestions, .guide-answers { list-style: none; padding-left: 0; }
+.guide-steps p, .guide-suggestions p, .guide-answers p { margin: 4px 0; overflow-wrap: anywhere; }
+.guide-label { display: inline-block; min-width: 150px; color: var(--ink-3); font-size: 12px; font-weight: 600; }

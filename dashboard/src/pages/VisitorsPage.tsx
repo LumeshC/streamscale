@@ -213,6 +213,7 @@ function Summary({ stats }: { stats: VisitStats }) {
           ) : (
             <DataTable
               caption="Visits per day"
+              cards={false}
               rows={[...stats.days].reverse()}
               rowKey={(d) => d.day}
               columns={[

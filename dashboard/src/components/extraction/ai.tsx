@@ -16,7 +16,7 @@ import { useResource } from "../../hooks/useResource";
 import { formatDateTime, humanize } from "../../lib/format";
 import { AIFailure } from "../AIFailure";
 import { Card } from "../Card";
-import { ScrollArea } from "../ScrollArea";
+import { DataTable } from "../DataTable";
 import { ErrorState, LoadingState } from "../States";
 import { StatusBadge, type Tone } from "../StatusBadge";
 
@@ -218,33 +218,18 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
       return (
         <>
           {ents.length ? (
-            <ScrollArea label="Named entities">
-              <table className="data">
-                <caption className="sr-only">Named entities</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Entity</th>
-                    <th scope="col">Type</th>
-                    <th scope="col" className="num">
-                      Mentions
-                    </th>
-                    <th scope="col">Evidence</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ents.map((e, i) => (
-                    <tr key={i}>
-                      <td>{show(e.text)}</td>
-                      <td>{humanize(show(e.type))}</td>
-                      <td className="num">{show(e.mentions)}</td>
-                      <td>
-                        <Evidence ev={asArray(e.evidence)[0]} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollArea>
+            <DataTable
+              caption="Named entities"
+              maxHeight="none"
+              rows={ents.map((e, i) => ({ e, i }))}
+              rowKey={(r) => r.i}
+              columns={[
+                { key: "entity", header: "Entity", render: ({ e }) => show(e.text) },
+                { key: "type", header: "Type", render: ({ e }) => humanize(show(e.type)) },
+                { key: "mentions", header: "Mentions", numeric: true, render: ({ e }) => show(e.mentions) },
+                { key: "evidence", header: "Evidence", render: ({ e }) => <Evidence ev={asArray(e.evidence)[0]} /> },
+              ]}
+            />
           ) : (
             <p className="muted">No named entities found.</p>
           )}
@@ -266,40 +251,31 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
             Only <strong>found</strong> values are in the extracted data; uncertain values are proposals the text does
             not support.
           </p>
-          <ScrollArea label="Extracted fields">
-            <table className="data">
-              <caption className="sr-only">Extracted fields</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Field</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Value</th>
-                  <th scope="col">Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fields.map(([name, f]) =>
-                  isObj(f) ? (
-                    <tr key={name} className={`field-${show(f.status)}`}>
-                      <td>
-                        <code>{name}</code>
-                      </td>
-                      <td>
-                        <StatusBadge
-                          tone={f.status === "found" ? "good" : f.status === "uncertain" ? "warning" : "muted"}
-                          label={humanize(show(f.status))}
-                        />
-                      </td>
-                      <td>{f.status === "missing" ? <span className="muted">not stated</span> : show(f.value)}</td>
-                      <td>
-                        <Evidence ev={asArray(f.evidence)[0]} />
-                      </td>
-                    </tr>
-                  ) : null,
-                )}
-              </tbody>
-            </table>
-          </ScrollArea>
+          <DataTable
+            caption="Extracted fields"
+            maxHeight="none"
+            rows={fields.flatMap(([name, f]) => (isObj(f) ? [{ name, f }] : []))}
+            rowKey={(r) => r.name}
+            columns={[
+              { key: "field", header: "Field", render: ({ name }) => <code>{name}</code> },
+              {
+                key: "status",
+                header: "Status",
+                render: ({ f }) => (
+                  <StatusBadge
+                    tone={f.status === "found" ? "good" : f.status === "uncertain" ? "warning" : "muted"}
+                    label={humanize(show(f.status))}
+                  />
+                ),
+              },
+              {
+                key: "value",
+                header: "Value",
+                render: ({ f }) => (f.status === "missing" ? <span className="muted">not stated</span> : show(f.value)),
+              },
+              { key: "evidence", header: "Evidence", render: ({ f }) => <Evidence ev={asArray(f.evidence)[0]} /> },
+            ]}
+          />
           <Truncated out={out} />
         </>
       );
