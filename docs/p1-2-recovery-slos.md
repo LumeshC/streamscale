@@ -50,6 +50,6 @@ the health exclusion makes the tests fail.
 
 ## Not done
 
-- The live stack is unchanged. Enabling archiving restarts PostgreSQL there.
+- On the live stack since 2026-12-31 ([update](p1-live-update.md)); the alerts work only while the monitoring stack runs.
 - Managed PostgreSQL: a later decision.
 - The archive is not copied off the machine; see the backup guide for pointing it elsewhere.

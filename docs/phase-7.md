@@ -1,4 +1,4 @@
-# Phase 7 — Universal Extraction Engine (milestones 7.1–7.3)
+# Phase 7 — Universal Extraction Engine (milestones 7.1–7.4)
 
 Spec: [docs/specs/phase-7-cursor-spec.md](specs/phase-7-cursor-spec.md). This document
 describes what is implemented:

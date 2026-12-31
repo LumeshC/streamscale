@@ -1,8 +1,8 @@
 # Phase 12 — Production readiness
 
 Specification, decisions and milestones: [specs/phase-12-spec.md](specs/phase-12-spec.md).
-Done: **12.1**, **12.2** (the workflows are written; see "Before the first release"), **12.3** (Kubernetes),
-**12.4** (load and failure tests), **12.5** (backups, guides, acceptance review below).
+Milestones: 12.1 (several copies, secure connections), 12.2 (CI/CD), 12.3 (Kubernetes), 12.4 (load and failure
+tests), 12.5 (backups, guides, acceptance review below). What is open: [status table](../README.md#status).
 
 ## Several stream processors
 
@@ -157,7 +157,7 @@ These change GitHub, so each needs the owner's approval:
 3. Create the environments `staging` and `production`, both only from `main`, with the owner as required
    reviewer for `production`. Without this, GitHub creates them unprotected on first use.
 4. Turn on Dependabot alerts and security updates, and require actions pinned by commit.
-5. Merge. `release.yml` then publishes the first images. New packages on a personal account start private;
+5. *Done 2026-12-18 ([P0-4](p0-release.md)):* merge. `release.yml` then publishes the first images. New packages on a personal account start private;
    make each one public in its package settings.
 
 ## Kubernetes
@@ -333,6 +333,9 @@ Checked:
 
 ## Acceptance review (spec §9)
 
+As of 2026-12-16. Since then the first release was published (0.12.7, 2026-12-18), and its signed images ran on the local
+cluster ([P0-4](p0-release.md)); points 1 and 7 were still waiting for that.
+
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
 | 1 | One command deploys the whole system to an empty local cluster from versioned images; a second run changes nothing | **Partly** | `local.sh up` deployed everything to a new, empty cluster (2026-12-16; the Helm release was ready in 21 s), and a second deploy left all 86 objects unchanged. CI repeats this on a temporary cluster. The images are built in the VM and tagged `local`: published, versioned images do not exist until the first release (needs your approval) |
@@ -352,9 +355,9 @@ workflow lint, secret scan, worker (205), renderer (17), intelligence (84), dash
 
 ### Carried forward
 
-- The first release: environments, publishing (see "Before the first release").
+- ~~The first release~~: published 2026-12-18 ([P0-4](p0-release.md)). The environments are still missing (see "Before the first release").
 - A real cluster for `deploy.yml`; backups copied off-site there.
-- Authentication for the analytics routes; least-privilege database roles; a syscall filter for the parsers.
+- ~~Least-privilege database roles~~ ([P0-3](p0-roles.md)); a syscall filter for the parsers.
 
 ## Tests
 
