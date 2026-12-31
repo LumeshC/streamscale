@@ -140,8 +140,7 @@ export function SearchPage() {
             <div className="state" role="alert">
               <strong>Search by meaning is unavailable right now.</strong>
               <small>
-                The AI service could not process the query (is the local model running?). Search by words still
-                works.
+                The AI that understands the meaning of your words is not reachable. Search by words still works.
               </small>
               <button className="btn" onClick={state.reload}>
                 Retry
@@ -155,7 +154,7 @@ export function SearchPage() {
             title={`No results for “${q}”`}
             hint={
               mode === "semantic"
-                ? "Only URLs that ran the “Searchable by meaning” AI feature can be found this way."
+                ? "Nothing is close enough in meaning. Only pages for which the AI feature “Searchable by meaning” was chosen can be found this way. Try other words, or search by words."
                 : "Try fewer or different words."
             }
           />

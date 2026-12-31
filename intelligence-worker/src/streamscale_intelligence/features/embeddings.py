@@ -21,6 +21,10 @@ CHUNK_CHARS, OVERLAP_CHARS = 2000, 250
 MAX_CHUNKS = 160  # 256 KiB of stored text needs at most ~150
 BATCH = 16
 
+# Search leaves out passages less similar to the query than this, by embedding model. Similarities of different
+# models cannot be compared, so a model without a measured value gets no cut-off. Measured with make search-eval.
+MIN_SCORES: dict[str, float] = {"nomic-embed-text": 0.56}
+
 
 class EmbeddingFeature:
     def __init__(self, model: EmbeddingModel, dim: int) -> None:

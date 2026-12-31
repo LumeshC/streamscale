@@ -794,8 +794,9 @@ paths:
         and compared (cosine) with the chunks of sources that ran the `embeddings` AI
         feature; each source appears once, with its best-matching chunk as the snippet,
         `match` offsets into its extracted text, and `rank` = cosine similarity. Only vectors
-        from the current embedding model and version are compared. `503` when the AI
-        service cannot embed the query.
+        from the current embedding model and version are compared, and passages below the
+        model's measured cut-off are left out (P1-4), so there may be no result at all.
+        `503` when the AI service cannot embed the query.
 
         Results of deleted jobs never appear. At most 500 results (offset cursor).
       operationId: searchExtractions
@@ -2642,8 +2643,8 @@ components:
             Once succeeded. `plan`: `{steps: [{check, title, severity, count, examples, how, why}], findings_total, business}`;
             `how` is StreamScale's, `why` the model's. `suggestions`: `{pages: [{page, problems, current_title,
             current_description, title, description, check_words}]}`; `check_words` are names and numbers seen nowhere on the page.
-            `answer`: `{answerable, answer, based_on: [{id, title, kind}]}`; without support in the report the answer is
-            "The report does not say."
+            `answer`: `{answerable, answer, based_on: [{id, title, kind}]}`; the model chooses the finding or
+            fact, the answer is StreamScale's (P1-4); without one the answer is "The report does not say."
         error:
           type: object
           nullable: true

@@ -48,6 +48,7 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 15.1 | Load time in a browser, what customers look for, search and sharing preview ([docs/phase-15.md](docs/phase-15.md)) |
 | 15.2 | Regular checks, outages, uptime and a weekly report ([docs/phase-15.md](docs/phase-15.md#reliability-152)) |
 | P1-3 | Start page, setup steps per website, one Account page, demo analytics in development only ([docs/p1-3-product-shell.md](docs/p1-3-product-shell.md)) |
+| P1-4 | AI quality: evaluation on 32 made-up websites as a CI gate, answers in StreamScale's own words, search cut-off, AI errors in plain words ([docs/p1-4-ai-quality.md](docs/p1-4-ai-quality.md)) |
 
 Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
 points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
@@ -377,6 +378,8 @@ make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Do
 make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
 make intelligence-lint intelligence-test intelligence-test-integration  # AI worker (Docker; pgvector)
 make ai-eval                 # Phase 9 evaluation against the local models (needs Ollama)
+make guide-eval              # P1-4: scores of the website guide from recorded replies (no model needed; also in CI)
+make guide-eval-record       # asks the local model again, after a changed prompt (needs Ollama)
 ```
 
 With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test`.

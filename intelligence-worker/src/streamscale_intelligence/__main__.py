@@ -14,7 +14,7 @@ from . import WORKER_VERSION, contract, metrics, tracing
 from .config import Config
 from .db import DB, Terminal
 from .errors import AIError, InfraError
-from .features.embeddings import EMBED_VERSION
+from .features.embeddings import EMBED_VERSION, MIN_SCORES
 from .health import serve
 from .kafka_io import OutboundProducer, make_consumer, tp
 from .log import setup
@@ -117,7 +117,9 @@ def main() -> None:
         # limiter with runs so searches cannot starve the model server.
         limiter.acquire()
         vec = kit.embeddings.embed_query(text)
-        return {"model": kit.embed_model, "version": EMBED_VERSION, "dim": len(vec), "vector": vec}
+        # Ollama names the same model with and without its default tag.
+        cut = MIN_SCORES.get(kit.embed_model.removesuffix(":latest"))
+        return {"model": kit.embed_model, "version": EMBED_VERSION, "dim": len(vec), "vector": vec, "min_score": cut}
 
     serve(cfg.health_addr, ready, embed_query)
 

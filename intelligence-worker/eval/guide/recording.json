@@ -1,0 +1,3612 @@
+{
+ "recorded_at": "2026-12-30T23:57:26Z",
+ "model": "llama3.2:3b",
+ "guide_version": "guide/v2",
+ "max_output_tokens": 1024,
+ "replies": {
+  "alpineski.test/plan": [
+   {
+    "asked": "549e01bd1acf6554",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"http_not_redirected\",\n      \"why\": \"Visitors may be concerned that their personal and payment information is not secure when they enter sensitive data on the website. This can lead to a loss of trust in the business.\"\n    }\n  ]\n}",
+    "input_tokens": 360,
+    "output_tokens": 63,
+    "truncated": false,
+    "seconds": 1.54
+   }
+  ],
+  "alpineski.test/answer/1": [
+   {
+    "asked": "66db49724660aa09",
+    "text": "{\n  \"about\": \"http_not_redirected\"\n}",
+    "input_tokens": 833,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.14
+   },
+   {
+    "asked": "12a039143c9c7f6d",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "alpineski.test/answer/2": [
+   {
+    "asked": "db26b090a3c2e5a0",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 829,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.22
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "alpineski.test/answer/3": [
+   {
+    "asked": "8dec3eb0f6154400",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 832,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.28
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "alpineski.test/answer/4": [
+   {
+    "asked": "0fdc09b6b244634b",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 831,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.14
+   },
+   {
+    "asked": "81456f7ddbca39e0",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "alpineski.test/answer/5": [
+   {
+    "asked": "f76d3c02a0b7294f",
+    "text": "{\n  \"about\": \"http_not_redirected\"\n}",
+    "input_tokens": 833,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.2
+   },
+   {
+    "asked": "a94340b28b393d92",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "bluecycles.test/plan": [
+   {
+    "asked": "0cc85803fd998f2b",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"description_duplicate\",\n      \"why\": \"Visitors may get confused about the types of services offered by Blue Cycles, such as repairs and e-bikes, because the same description is used for multiple pages. This can make it harder for them to find the information they need.\"\n    },\n    {\n      \"finding\": \"title_duplicate\",\n      \"why\": \"Customers may have difficulty finding specific services, like repairs or e-bikes, because the same title is used for multiple pages. This can lead to frustration and make it harder for them to find what they're looking for.\"\n    }\n  ]\n}",
+    "input_tokens": 428,
+    "output_tokens": 136,
+    "truncated": false,
+    "seconds": 3.37
+   }
+  ],
+  "bluecycles.test/suggestions": [
+   {
+    "asked": "29b17beca2b2e9d2",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/\",\n      \"title\": \"Blue Cycles Overview\",\n      \"description\": \"Learn about our bicycle shop and workshop, where we offer a range of bikes and repair services.\"\n    },\n    {\n      \"page\": \"/repairs\",\n      \"title\": \"Blue Cycles Repairs\",\n      \"description\": \"Get your bike fixed quickly and efficiently with our same-day repair services.\"\n    },\n    {\n      \"page\": \"/ebikes\",\n      \"title\": \"Blue Cycles Electric Bikes\",\n      \"description\": \"Try an electric bike for a weekend and discover the convenience and fun of cycling with assistance.\"\n    }\n  ]\n}",
+    "input_tokens": 651,
+    "output_tokens": 143,
+    "truncated": false,
+    "seconds": 3.26
+   }
+  ],
+  "bluecycles.test/answer/1": [
+   {
+    "asked": "7e108ef9e64f87db",
+    "text": "{\n  \"about\": \"title_duplicate\"\n}",
+    "input_tokens": 899,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.2
+   },
+   {
+    "asked": "8ce204242d82f8d4",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "bluecycles.test/answer/2": [
+   {
+    "asked": "1834b975866d59d9",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 902,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.2
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "bluecycles.test/answer/3": [
+   {
+    "asked": "39272d71f56cdab5",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 900,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.1
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.23
+   }
+  ],
+  "bluecycles.test/answer/4": [
+   {
+    "asked": "bbb097cad2c3b229",
+    "text": "{\n  \"about\": \"title_duplicate\"\n}",
+    "input_tokens": 901,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.1
+   },
+   {
+    "asked": "63f1c8895431be2e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "bluecycles.test/answer/5": [
+   {
+    "asked": "39c7cc642a6b76d4",
+    "text": "{\n  \"about\": \"title_duplicate\"\n}",
+    "input_tokens": 898,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.1
+   },
+   {
+    "asked": "b480720e2abb3110",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.23
+   }
+  ],
+  "castlecafe.test/plan": [
+   {
+    "asked": "ff16ff4233c53b5a",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may encounter an error when trying to access certain pages, which can be frustrating and prevent them from enjoying their experience at the cafe.\"\n    },\n    {\n      \"finding\": \"sitemap_missing\",\n      \"why\": \"Without a sitemap, customers may have difficulty navigating the website, which can make it harder for them to find what they're looking for and plan their visit to the cafe.\"\n    },\n    {\n      \"finding\": \"text_thin\",\n      \"why\": \"Pages with too little text may not provide enough information for customers to make informed decisions about what to order or what to expect from their visit to the cafe.\"\n    }\n  ]\n}",
+    "input_tokens": 457,
+    "output_tokens": 156,
+    "truncated": false,
+    "seconds": 3.57
+   }
+  ],
+  "castlecafe.test/answer/1": [
+   {
+    "asked": "f50281f5409a2aec",
+    "text": "{\n  \"about\": \"text_thin\"\n}",
+    "input_tokens": 918,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.17
+   },
+   {
+    "asked": "2149f96c9dabbf92",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "castlecafe.test/answer/2": [
+   {
+    "asked": "87c3aeeb3a0e24e1",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 916,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.29
+   },
+   {
+    "asked": "fde972011a03fe7f",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.24
+   }
+  ],
+  "castlecafe.test/answer/3": [
+   {
+    "asked": "73d87b90e9a2104e",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 920,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.48
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.24
+   }
+  ],
+  "castlecafe.test/answer/4": [
+   {
+    "asked": "2f073a797968db26",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 921,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.31
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "castlecafe.test/answer/5": [
+   {
+    "asked": "faaabec7ca01a7b1",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 919,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.29
+   },
+   {
+    "asked": "2a1af32fa22d5e13",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.21
+   }
+  ],
+  "castlecafe.test/answer/6": [
+   {
+    "asked": "555dc7ad47ab6945",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 920,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.4
+   },
+   {
+    "asked": "9e4cc64cd4c07e0e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "cedarvet.test/plan": [
+   {
+    "asked": "013ae559c32ef03b",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"certificate_expiring\",\n      \"why\": \"Visitors may be concerned about the security of their pet's medical information. This could lead to a loss of trust in the veterinary practice.\"\n    }\n  ]\n}",
+    "input_tokens": 362,
+    "output_tokens": 58,
+    "truncated": false,
+    "seconds": 1.53
+   }
+  ],
+  "cedarvet.test/answer/1": [
+   {
+    "asked": "3b7986f81341e9d6",
+    "text": "{\n  \"about\": \"certificate_expiring\"\n}",
+    "input_tokens": 835,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.15
+   },
+   {
+    "asked": "4fb796b39f42223e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "cedarvet.test/answer/2": [
+   {
+    "asked": "3390a001b5d81503",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 833,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.2
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.23
+   }
+  ],
+  "cedarvet.test/answer/3": [
+   {
+    "asked": "5d73ace9d8a3425b",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 835,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.28
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "cedarvet.test/answer/4": [
+   {
+    "asked": "441dcbb5e1b61460",
+    "text": "{\n  \"about\": \"certificate_expiring\"\n}",
+    "input_tokens": 838,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.26
+   },
+   {
+    "asked": "52bd430482e56e7d",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "cedarvet.test/answer/5": [
+   {
+    "asked": "1492b2f1bee4db87",
+    "text": "{\n  \"about\": \"certificate_expiring\"\n}",
+    "input_tokens": 831,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.19
+   },
+   {
+    "asked": "90ba551f49b4f5d5",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.22
+   }
+  ],
+  "clearoptics.test/plan": [
+   {
+    "asked": "7af069faa5107f43",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"description_missing\",\n      \"why\": \"Visitors may not understand the content of the page, which could lead to confusion or mistrust. This is particularly important for an optician, where clear communication is crucial for making informed decisions about eye care.\"\n    },\n    {\n      \"finding\": \"image_alt_missing\",\n      \"why\": \"Images without alt text may not be accessible to screen readers or other assistive technologies, which could prevent visually impaired customers from fully experiencing the website.\"\n    },\n    {\n      \"finding\": \"share_image_missing\",\n      \"why\": \"Customers may not be able to share images of the products they are interested in, which could limit their ability to recommend the optician to others or share their experience with friends.\"\n    }\n  ]\n}",
+    "input_tokens": 449,
+    "output_tokens": 169,
+    "truncated": false,
+    "seconds": 4.37
+   }
+  ],
+  "clearoptics.test/suggestions": [
+   {
+    "asked": "8d107c0d20df2176",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/eye-test\",\n      \"title\": \"Get Your Eye Test Done\",\n      \"description\": \"Find out if you need glasses with our quick and accurate eye test. Our optician provides expert advice and treatment.\"\n    }\n  ]\n}",
+    "input_tokens": 388,
+    "output_tokens": 61,
+    "truncated": false,
+    "seconds": 1.67
+   }
+  ],
+  "clearoptics.test/answer/1": [
+   {
+    "asked": "cd365928541fc2f9",
+    "text": "{\n  \"about\": \"image_alt_missing\"\n}",
+    "input_tokens": 912,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.38
+   },
+   {
+    "asked": "8e38010e86059c1c",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "clearoptics.test/answer/2": [
+   {
+    "asked": "6d6ac0f123b00723",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 916,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.63
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "clearoptics.test/answer/3": [
+   {
+    "asked": "9bfe537d44601d59",
+    "text": "{\n  \"about\": \"external_links\"\n}",
+    "input_tokens": 915,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.52
+   },
+   {
+    "asked": "9d370eb514df402d",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "clearoptics.test/answer/4": [
+   {
+    "asked": "eaed062aab9a8270",
+    "text": "{\n  \"about\": \"customers_about\"\n}",
+    "input_tokens": 915,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.44
+   },
+   {
+    "asked": "34ccd8706fe693dd",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "clearoptics.test/answer/5": [
+   {
+    "asked": "94f44e16e007a8a1",
+    "text": "{\n  \"about\": \"share_image_missing\"\n}",
+    "input_tokens": 914,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.52
+   },
+   {
+    "asked": "7ef8e793ecd8d8ba",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "codecraft.test/plan": [
+   {
+    "asked": "71233009ba0140ff",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"insecure_content\",\n      \"why\": \"Visitors may be exposed to sensitive information, such as login credentials or personal data, when they visit pages that load unencrypted content. This can compromise their security and trust in the website.\"\n    },\n    {\n      \"finding\": \"image_alt_missing\",\n      \"why\": \"Images without alt text can make it difficult for screen readers and other assistive technologies to understand the content of the images, which can lead to a poor user experience for customers who rely on these tools.\"\n    },\n    {\n      \"finding\": \"csp_missing\",\n      \"why\": \"Without a Content-Security-Policy, customers may be vulnerable to cross-site scripting attacks, which can compromise their personal data and security. This can erode trust in the website and the business.\"\n    }\n  ]\n}",
+    "input_tokens": 470,
+    "output_tokens": 183,
+    "truncated": false,
+    "seconds": 5.49
+   }
+  ],
+  "codecraft.test/answer/1": [
+   {
+    "asked": "aa71f5457c424bb9",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 943,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.74
+   },
+   {
+    "asked": "9f3cb550619e3f14",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.24
+   }
+  ],
+  "codecraft.test/answer/2": [
+   {
+    "asked": "3a8d903ef0caf550",
+    "text": "{\n  \"about\": \"insecure_content\"\n}",
+    "input_tokens": 942,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.53
+   },
+   {
+    "asked": "2eb2d35d872eb15d",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "codecraft.test/answer/3": [
+   {
+    "asked": "03bebcb3901d2d58",
+    "text": "{\n  \"about\": \"customers_contact\"\n}",
+    "input_tokens": 941,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.65
+   },
+   {
+    "asked": "d1893a16cf6690ab",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "codecraft.test/answer/4": [
+   {
+    "asked": "cf0ff9f1725a8c8d",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 941,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.28
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "codecraft.test/answer/5": [
+   {
+    "asked": "6a1ccf87971dd438",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 938,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.59
+   },
+   {
+    "asked": "161212d083086b7e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "codecraft.test/answer/6": [
+   {
+    "asked": "62826c6d3886ca3f",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 940,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.69
+   },
+   {
+    "asked": "7e78fc29dfecd415",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "elmschool.test/plan": [
+   {
+    "asked": "f53b412b548fdadb",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"heading_missing\",\n      \"why\": \"Visitors may have difficulty finding the main content of the page, which could lead to frustration and a poor user experience. This is particularly important for a music school, where clear navigation is crucial for parents and students to find information about lessons and activities.\"\n    },\n    {\n      \"finding\": \"language_missing\",\n      \"why\": \"Without language declaration, search engines may not be able to understand the content of the page, which could affect the school's visibility in search results. This is particularly important for a music school, where accurate search results can help parents find the right lessons and activities for their children.\"\n    }\n  ]\n}",
+    "input_tokens": 432,
+    "output_tokens": 149,
+    "truncated": false,
+    "seconds": 5.03
+   }
+  ],
+  "elmschool.test/answer/1": [
+   {
+    "asked": "e0f61c2afb3b8f27",
+    "text": "{\n  \"about\": \"heading_missing\"\n}",
+    "input_tokens": 905,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.6
+   },
+   {
+    "asked": "b1be3b3c93432d81",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.4
+   }
+  ],
+  "elmschool.test/answer/2": [
+   {
+    "asked": "9fb8051f40a28e41",
+    "text": "{\n  \"about\": \"language_missing\"\n}",
+    "input_tokens": 905,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.61
+   },
+   {
+    "asked": "5c972da162fe0e48",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "elmschool.test/answer/3": [
+   {
+    "asked": "bf4a59734a42d11e",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 907,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.41
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "elmschool.test/answer/4": [
+   {
+    "asked": "aa8f8f16d24c3693",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 905,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.73
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.47
+   }
+  ],
+  "elmschool.test/answer/5": [
+   {
+    "asked": "3c2dfc5c19a883c8",
+    "text": "{\n  \"about\": \"language_missing\"\n}",
+    "input_tokens": 905,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.87
+   },
+   {
+    "asked": "f12f8af89dc335f0",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "elmschool.test/answer/6": [
+   {
+    "asked": "3fd902c483ce07cf",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 906,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.49
+   },
+   {
+    "asked": "7022267c931ebafe",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "fernflorist.test/plan": [
+   {
+    "asked": "3d19fd66464e8cd0",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal and payment information when making online transactions with a florist, especially for wedding flowers. Ensuring the website is encrypted with HTTPS is crucial for building trust with customers.\"\n    },\n    {\n      \"finding\": \"files_missing\",\n      \"why\": \"Customers may not be able to view or download important files, such as wedding flower designs or order confirmations, which could lead to misunderstandings or missed opportunities. Having all necessary files available on the website is essential for a smooth customer experience.\"\n    },\n    {\n      \"finding\": \"sitemap_missing\",\n      \"why\": \"A sitemap helps customers and search engines understand the website's structure, which can impact search engine rankings and visibility. Without a sitemap, customers may struggle to find specific pages or sections, such as wedding flower inspiration or ordering information.\"\n    }\n  ]\n}",
+    "input_tokens": 460,
+    "output_tokens": 200,
+    "truncated": false,
+    "seconds": 6.72
+   }
+  ],
+  "fernflorist.test/answer/1": [
+   {
+    "asked": "680d65435e443294",
+    "text": "{\n  \"about\": \"files_missing\"\n}",
+    "input_tokens": 979,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.88
+   },
+   {
+    "asked": "1ec482f3631f077c",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "fernflorist.test/answer/2": [
+   {
+    "asked": "d54cb135db540263",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 981,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.7
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "fernflorist.test/answer/3": [
+   {
+    "asked": "b3a1bfc5bcc1a40c",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 978,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.85
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "fernflorist.test/answer/4": [
+   {
+    "asked": "527b2c9ff92832f8",
+    "text": "{\n  \"about\": \"files_missing\"\n}",
+    "input_tokens": 981,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.39
+   },
+   {
+    "asked": "47991b58ecfdd63c",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 95,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "fernflorist.test/answer/5": [
+   {
+    "asked": "a47d893748b26976",
+    "text": "{\n  \"about\": \"files_missing\"\n}",
+    "input_tokens": 979,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.89
+   },
+   {
+    "asked": "fb214dfedc3d44a3",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "glowspa.test/answer/1": [
+   {
+    "asked": "894e11da1e0b24b3",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 788,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.68
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.44
+   }
+  ],
+  "glowspa.test/answer/2": [
+   {
+    "asked": "1fafc8465e58b319",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 786,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.81
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "glowspa.test/answer/3": [
+   {
+    "asked": "13fbfe4ffadc1e9e",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 787,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.37
+   },
+   {
+    "asked": "81456f7ddbca39e0",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "glowspa.test/answer/4": [
+   {
+    "asked": "a139dd1d3d41af42",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 789,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.46
+   },
+   {
+    "asked": "b5b207f7577547d1",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.38
+   }
+  ],
+  "greenleaf.test/plan": [
+   {
+    "asked": "3f0d657be70460ad",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal data when using a website that is not encrypted. This can lead to a loss of trust in the website.\"\n    },\n    {\n      \"finding\": \"desktop_slow\",\n      \"why\": \"Visitors may experience frustration when waiting for the main content to load, which can lead to a negative impression of the website.\"\n    },\n    {\n      \"finding\": \"phone_slow\",\n      \"why\": \"Visitors using mobile devices may experience even more frustration when waiting for the main content to load, which can lead to a negative impression of the website.\"\n    }\n  ]\n}",
+    "input_tokens": 451,
+    "output_tokens": 151,
+    "truncated": false,
+    "seconds": 5.33
+   }
+  ],
+  "greenleaf.test/answer/1": [
+   {
+    "asked": "20a5ef9baa6ac9c0",
+    "text": "{\n  \"about\": \"speed\"\n}",
+    "input_tokens": 988,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 2.1
+   },
+   {
+    "asked": "36d14f368966973a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 99,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "greenleaf.test/answer/2": [
+   {
+    "asked": "538e1f250e48973e",
+    "text": "{\n  \"about\": \"no_https\"\n}",
+    "input_tokens": 983,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.75
+   },
+   {
+    "asked": "74b2e093a52fa518",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "greenleaf.test/answer/3": [
+   {
+    "asked": "20e8951791c8b779",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 985,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.83
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.52
+   }
+  ],
+  "greenleaf.test/answer/4": [
+   {
+    "asked": "8ff9fc223ecfc2f4",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 988,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.99
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.55
+   }
+  ],
+  "greenleaf.test/answer/5": [
+   {
+    "asked": "42fd9b0e2ca74912",
+    "text": "{\n  \"about\": \"desktop_slow\"\n}",
+    "input_tokens": 987,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.42
+   },
+   {
+    "asked": "292f8a02ebcd54dc",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 95,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.46
+   }
+  ],
+  "greenleaf.test/answer/6": [
+   {
+    "asked": "7404520151092495",
+    "text": "{\n  \"about\": \"desktop_slow\"\n}",
+    "input_tokens": 984,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.23
+   },
+   {
+    "asked": "7f12022760dfc153",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "happypaws.test/plan": [
+   {
+    "asked": "849085c1b2e2085f",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may see an error message when trying to access certain pages, which can be frustrating and make them lose interest in the website. This can also lead to a negative impression of the website's reliability and trustworthiness.\"\n    },\n    {\n      \"finding\": \"heading_missing\",\n      \"why\": \"Without a main heading, the website's structure and content may be unclear, making it harder for visitors to find what they're looking for. This can lead to a poor user experience and make it harder for customers to find the information they need.\"\n    },\n    {\n      \"finding\": \"text_thin\",\n      \"why\": \"Pages with too little text may not provide enough information to help customers make informed decisions, such as choosing a breed or learning about a specific service. This can lead to a lack of trust in the website's content and expertise.\"\n    }\n  ]\n}",
+    "input_tokens": 460,
+    "output_tokens": 201,
+    "truncated": false,
+    "seconds": 7.08
+   }
+  ],
+  "happypaws.test/answer/1": [
+   {
+    "asked": "f533921ed5fc9806",
+    "text": "{\n  \"about\": \"heading_missing\"\n}",
+    "input_tokens": 933,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.67
+   },
+   {
+    "asked": "b1be3b3c93432d81",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "happypaws.test/answer/2": [
+   {
+    "asked": "e68e29fb7eaa675b",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 935,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.74
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "happypaws.test/answer/3": [
+   {
+    "asked": "05bf69bf684fcc40",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 933,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.73
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "happypaws.test/answer/4": [
+   {
+    "asked": "8199abf1d579aa30",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 934,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.74
+   },
+   {
+    "asked": "2a1af32fa22d5e13",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "happypaws.test/answer/5": [
+   {
+    "asked": "c2aa9aa22a0d18fd",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 935,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.79
+   },
+   {
+    "asked": "9e4cc64cd4c07e0e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.34
+   }
+  ],
+  "hillview.test/plan": [
+   {
+    "asked": "3c7d22362a00d634",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may see an error message when trying to access certain pages, which can be frustrating and make them lose interest in the guesthouse. This can also lead to a negative impression of the business.\"\n    },\n    {\n      \"finding\": \"image_alt_missing\",\n      \"why\": \"Images without alt text may not display correctly in search engine results or on mobile devices, which can affect the guesthouse's visibility and credibility.\"\n    }\n  ]\n}",
+    "input_tokens": 422,
+    "output_tokens": 113,
+    "truncated": false,
+    "seconds": 4.67
+   }
+  ],
+  "hillview.test/answer/1": [
+   {
+    "asked": "03018190766bf92c",
+    "text": "{\n  \"about\": \"image_alt_missing\"\n}",
+    "input_tokens": 903,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.54
+   },
+   {
+    "asked": "c040e5f36f2bf214",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "hillview.test/answer/2": [
+   {
+    "asked": "04eaad4952c748c8",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 904,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.9
+   },
+   {
+    "asked": "6e0aa159d814c2d7",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "hillview.test/answer/3": [
+   {
+    "asked": "5194062780474b4a",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 903,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.65
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "hillview.test/answer/4": [
+   {
+    "asked": "45e2aacf6edd03c8",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 904,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.58
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "hillview.test/answer/5": [
+   {
+    "asked": "c7e65b58babd74bb",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 906,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.97
+   },
+   {
+    "asked": "059b3431d739b82f",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "hillview.test/answer/6": [
+   {
+    "asked": "fa5bb9947528f17f",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 899,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.52
+   },
+   {
+    "asked": "5ab93b0ce81851a6",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "honeybee.test/plan": [
+   {
+    "asked": "8497f549c245bd1c",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may see an error message when trying to access certain pages, which can be frustrating and make them lose interest in the website. This can also lead to a negative impression of the business.\"\n    },\n    {\n      \"finding\": \"language_missing\",\n      \"why\": \"Visitors may not be able to understand the content of certain pages, which can make it harder for them to find what they're looking for. This can be particularly important for customers who are looking for information about the honey or beekeeping services.\"\n    },\n    {\n      \"finding\": \"title_long\",\n      \"why\": \"Long titles can make the website's navigation and search results harder to read, which can make it harder for customers to find what they're looking for. This can also make the website look less organized and less professional.\"\n    }\n  ]\n}",
+    "input_tokens": 460,
+    "output_tokens": 192,
+    "truncated": false,
+    "seconds": 7.01
+   }
+  ],
+  "honeybee.test/suggestions": [
+   {
+    "asked": "8791d8adfd91bd85",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/order\",\n      \"title\": \"Buy Honey Online\",\n      \"description\": \"Order jars of 500g honey by post from our beekeeper business\"\n    }\n  ]\n}",
+    "input_tokens": 407,
+    "output_tokens": 50,
+    "truncated": false,
+    "seconds": 1.94
+   },
+   {
+    "asked": "a563db787573e11b",
+    "text": "{\n \"pages\": [\n  {\n   \"page\": \"/order\",\n   \"title\": \"Buy Honey Online\",\n   \"description\": \"Order honey by post, get it delivered to your doorstep. Our beekeeper sells high-quality honey in jars of 500g. We've looked after our customers for years, answering every question ourselves. We're honest about what's possible and what's not.\"\n  }\n ]\n}",
+    "input_tokens": 444,
+    "output_tokens": 85,
+    "truncated": false,
+    "seconds": 2.84
+   }
+  ],
+  "honeybee.test/answer/1": [
+   {
+    "asked": "c144ae748a68a629",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 925,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.6
+   },
+   {
+    "asked": "fde972011a03fe7f",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "honeybee.test/answer/2": [
+   {
+    "asked": "d1a74146d17060e2",
+    "text": "{\n  \"about\": \"title_long\"\n}",
+    "input_tokens": 928,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.72
+   },
+   {
+    "asked": "1acf2debf22b80cc",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "honeybee.test/answer/3": [
+   {
+    "asked": "8ed683e80801b337",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 927,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.01
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "honeybee.test/answer/4": [
+   {
+    "asked": "0d38c72a4260787e",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 929,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.79
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.35
+   }
+  ],
+  "honeybee.test/answer/5": [
+   {
+    "asked": "0c5d66831b6c7af4",
+    "text": "{\n  \"about\": \"title_long\"\n}",
+    "input_tokens": 929,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.86
+   },
+   {
+    "asked": "edeae607b78bac7c",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.41
+   }
+  ],
+  "honeybee.test/answer/6": [
+   {
+    "asked": "3f4c2025e5da9c4d",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 928,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.23
+   },
+   {
+    "asked": "e22fd876d59c581f",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "ironfit.test/plan": [
+   {
+    "asked": "289064d0a4f000f1",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal data when using a website, especially for a business like a gym where sensitive information may be shared. This lack of encryption may deter customers from using the website.\"\n    },\n    {\n      \"finding\": \"title_missing\",\n      \"why\": \"A missing title may make it difficult for search engines to understand the content of the website, which could negatively impact the gym's visibility in search results. This could make it harder for customers to find the gym.\"\n    },\n    {\n      \"finding\": \"desktop_slow\",\n      \"why\": \"Visitors may experience frustration when waiting for the main content to load on a computer, which could lead to a poor user experience and a higher likelihood of leaving the website. This could cost the gym business.\"\n    },\n    {\n      \"finding\": \"phone_slow\",\n      \"why\": \"Similar to the desktop issue, visitors may experience frustration when waiting for the main content to load on a phone, which could lead to a poor user experience and a higher likelihood of leaving the website. This could cost the gym business.\"\n    }\n  ]\n}",
+    "input_tokens": 503,
+    "output_tokens": 250,
+    "truncated": false,
+    "seconds": 8.26
+   }
+  ],
+  "ironfit.test/suggestions": [
+   {
+    "asked": "1ace4176c8cb96f4",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/\",\n      \"title\": \"Small Business Gym\",\n      \"description\": \"A small business gym with flexible pricing and no long contracts. It's a great option for those who want to try out a gym without making a long-term commitment.\"\n    }\n  ]\n}",
+    "input_tokens": 395,
+    "output_tokens": 67,
+    "truncated": false,
+    "seconds": 2.16
+   }
+  ],
+  "ironfit.test/answer/1": [
+   {
+    "asked": "6e85d790e3f2be37",
+    "text": "{\n  \"about\": \"title_missing\"\n}",
+    "input_tokens": 1017,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.93
+   },
+   {
+    "asked": "61df5da37f1a8acc",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 87,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "ironfit.test/answer/2": [
+   {
+    "asked": "7972e5322103d39b",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 1022,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.19
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "ironfit.test/answer/3": [
+   {
+    "asked": "f7cd57dd512d97a9",
+    "text": "{\n  \"about\": \"speed\"\n}",
+    "input_tokens": 1027,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 1.95
+   },
+   {
+    "asked": "45be098de68dda9b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 105,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "ironfit.test/answer/4": [
+   {
+    "asked": "f69a7d5ff5dd0414",
+    "text": "{\n  \"about\": \"desktop_slow\"\n}",
+    "input_tokens": 1018,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.03
+   },
+   {
+    "asked": "1aa8485861afc8ad",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.51
+   }
+  ],
+  "ironfit.test/answer/5": [
+   {
+    "asked": "4cf61ee345d5e895",
+    "text": "{\n  \"about\": \"desktop_slow\"\n}",
+    "input_tokens": 1020,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.38
+   },
+   {
+    "asked": "894ca31381e462b7",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "lakeboats.test/plan": [
+   {
+    "asked": "687ddf9db8d4cf22",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"redirect_loop\",\n      \"why\": \"Visitors may get stuck in an infinite loop of redirects, unable to access the main page of the website. This can be frustrating and time-consuming for customers trying to rent a boat.\"\n    },\n    {\n      \"finding\": \"redirect_chain\",\n      \"why\": \"Customers may experience a series of redirects that make it difficult to find the information they need, such as booking a boat or learning about rental options. This can lead to a poor user experience and potentially lost business.\"\n    }\n  ]\n}",
+    "input_tokens": 410,
+    "output_tokens": 123,
+    "truncated": false,
+    "seconds": 4.85
+   }
+  ],
+  "lakeboats.test/answer/1": [
+   {
+    "asked": "8990f6b66baa75b1",
+    "text": "{\n  \"about\": \"redirect_chain\"\n}",
+    "input_tokens": 881,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.45
+   },
+   {
+    "asked": "9d4bf0500a0a3ccb",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "lakeboats.test/answer/2": [
+   {
+    "asked": "24ed4d0dc533ecb1",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 878,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.55
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "lakeboats.test/answer/3": [
+   {
+    "asked": "c02339b3cdf0dee8",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 878,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.19
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "lakeboats.test/answer/4": [
+   {
+    "asked": "fa0d45b00dba5915",
+    "text": "{\n  \"about\": \"redirect_chain\"\n}",
+    "input_tokens": 876,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.57
+   },
+   {
+    "asked": "0afa40b00822d8a6",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "lakeboats.test/answer/5": [
+   {
+    "asked": "73b854186a0412a9",
+    "text": "{\n  \"about\": \"redirect_chain\"\n}",
+    "input_tokens": 877,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.6
+   },
+   {
+    "asked": "bef53fd666c34675",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.35
+   }
+  ],
+  "maplelaw.test/plan": [
+   {
+    "asked": "590d966b91342472",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"noindex\",\n      \"why\": \"Visitors searching for specific terms like 'wills' or 'custody' may not find the law firm's website in search engine results, potentially missing out on opportunities to learn about the firm's services.\"\n    },\n    {\n      \"finding\": \"csp_missing\",\n      \"why\": \"The law firm's website may be vulnerable to security threats, as the Content-Security-Policy is missing, which could compromise sensitive information and put visitors' personal data at risk.\"\n    },\n    {\n      \"finding\": \"referrer_policy_missing\",\n      \"why\": \"The law firm's website may not be able to track referrals from other websites, making it difficult to understand how visitors are finding the site, which could impact the firm's ability to attract new clients.\"\n    }\n  ]\n}",
+    "input_tokens": 490,
+    "output_tokens": 181,
+    "truncated": false,
+    "seconds": 7.05
+   }
+  ],
+  "maplelaw.test/answer/1": [
+   {
+    "asked": "a94c3ee67a4bbd38",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 973,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.75
+   },
+   {
+    "asked": "9f3cb550619e3f14",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "maplelaw.test/answer/2": [
+   {
+    "asked": "34fe79eae8cf0de1",
+    "text": "{\n  \"about\": \"noindex\"\n}",
+    "input_tokens": 973,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.8
+   },
+   {
+    "asked": "8f9c30f343e91c2c",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 99,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "maplelaw.test/answer/3": [
+   {
+    "asked": "57eb79821b381c2f",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 971,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 2.23
+   },
+   {
+    "asked": "9719409ba74e05d6",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 95,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.51
+   }
+  ],
+  "maplelaw.test/answer/4": [
+   {
+    "asked": "7b39437c42d7e648",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 969,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.05
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "maplelaw.test/answer/5": [
+   {
+    "asked": "e59708881faa468d",
+    "text": "{\n  \"about\": \"noindex\"\n}",
+    "input_tokens": 971,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.0
+   },
+   {
+    "asked": "726028aae0e3f225",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "maplelaw.test/answer/6": [
+   {
+    "asked": "7f292bc8a28d9642",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 969,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 2.48
+   },
+   {
+    "asked": "e2a837279c26fd9b",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.24
+   }
+  ],
+  "metrotaxi.test/plan": [
+   {
+    "asked": "6efd3ede6f25f5e7",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal data when using the taxi company's website. This lack of encryption may make them hesitant to use the service.\"\n    },\n    {\n      \"finding\": \"phone_overflow\",\n      \"why\": \"Visitors may experience difficulty reading the website on their mobile devices, which could lead to frustration and a negative experience when trying to book a taxi.\"\n    },\n    {\n      \"finding\": \"privacy_missing\",\n      \"why\": \"Customers may feel that the taxi company is not transparent about its data collection and usage practices, which could erode trust in the service.\"\n    }\n  ]\n}",
+    "input_tokens": 453,
+    "output_tokens": 152,
+    "truncated": false,
+    "seconds": 5.31
+   }
+  ],
+  "metrotaxi.test/answer/1": [
+   {
+    "asked": "ed1199fab2e95872",
+    "text": "{\n  \"about\": \"phone_overflow\"\n}",
+    "input_tokens": 974,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.73
+   },
+   {
+    "asked": "774f147fa4987b87",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "metrotaxi.test/answer/2": [
+   {
+    "asked": "3037f42b9a52f26b",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 973,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.9
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "metrotaxi.test/answer/3": [
+   {
+    "asked": "b4625776f077400d",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 970,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.7
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.38
+   }
+  ],
+  "metrotaxi.test/answer/4": [
+   {
+    "asked": "44db0fc4fee01b0c",
+    "text": "{\n  \"about\": \"no_https\"\n}",
+    "input_tokens": 972,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.92
+   },
+   {
+    "asked": "87f439206554d8e0",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.37
+   }
+  ],
+  "metrotaxi.test/answer/5": [
+   {
+    "asked": "90bf9953d692bc06",
+    "text": "{\n  \"about\": \"no_https\"\n}",
+    "input_tokens": 974,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.53
+   },
+   {
+    "asked": "bb1953f2d179c1a3",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.42
+   }
+  ],
+  "northwindow.test/plan": [
+   {
+    "asked": "b303fcf1837a1286",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"insecure_content\",\n      \"why\": \"Visitors may see sensitive information about offices, such as employee names or company details, when they visit the offices page. This could be a security risk for the business.\"\n    }\n  ]\n}",
+    "input_tokens": 371,
+    "output_tokens": 64,
+    "truncated": false,
+    "seconds": 2.29
+   }
+  ],
+  "northwindow.test/answer/1": [
+   {
+    "asked": "abed081e6540bec0",
+    "text": "{\n  \"about\": \"insecure_content\"\n}",
+    "input_tokens": 849,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.8
+   },
+   {
+    "asked": "2eb2d35d872eb15d",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "northwindow.test/answer/2": [
+   {
+    "asked": "2f7046f63e34ff5b",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 848,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.18
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "northwindow.test/answer/3": [
+   {
+    "asked": "8a4559ac608201d3",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 846,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.71
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "northwindow.test/answer/4": [
+   {
+    "asked": "43ee318106ba0863",
+    "text": "{\n  \"about\": \"insecure_content\"\n}",
+    "input_tokens": 847,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.61
+   },
+   {
+    "asked": "2b0fbf91c8730400",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 95,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.65
+   }
+  ],
+  "northwindow.test/answer/5": [
+   {
+    "asked": "309e3c4874cd0efc",
+    "text": "{\n  \"about\": \"insecure_content\"\n}",
+    "input_tokens": 844,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.99
+   },
+   {
+    "asked": "3b37d765ce36284f",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "oakdental.test/plan": [
+   {
+    "asked": "d329586b181b8e81",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"hsts_missing\",\n      \"why\": \"Visitors may be redirected to a different website or experience errors due to an insecure connection. This can be particularly concerning for customers who are sharing sensitive information, such as payment details or personal health information.\"\n    },\n    {\n      \"finding\": \"nosniff_missing\",\n      \"why\": \"Visitors may be able to access or modify website content that they shouldn't be able to, potentially compromising the security of the website and its customers.\"\n    },\n    {\n      \"finding\": \"privacy_missing\",\n      \"why\": \"Customers may not be aware of how their personal data is being used or protected, which can erode trust in the business and its services.\"\n    }\n  ]\n}",
+    "input_tokens": 479,
+    "output_tokens": 164,
+    "truncated": false,
+    "seconds": 5.87
+   }
+  ],
+  "oakdental.test/answer/1": [
+   {
+    "asked": "d0e28a06655bb35e",
+    "text": "{\n  \"about\": \"hsts_missing\"\n}",
+    "input_tokens": 946,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.89
+   },
+   {
+    "asked": "c17c47ebebd673f8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "oakdental.test/answer/2": [
+   {
+    "asked": "338f40d96f081269",
+    "text": "{\n  \"about\": \"privacy_missing\"\n}",
+    "input_tokens": 949,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.83
+   },
+   {
+    "asked": "2f8b91d767376af8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.77
+   }
+  ],
+  "oakdental.test/answer/3": [
+   {
+    "asked": "7778201d8fd494dc",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 947,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.06
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "oakdental.test/answer/4": [
+   {
+    "asked": "40e59b462bc42abb",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 950,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.84
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.39
+   }
+  ],
+  "oakdental.test/answer/5": [
+   {
+    "asked": "a9cfeeef36a15199",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 949,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.7
+   },
+   {
+    "asked": "2a1af32fa22d5e13",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "oakdental.test/answer/6": [
+   {
+    "asked": "6f56a540d8d1fd0a",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 950,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.82
+   },
+   {
+    "asked": "c6f1dd56a1daa0a2",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "pinefurniture.test/plan": [
+   {
+    "asked": "f9ca1750da745ab3",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"description_missing\",\n      \"why\": \"Visitors may have difficulty understanding the product or service offered by Pine Furniture, as they are unable to see a clear description of what is being sold. This lack of information can lead to confusion and mistrust.\"\n    },\n    {\n      \"finding\": \"image_alt_missing\",\n      \"why\": \"Customers may have trouble visualizing the products offered by Pine Furniture, as the images on the website do not have alt text. This can make it harder for them to imagine and understand the products, potentially leading to missed sales opportunities.\"\n    }\n  ]\n}",
+    "input_tokens": 441,
+    "output_tokens": 133,
+    "truncated": false,
+    "seconds": 5.95
+   }
+  ],
+  "pinefurniture.test/suggestions": [
+   {
+    "asked": "f18d0fc51ad28073",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/table-1\",\n      \"title\": \"Dining Table for 5 People\",\n      \"description\": \"A solid wood dining table that seats 5 people, suitable for small families or groups of friends.\"\n    },\n    {\n      \"page\": \"/table-2\",\n      \"title\": \"Dining Table for 6 People\",\n      \"description\": \"A solid wood dining table that seats 6 people, ideal for larger families or groups of people.\"\n    },\n    {\n      \"page\": \"/table-3\",\n      \"title\": \"Dining Table for 7 People\",\n      \"description\": \"A solid wood dining table that seats 7 people, perfect for big families or large gatherings.\"\n    },\n    {\n      \"page\": \"/table-4\",\n      \"title\": \"Dining Table for 8 People\",\n      \"description\": \"A solid wood dining table that seats 8 people, suitable for very large families or special events.\"\n    },\n    {\n      \"page\": \"/table-5\",\n      \"title\": \"Dining Table for 4 People\",\n      \"description\": \"A solid wood dining table that seats 4 people, great for small families or couples.\"\n    }\n  ]\n}",
+    "input_tokens": 895,
+    "output_tokens": 262,
+    "truncated": false,
+    "seconds": 10.78
+   }
+  ],
+  "pinefurniture.test/answer/1": [
+   {
+    "asked": "dff9d9afda22be03",
+    "text": "{\n  \"about\": \"image_alt_missing\"\n}",
+    "input_tokens": 912,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.79
+   },
+   {
+    "asked": "c040e5f36f2bf214",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "pinefurniture.test/answer/2": [
+   {
+    "asked": "ee149b458d71c0a0",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 908,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.66
+   },
+   {
+    "asked": "a469d283003116a8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 87,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "pinefurniture.test/answer/3": [
+   {
+    "asked": "1db5dda845d3a31f",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 912,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.89
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "pinefurniture.test/answer/4": [
+   {
+    "asked": "7d596bf4481fdf17",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 910,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.46
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "pinefurniture.test/answer/5": [
+   {
+    "asked": "2b5ad77b3f5a3b40",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 915,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.04
+   },
+   {
+    "asked": "c0b256b422406d03",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 94,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.42
+   }
+  ],
+  "pinefurniture.test/answer/6": [
+   {
+    "asked": "9349ea721c481805",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 908,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.44
+   },
+   {
+    "asked": "c3a75b91eec6c3e1",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 87,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.4
+   }
+  ],
+  "quickprint.test/plan": [
+   {
+    "asked": "f44070fdf9847654",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal data when using your print shop's website. This can lead to a loss of trust and potentially harm your business.\"\n    },\n    {\n      \"finding\": \"layout_shift\",\n      \"why\": \"When your website's content loads slowly, it can cause frustration for customers who are trying to find what they need quickly. This can lead to a negative experience and potentially result in lost business.\"\n    },\n    {\n      \"finding\": \"script_errors\",\n      \"why\": \"If your website's scripts stop working due to errors, it can cause delays or prevent customers from completing their print orders. This can lead to lost business and revenue.\"\n    }\n  ]\n}",
+    "input_tokens": 452,
+    "output_tokens": 166,
+    "truncated": false,
+    "seconds": 6.31
+   }
+  ],
+  "quickprint.test/answer/1": [
+   {
+    "asked": "d35345304bf27502",
+    "text": "{\n  \"about\": \"no_https\"\n}",
+    "input_tokens": 973,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.78
+   },
+   {
+    "asked": "74b2e093a52fa518",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "quickprint.test/answer/2": [
+   {
+    "asked": "b1fee93ed29a197d",
+    "text": "{\n  \"about\": \"layout_shift\"\n}",
+    "input_tokens": 978,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.5
+   },
+   {
+    "asked": "96d8f18e19c51ed6",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.48
+   }
+  ],
+  "quickprint.test/answer/3": [
+   {
+    "asked": "8a2ed6ad4c697a3c",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 978,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.01
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "quickprint.test/answer/4": [
+   {
+    "asked": "bc0ab863e1bfad36",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 979,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.95
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.48
+   }
+  ],
+  "quickprint.test/answer/5": [
+   {
+    "asked": "d93aeafe83230ca3",
+    "text": "{\n  \"about\": \"customers_about\"\n}",
+    "input_tokens": 978,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.7
+   },
+   {
+    "asked": "34ccd8706fe693dd",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "quickprint.test/answer/6": [
+   {
+    "asked": "6ecc1605242c108b",
+    "text": "{\n  \"about\": \"script_errors\"\n}",
+    "input_tokens": 977,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.02
+   },
+   {
+    "asked": "a1a037fba8041563",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "redbarn.test/plan": [
+   {
+    "asked": "b8984e9df81db7c8",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"http_not_redirected\",\n      \"why\": \"Visitors may be unable to access certain pages or resources on the website, which could lead to frustration and a negative experience. This is particularly concerning for a farm shop with own cheese, as customers may be looking for specific products or information.\"\n    },\n    {\n      \"finding\": \"sitemap_missing\",\n      \"why\": \"A missing sitemap can make it difficult for search engines to understand the website's structure, which could impact the shop's visibility in search results. This could make it harder for customers to find the farm shop's products and information.\"\n    }\n  ]\n}",
+    "input_tokens": 402,
+    "output_tokens": 139,
+    "truncated": false,
+    "seconds": 5.74
+   }
+  ],
+  "redbarn.test/answer/1": [
+   {
+    "asked": "816a26b9f100663f",
+    "text": "{\n  \"about\": \"sitemap_missing\"\n}",
+    "input_tokens": 865,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.69
+   },
+   {
+    "asked": "27fe460b1d3a0ded",
+    "text": "{\n  \"same_subject\": true\n}",
+    "input_tokens": 90,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.45
+   }
+  ],
+  "redbarn.test/answer/2": [
+   {
+    "asked": "02717942ca8018b4",
+    "text": "{\n  \"about\": \"http_not_redirected\"\n}",
+    "input_tokens": 869,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.76
+   },
+   {
+    "asked": "12a039143c9c7f6d",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "redbarn.test/answer/3": [
+   {
+    "asked": "713302eb47c3ef81",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 866,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.68
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "redbarn.test/answer/4": [
+   {
+    "asked": "eec819f3bbeafc1b",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 868,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.99
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.38
+   }
+  ],
+  "redbarn.test/answer/5": [
+   {
+    "asked": "43e63994794aae15",
+    "text": "{\n  \"about\": \"http_not_redirected\"\n}",
+    "input_tokens": 865,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.85
+   },
+   {
+    "asked": "cd517f5a385fab59",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "redbarn.test/answer/6": [
+   {
+    "asked": "ec0d73b71d275194",
+    "text": "{\n  \"about\": \"http_not_redirected\"\n}",
+    "input_tokens": 867,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.69
+   },
+   {
+    "asked": "78830f3262033ec3",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "riverphysio.test/plan": [
+   {
+    "asked": "89675ff66f4b3318",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"contact_missing\",\n      \"why\": \"Visitors may struggle to get in touch with the physiotherapy practice, which can lead to missed appointments and poor customer service. This can negatively impact the business's reputation and customer satisfaction.\"\n    },\n    {\n      \"finding\": \"privacy_missing\",\n      \"why\": \"Customers may be concerned about their personal data being collected and used by the physiotherapy practice, which can erode trust and make them less likely to book appointments or recommend the business to others.\"\n    },\n    {\n      \"finding\": \"share_image_missing\",\n      \"why\": \"When sharing links to the physiotherapy practice's website on social media, customers may not be able to add an image, which can make the link less visually appealing and less likely to be shared.\"\n    }\n  ]\n}",
+    "input_tokens": 452,
+    "output_tokens": 179,
+    "truncated": false,
+    "seconds": 7.17
+   }
+  ],
+  "riverphysio.test/answer/1": [
+   {
+    "asked": "31d555fde279e06e",
+    "text": "{\n  \"about\": \"privacy_missing\"\n}",
+    "input_tokens": 911,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.71
+   },
+   {
+    "asked": "2f8b91d767376af8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.24
+   }
+  ],
+  "riverphysio.test/answer/2": [
+   {
+    "asked": "adba46a76a890ded",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 913,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.7
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "riverphysio.test/answer/3": [
+   {
+    "asked": "4bb95a24c229515e",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 912,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.93
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.61
+   }
+  ],
+  "riverphysio.test/answer/4": [
+   {
+    "asked": "b6276f6f15c96936",
+    "text": "{\n  \"about\": \"share_image_missing\"\n}",
+    "input_tokens": 910,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.91
+   },
+   {
+    "asked": "96c8da9bf0bde96c",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.25
+   }
+  ],
+  "riverphysio.test/answer/5": [
+   {
+    "asked": "f5e0664439a82f50",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 911,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.81
+   },
+   {
+    "asked": "7022267c931ebafe",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.38
+   }
+  ],
+  "rosebakery.test/plan": [
+   {
+    "asked": "e44bc09bfe7c1c7b",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may see an error message when trying to access certain pages, which can be frustrating and make them lose interest in the bakery's website. This can also lead to a negative impression of the bakery's professionalism.\"\n    },\n    {\n      \"finding\": \"title_missing\",\n      \"why\": \"Customers may not be able to easily find information about the bakery's products or services, such as cake prices or ordering details, which can make it harder for them to make informed decisions.\"\n    }\n  ]\n}",
+    "input_tokens": 416,
+    "output_tokens": 124,
+    "truncated": false,
+    "seconds": 4.95
+   }
+  ],
+  "rosebakery.test/suggestions": [
+   {
+    "asked": "07b9a96202fe784e",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/cakes\",\n      \"title\": \"Order Your Custom Birthday or Wedding Cake\",\n      \"description\": \"Get a unique cake made to order for your special day, filled with cream, fruit or chocolate and iced by hand.\"\n    }\n  ]\n}",
+    "input_tokens": 408,
+    "output_tokens": 65,
+    "truncated": false,
+    "seconds": 2.62
+   }
+  ],
+  "rosebakery.test/answer/1": [
+   {
+    "asked": "d1869d42517b094e",
+    "text": "{\n  \"about\": \"title_missing\"\n}",
+    "input_tokens": 881,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.59
+   },
+   {
+    "asked": "61df5da37f1a8acc",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 87,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "rosebakery.test/answer/2": [
+   {
+    "asked": "d258127fce8b9240",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 886,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.63
+   },
+   {
+    "asked": "6e0aa159d814c2d7",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "rosebakery.test/answer/3": [
+   {
+    "asked": "9c656d95a316758c",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 885,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.78
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.62
+   }
+  ],
+  "rosebakery.test/answer/4": [
+   {
+    "asked": "2f34ed3fa1417d72",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 885,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.93
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "rosebakery.test/answer/5": [
+   {
+    "asked": "a61f8d143fdd1aa3",
+    "text": "{\n  \"about\": \"title_missing\"\n}",
+    "input_tokens": 885,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.59
+   },
+   {
+    "asked": "56352e41282e1c5c",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 91,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "rosebakery.test/answer/6": [
+   {
+    "asked": "1e34ac21da352661",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 883,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.32
+   },
+   {
+    "asked": "ff37ed7335fe1aa3",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.41
+   }
+  ],
+  "seasidehotel.test/plan": [
+   {
+    "asked": "71fc657c9c164d6b",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may not be able to access certain pages, such as the offers page, which could prevent them from finding deals or booking a room.\"\n    },\n    {\n      \"finding\": \"certificate_expiring\",\n      \"why\": \"The website's security certificate may not be trusted by browsers, which could prevent visitors from accessing the site securely.\"\n    },\n    {\n      \"finding\": \"redirect_chain\",\n      \"why\": \"Visitors may experience a series of redirects, which could cause delays and make it difficult for them to find what they're looking for.\"\n    },\n    {\n      \"finding\": \"description_duplicate\",\n      \"why\": \"Visitors may see the same description on multiple pages, which could make the site seem less personalized and less engaging.\"\n    },\n    {\n      \"finding\": \"title_duplicate\",\n      \"why\": \"Visitors may see the same title on multiple pages, which could make the site seem less organized and less easy to navigate.\"\n    }\n  ]\n}",
+    "input_tokens": 555,
+    "output_tokens": 222,
+    "truncated": false,
+    "seconds": 9.65
+   }
+  ],
+  "seasidehotel.test/suggestions": [
+   {
+    "asked": "024860b8218846dd",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/\",\n      \"title\": \"Stay at the Seaside\",\n      \"description\": \"Experience the comfort of our beachfront hotel, with stunning views of the sea and a relaxing atmosphere.\"\n    },\n    {\n      \"page\": \"/restaurant\",\n      \"title\": \"Savor the Flavors of the Sea\",\n      \"description\": \"Indulge in fresh seafood and local island specialties at our beachside restaurant, perfect for a romantic dinner or a casual meal with friends.\"\n    }\n  ]\n}",
+    "input_tokens": 522,
+    "output_tokens": 114,
+    "truncated": false,
+    "seconds": 4.76
+   }
+  ],
+  "seasidehotel.test/answer/1": [
+   {
+    "asked": "cd0f704eec4b5588",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 1010,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.78
+   },
+   {
+    "asked": "fde972011a03fe7f",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "seasidehotel.test/answer/2": [
+   {
+    "asked": "ca65b238e72fcfc8",
+    "text": "{\n  \"about\": \"title_duplicate\"\n}",
+    "input_tokens": 1014,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.85
+   },
+   {
+    "asked": "e47eb4a8dda8b725",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "seasidehotel.test/answer/3": [
+   {
+    "asked": "9cfe0e60e718726a",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 1014,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.29
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.43
+   }
+  ],
+  "seasidehotel.test/answer/4": [
+   {
+    "asked": "82a59a66f622c65a",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 1012,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.07
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "seasidehotel.test/answer/5": [
+   {
+    "asked": "7192a5cb47481f3a",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 1013,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.9
+   },
+   {
+    "asked": "dc22e14fa1c26c8f",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.37
+   }
+  ],
+  "seasidehotel.test/answer/6": [
+   {
+    "asked": "3d0e39078a6fe375",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 1015,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.55
+   },
+   {
+    "asked": "7c1871e34d21293c",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "solarpro.test/plan": [
+   {
+    "asked": "fe3cc46eb052f3cd",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"http_not_redirected\",\n      \"why\": \"Visitors may be redirected to a different website or page, which can be confusing and lead to a loss of trust in the business. This can also cause issues with online transactions and lead to a negative experience.\"\n    },\n    {\n      \"finding\": \"title_missing\",\n      \"why\": \"A missing title can make it difficult for search engines to understand the content of the page, which can negatively impact the business's search engine rankings and visibility. This can make it harder for customers to find the business online.\"\n    },\n    {\n      \"finding\": \"description_missing\",\n      \"why\": \"A missing description can make it difficult for search engines to understand the content of the page, which can negatively impact the business's search engine rankings and visibility. This can make it harder for customers to find the business online.\"\n    },\n    {\n      \"finding\": \"viewport_missing\",\n      \"why\": \"A missing viewport tag can cause the website to display incorrectly on mobile devices, which can lead to a poor user experience and make it harder for customers to view the business's information.\"\n    },\n    {\n      \"finding\": \"contact_missing\",\n      \"why\": \"A lack of contact information can make it difficult for customers to get in touch with the business, which can lead to a negative experience and make it harder for the business to resolve issues.\"\n    }\n  ]\n}",
+    "input_tokens": 815,
+    "output_tokens": 299,
+    "truncated": false,
+    "seconds": 10.84
+   }
+  ],
+  "solarpro.test/suggestions": [
+   {
+    "asked": "cd1e2fae69c2e9c3",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/\",\n      \"title\": \"Solar Panel Installation Services\",\n      \"description\": \"Get fast and reliable solar panel installation services from our experienced team. We provide a thorough assessment of your roof and recommend the best solar panel system for your needs.\"\n    }\n  ]\n}",
+    "input_tokens": 389,
+    "output_tokens": 67,
+    "truncated": false,
+    "seconds": 2.05
+   }
+  ],
+  "solarpro.test/answer/1": [
+   {
+    "asked": "ebbc4ab94936c979",
+    "text": "{\n  \"about\": \"heading_missing\"\n}",
+    "input_tokens": 1225,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.54
+   },
+   {
+    "asked": "b1be3b3c93432d81",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "solarpro.test/answer/2": [
+   {
+    "asked": "8a760b2798b64ad3",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 1223,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.79
+   },
+   {
+    "asked": "a469d283003116a8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 87,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "solarpro.test/answer/3": [
+   {
+    "asked": "dea79a24ae9b527d",
+    "text": "{\n  \"about\": \"response_ms\"\n}",
+    "input_tokens": 1227,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.25
+   },
+   {
+    "asked": "817dedebeb83b813",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "solarpro.test/answer/4": [
+   {
+    "asked": "9bb4b9ab6458ed66",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 1224,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 3.02
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "solarpro.test/answer/5": [
+   {
+    "asked": "7dfa31b6d81733f5",
+    "text": "{\n  \"about\": \"contact_missing\"\n}",
+    "input_tokens": 1226,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.17
+   },
+   {
+    "asked": "a4b5b758af3ea8fa",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 95,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.35
+   }
+  ],
+  "solarpro.test/answer/6": [
+   {
+    "asked": "faf61095ee018979",
+    "text": "{\n  \"about\": \"contact_missing\"\n}",
+    "input_tokens": 1223,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.88
+   },
+   {
+    "asked": "e7902fe26536693f",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "starbooks.test/plan": [
+   {
+    "asked": "a971dbbf7f4ea832",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"broken_page\",\n      \"why\": \"Visitors may receive an error message when trying to access certain pages, which can be frustrating and make them lose interest in exploring the website. This issue can also reflect poorly on the business's ability to maintain a functional online presence.\"\n    }\n  ]\n}",
+    "input_tokens": 369,
+    "output_tokens": 73,
+    "truncated": false,
+    "seconds": 3.21
+   }
+  ],
+  "starbooks.test/answer/1": [
+   {
+    "asked": "3635d8c5802965e5",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 838,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.64
+   },
+   {
+    "asked": "fde972011a03fe7f",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "starbooks.test/answer/2": [
+   {
+    "asked": "3808d27f0b1c4204",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 842,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.52
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "starbooks.test/answer/3": [
+   {
+    "asked": "20d8dadbc3bbabf0",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 840,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.54
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "starbooks.test/answer/4": [
+   {
+    "asked": "94303eb409621f6e",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 841,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.71
+   },
+   {
+    "asked": "2a1af32fa22d5e13",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.44
+   }
+  ],
+  "starbooks.test/answer/5": [
+   {
+    "asked": "64ccb01b67416b90",
+    "text": "{\n  \"about\": \"broken_page\"\n}",
+    "input_tokens": 842,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.79
+   },
+   {
+    "asked": "9e4cc64cd4c07e0e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "stoneroofing.test/plan": [
+   {
+    "asked": "e7fb1f2374c2c0c9",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"hsts_missing\",\n      \"why\": \"Visitors may be redirected to a different website or experience errors due to an insecure connection. This can lead to a loss of trust in the website and ultimately affect the business's reputation.\"\n    },\n    {\n      \"finding\": \"nosniff_missing\",\n      \"why\": \"Visitors may be able to access and manipulate website content, potentially leading to security issues or data breaches. This can compromise the business's data and put customers at risk.\"\n    },\n    {\n      \"finding\": \"csp_missing\",\n      \"why\": \"Visitors may be exposed to malicious scripts or content, potentially leading to security issues or data breaches. This can compromise the business's data and put customers at risk.\"\n    },\n    {\n      \"finding\": \"referrer_policy_missing\",\n      \"why\": \"Visitors may be able to access sensitive information or data that they shouldn't be able to see, potentially leading to security issues or data breaches. This can compromise the business's data and put customers at risk.\"\n    }\n  ]\n}",
+    "input_tokens": 533,
+    "output_tokens": 229,
+    "truncated": false,
+    "seconds": 8.23
+   }
+  ],
+  "stoneroofing.test/answer/1": [
+   {
+    "asked": "57d069e94c192f0f",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 1018,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.86
+   },
+   {
+    "asked": "9f3cb550619e3f14",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 97,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "stoneroofing.test/answer/2": [
+   {
+    "asked": "57b83a020df2451c",
+    "text": "{\n  \"about\": \"hsts_missing\"\n}",
+    "input_tokens": 1012,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.96
+   },
+   {
+    "asked": "c17c47ebebd673f8",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "stoneroofing.test/answer/3": [
+   {
+    "asked": "1abbc28a730b200e",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 1013,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.96
+   },
+   {
+    "asked": "aea783d22c333890",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "stoneroofing.test/answer/4": [
+   {
+    "asked": "b476bfb3582bd45c",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 1016,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.32
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "stoneroofing.test/answer/5": [
+   {
+    "asked": "7674fe738a82d51e",
+    "text": "{\n  \"about\": \"hsts_missing\"\n}",
+    "input_tokens": 1019,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 1.92
+   },
+   {
+    "asked": "63289b7eac777496",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 99,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.31
+   }
+  ],
+  "stoneroofing.test/answer/6": [
+   {
+    "asked": "f327eff1152be957",
+    "text": "{\n  \"about\": \"csp_missing\"\n}",
+    "input_tokens": 1012,
+    "output_tokens": 12,
+    "truncated": false,
+    "seconds": 2.42
+   },
+   {
+    "asked": "4acfa92307286e7c",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 91,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.5
+   }
+  ],
+  "sunnyyoga.test/plan": [
+   {
+    "asked": "821afb24175cc003",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"description_missing\",\n      \"why\": \"Visitors may not understand the purpose of the website or the services offered, which can lead to confusion and a poor user experience. This can be particularly frustrating for potential customers who are looking for a yoga studio that can meet their needs.\"\n    },\n    {\n      \"finding\": \"heading_multiple\",\n      \"why\": \"The main headings (h1) are not unique, which can make it difficult for search engines to understand the structure and content of the website. This can negatively impact the website's search engine rankings and visibility.\"\n    }\n  ]\n}",
+    "input_tokens": 416,
+    "output_tokens": 135,
+    "truncated": false,
+    "seconds": 4.66
+   }
+  ],
+  "sunnyyoga.test/suggestions": [
+   {
+    "asked": "fc4abffe616be403",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/courses\",\n      \"title\": \"Learn Yoga with Sunny Yoga\",\n      \"description\": \"Join our 10-week courses for beginners, with flexible scheduling and expert teachers\"\n    },\n    {\n      \"page\": \"/teachers\",\n      \"title\": \"Meet Our Expert Yoga Teachers\",\n      \"description\": \"Discover the qualifications and experience of our dedicated teachers, sharing their passion for yoga\"\n    }\n  ]\n}",
+    "input_tokens": 504,
+    "output_tokens": 97,
+    "truncated": false,
+    "seconds": 3.54
+   }
+  ],
+  "sunnyyoga.test/answer/1": [
+   {
+    "asked": "3215dcdf913c7799",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 880,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.67
+   },
+   {
+    "asked": "ba364502c99f7af7",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 88,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.26
+   }
+  ],
+  "sunnyyoga.test/answer/2": [
+   {
+    "asked": "e4bf4aeea09b45ce",
+    "text": "{\n  \"about\": \"heading_multiple\"\n}",
+    "input_tokens": 883,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.96
+   },
+   {
+    "asked": "4c84d9165c49ed94",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.36
+   }
+  ],
+  "sunnyyoga.test/answer/3": [
+   {
+    "asked": "640fd0bb42716d72",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 883,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.64
+   },
+   {
+    "asked": "021748cfa112c32a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "sunnyyoga.test/answer/4": [
+   {
+    "asked": "8f858e485c654f34",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 881,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.58
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "sunnyyoga.test/answer/5": [
+   {
+    "asked": "3b84e6b50101408a",
+    "text": "{\n  \"about\": \"customers_about\"\n}",
+    "input_tokens": 883,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.95
+   },
+   {
+    "asked": "34ccd8706fe693dd",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "sunnyyoga.test/answer/6": [
+   {
+    "asked": "76956a0d35b073dd",
+    "text": "{\n  \"about\": \"description_missing\"\n}",
+    "input_tokens": 882,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.7
+   },
+   {
+    "asked": "a789fae0d42d0e06",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 90,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "swiftplumbing.test/plan": [
+   {
+    "asked": "3f97eb0442c15ce3",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"viewport_missing\",\n      \"why\": \"Visitors may have trouble reading the website on their mobile devices because the viewport tag is missing, which can lead to a poor user experience. This matters to customers because they may need to access the website on their phone to report an emergency repair.\"\n    },\n    {\n      \"finding\": \"contact_missing\",\n      \"why\": \"Customers may have trouble getting in touch with the business because there is no way to contact them, which can lead to delays in getting help for an emergency repair. This matters to customers because they need to be able to reach the business quickly to schedule an appointment or report a problem.\"\n    }\n  ]\n}",
+    "input_tokens": 413,
+    "output_tokens": 149,
+    "truncated": false,
+    "seconds": 5.62
+   }
+  ],
+  "swiftplumbing.test/answer/1": [
+   {
+    "asked": "fb51087487970d69",
+    "text": "{\n  \"about\": \"customers_phone\"\n}",
+    "input_tokens": 880,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.6
+   },
+   {
+    "asked": "2647a42c2277cc0a",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "swiftplumbing.test/answer/2": [
+   {
+    "asked": "0e976f9b8410391f",
+    "text": "{\n  \"about\": \"viewport_missing\"\n}",
+    "input_tokens": 880,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.71
+   },
+   {
+    "asked": "de21a4bc9a7fe7df",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.58
+   }
+  ],
+  "swiftplumbing.test/answer/3": [
+   {
+    "asked": "0d1bc91245c3b94d",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 881,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.74
+   },
+   {
+    "asked": "8cc684446e87cc0e",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "swiftplumbing.test/answer/4": [
+   {
+    "asked": "e6167176676516b7",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 882,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.52
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "swiftplumbing.test/answer/5": [
+   {
+    "asked": "af0a42988274547d",
+    "text": "{\n  \"about\": \"customers_hours\"\n}",
+    "input_tokens": 878,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.96
+   },
+   {
+    "asked": "b69afa8ea34dd96e",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.35
+   }
+  ],
+  "swiftplumbing.test/answer/6": [
+   {
+    "asked": "b9188210449ba600",
+    "text": "{\n  \"about\": \"contact_missing\"\n}",
+    "input_tokens": 880,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.71
+   },
+   {
+    "asked": "43ca5b7b56d1406a",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.34
+   }
+  ],
+  "tidepottery.test/plan": [
+   {
+    "asked": "6b27930eb4c292bd",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"title_long\",\n      \"why\": \"Visitors may struggle to find specific courses or shop sections due to long titles, which can be overwhelming and make it harder to navigate the website. This can negatively impact the customer experience and make them less likely to engage with the pottery workshop.\"\n    }\n  ]\n}",
+    "input_tokens": 372,
+    "output_tokens": 75,
+    "truncated": false,
+    "seconds": 2.53
+   }
+  ],
+  "tidepottery.test/suggestions": [
+   {
+    "asked": "9fc49b5978ca6bdb",
+    "text": "{\n  \"pages\": [\n    {\n      \"page\": \"/courses\",\n      \"title\": \"Learn Pottery on a Weekend\",\n      \"description\": \"Join our pottery workshop by the sea and learn to centre the clay, pull up a wall, and glaze. Get expert guidance and hands-on experience.\"\n    },\n    {\n      \"page\": \"/shop\",\n      \"title\": \"Buy Handmade Stoneware Online\",\n      \"description\": \"Shop our collection of unique, handmade stoneware bowls, mugs, plates, and vases, carefully crafted by our pottery workshop by the sea team.\"\n    }\n  ]\n}",
+    "input_tokens": 551,
+    "output_tokens": 129,
+    "truncated": false,
+    "seconds": 4.92
+   }
+  ],
+  "tidepottery.test/answer/1": [
+   {
+    "asked": "4f9a64907ca5672e",
+    "text": "{\n  \"about\": \"title_long\"\n}",
+    "input_tokens": 849,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.47
+   },
+   {
+    "asked": "1acf2debf22b80cc",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "tidepottery.test/answer/2": [
+   {
+    "asked": "44682326238a4982",
+    "text": "{\n  \"about\": \"customers_prices\"\n}",
+    "input_tokens": 848,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.44
+   },
+   {
+    "asked": "fa55e844a3fa657b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 92,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.32
+   }
+  ],
+  "tidepottery.test/answer/3": [
+   {
+    "asked": "412033118836e5b3",
+    "text": "{\n  \"about\": \"customers_form\"\n}",
+    "input_tokens": 850,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.94
+   },
+   {
+    "asked": "831d0cc48ba6bc73",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.3
+   }
+  ],
+  "tidepottery.test/answer/4": [
+   {
+    "asked": "9befc2696d9b5e6c",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 848,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.51
+   },
+   {
+    "asked": "dfb81ed261b54116",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 93,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "tidepottery.test/answer/5": [
+   {
+    "asked": "066571042c4ebbc3",
+    "text": "{\n  \"about\": \"pages_read\"\n}",
+    "input_tokens": 849,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.44
+   },
+   {
+    "asked": "7022267c931ebafe",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 94,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.27
+   }
+  ],
+  "vintagewatch.test/plan": [
+   {
+    "asked": "4aa8770884490f21",
+    "text": "{\n  \"steps\": [\n    {\n      \"finding\": \"no_https\",\n      \"why\": \"Visitors may be concerned about the security of their personal data when using the website, especially when making financial transactions or sharing sensitive information. As a watchmaker, maintaining a secure website is crucial to building trust with customers.\"\n    },\n    {\n      \"finding\": \"contact_missing\",\n      \"why\": \"Customers may struggle to get in touch with the watchmaker if they have questions or concerns about their watches, which can lead to frustration and a loss of business. Having a clear way to contact the business is essential for providing excellent customer service.\"\n    },\n    {\n      \"finding\": \"files_missing\",\n      \"why\": \"Visitors may not be able to access important information about the watches, such as product descriptions or specifications, which can make it difficult for them to make informed purchasing decisions. As a watchmaker, providing detailed information about the watches is essential for building trust with customers.\"\n    },\n    {\n      \"finding\": \"layout_shift\",\n      \"why\": \"Customers may experience a poor user experience if the content on the website shifts while the page loads, which can be distracting and frustrating. A smooth and stable layout is essential for providing a positive experience for customers.\"\n    },\n    {\n      \"finding\": \"viewport_missing\",\n      \"why\": \"Visitors may not be able to view the website properly on different devices, which can limit their ability to access the information they need. As a watchmaker, ensuring that the website is accessible on all devices is essential for providing a good experience for customers.\"\n    }\n  ]\n}",
+    "input_tokens": 545,
+    "output_tokens": 332,
+    "truncated": false,
+    "seconds": 11.18
+   }
+  ],
+  "vintagewatch.test/answer/1": [
+   {
+    "asked": "948e07705843cbae",
+    "text": "{\n  \"about\": \"contact_missing\"\n}",
+    "input_tokens": 1059,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.02
+   },
+   {
+    "asked": "876638260f470554",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.48
+   }
+  ],
+  "vintagewatch.test/answer/2": [
+   {
+    "asked": "c8644fcb97d0feeb",
+    "text": "{\n  \"about\": \"layout_shift\"\n}",
+    "input_tokens": 1060,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.35
+   },
+   {
+    "asked": "96d8f18e19c51ed6",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 95,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "vintagewatch.test/answer/3": [
+   {
+    "asked": "c00318693a19a896",
+    "text": "{\n  \"about\": \"customers_email\"\n}",
+    "input_tokens": 1061,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 1.95
+   },
+   {
+    "asked": "47c04782405c898b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 98,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.29
+   }
+  ],
+  "vintagewatch.test/answer/4": [
+   {
+    "asked": "a0ce417fc7a88c50",
+    "text": "{\n  \"about\": \"speed\"\n}",
+    "input_tokens": 1066,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 2.27
+   },
+   {
+    "asked": "45be098de68dda9b",
+    "text": "{\"same_subject\": true}",
+    "input_tokens": 105,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.28
+   }
+  ],
+  "vintagewatch.test/answer/5": [
+   {
+    "asked": "399ce6b342495420",
+    "text": "{\n  \"about\": \"contact_missing\"\n}",
+    "input_tokens": 1060,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.11
+   },
+   {
+    "asked": "c5b3b322055d8e7b",
+    "text": "{\"same_subject\": false}",
+    "input_tokens": 96,
+    "output_tokens": 7,
+    "truncated": false,
+    "seconds": 0.33
+   }
+  ],
+  "vintagewatch.test/answer/6": [
+   {
+    "asked": "5e48f9affeebd53c",
+    "text": "{\n  \"about\": \"layout_shift\"\n}",
+    "input_tokens": 1058,
+    "output_tokens": 11,
+    "truncated": false,
+    "seconds": 2.19
+   },
+   {
+    "asked": "96bd8e9496d7aff2",
+    "text": "{\n  \"same_subject\": false\n}",
+    "input_tokens": 93,
+    "output_tokens": 10,
+    "truncated": false,
+    "seconds": 0.5
+   }
+  ]
+ }
+}

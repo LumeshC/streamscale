@@ -146,7 +146,8 @@ dedicated vector database would add a service to secure, back up and keep consis
   `hnsw.iterative_scan = relaxed_order` so filters do not starve the result), keeps the best
   chunk per source and ranks sources by similarity. Each hit has the chunk as `snippet`
   (≤ 300 characters), `match` offsets into the extracted text, and `rank` = cosine
-  similarity. Only vectors with the current model and version are compared.
+  similarity. Only vectors with the current model and version are compared. Since P1-4 passages
+  below the measured cut-off of the model are left out ([p1-4-ai-quality.md](p1-4-ai-quality.md)).
 - **Failure:** if the worker or Ollama cannot embed the query, the search returns `503`;
   `mode=text` (Phase 8) keeps working. Semantic searches have their own 20 s budget
   (`API_AI_EMBED_TIMEOUT_MS`) instead of the API's global 5 s, because the first query after

@@ -13,6 +13,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"os"
 	"strings"
@@ -42,7 +43,9 @@ func siteCertificates(t *testing.T) (ca testcontainers.ContainerFile, certs []te
 	file := func(path string, b []byte) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{Reader: bytes.NewReader(b), ContainerFilePath: path, FileMode: 0o644}
 	}
-	for host, days := range map[string]int{"faults.test": 10, "good.test": 365, "expired.test": -2} {
+	hosts := map[string]int{"faults.test": 10, "good.test": 365, "expired.test": -2}
+	maps.Copy(hosts, guideCertificates)
+	for host, days := range hosts {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		must(err)
 		leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(days + 10)), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},

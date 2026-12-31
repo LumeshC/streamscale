@@ -316,6 +316,26 @@ func phase9Subtests(t *testing.T, ctx context.Context, e *xenv) {
 				t.Errorf("%q: no match span", query)
 			}
 		}
+		// P1-4: passages below the model's cut-off are left out. The fake model has none, so ask the store itself with
+		// the stored vector of the first page: only that page is identical to it.
+		var literal, owner string
+		qv := &intelligence.QueryVector{}
+		if err := e.pool.QueryRow(ctx, `SELECT c.embedding::text, c.embedding_model, c.embedding_version, c.owner
+			FROM ai_chunks c JOIN extraction_sources s USING (source_id)
+			WHERE c.job_id = $1 AND s.submitted_url = $2 ORDER BY c.char_start LIMIT 1`, jobID, urls[0]).
+			Scan(&literal, &qv.Model, &qv.Version, &owner); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(literal), &qv.Vector); err != nil {
+			t.Fatal(err)
+		}
+		for min, want := range map[float64]int{0: 3, 0.99: 1} {
+			qv.MinScore = min
+			hits, err := intelligence.NewPostgres(e.pool).NearestSources(ctx, owner, qv, intelligence.SemanticQuery{JobID: jobID, Limit: 10})
+			if err != nil || len(hits) != want {
+				t.Errorf("cut-off %v: %d hits (want %d) %v", min, len(hits), want, err)
+			}
+		}
 		if _, res := dave.json(t, "GET", "/v1/search?mode=semantic&q=bake+bread", nil); len(res["data"].([]any)) != 0 {
 			t.Errorf("dave sees carol's chunks: %v", res["data"])
 		}

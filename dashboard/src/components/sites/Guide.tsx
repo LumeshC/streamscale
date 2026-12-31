@@ -10,6 +10,7 @@ import {
   type Suggestion,
   sitesApi,
 } from "../../api/sites";
+import { AIFailure } from "../AIFailure";
 import { Card } from "../Card";
 import { ErrorState, LoadingState } from "../States";
 import { StatusBadge } from "../StatusBadge";
@@ -186,11 +187,7 @@ function RunState({
         </button>
       ) : null}
       {working && run ? <Working run={run} /> : null}
-      {run?.status === "failed" && run.error ? (
-        <p className="field-error" role="alert">
-          The AI could not make it: {run.error.message}
-        </p>
-      ) : null}
+      {run?.status === "failed" ? <AIFailure error={run.error ?? { code: "internal" }} /> : null}
       {run?.stale && run.status === "succeeded" ? (
         <p className="muted">Made before you changed your business line.</p>
       ) : null}
@@ -203,7 +200,7 @@ function Working({ run }: { run: GuideRun }) {
   return (
     <p className="muted" role="status">
       {waited > SLOW_MS && run.status === "queued"
-        ? "Still waiting: the AI service is not answering. Is the local AI model (Ollama) running?"
+        ? "The AI has not started yet. It may be busy or switched off. You can leave this page and look again later."
         : run.attempts > 1
           ? `The AI is working on it (try ${run.attempts}).`
           : "The AI is working on it. A local model can take a minute."}
@@ -311,9 +308,7 @@ function Questions({
               <strong>{r.question}</strong> <span className="muted">{formatDateTime(r.created_at)}</span>
             </p>
             {open(r) ? <Working run={r} /> : null}
-            {r.status === "failed" ? (
-              <p className="field-error">The AI could not answer: {r.error?.message ?? "unknown error"}</p>
-            ) : null}
+            {r.status === "failed" ? <AIFailure error={r.error ?? { code: "internal" }} /> : null}
             {r.output ? <Answer a={r.output} /> : null}
           </li>
         ))}
