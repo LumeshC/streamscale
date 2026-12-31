@@ -372,7 +372,7 @@ services:
       API_SMTP_PASSWORD: ${API_SMTP_PASSWORD:-}
       API_SMTP_FROM: ${API_SMTP_FROM:-StreamScale <no-reply@localhost>}
     ports:
-      - "8082:8082"
+      - "${API_BIND_ADDR:-127.0.0.1}:8082:8082" # only this computer, unless .env says otherwise (P2-5)
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/health"]
       interval: 5s
@@ -408,7 +408,7 @@ services:
       analytics-api:
         condition: service_healthy
     ports:
-      - "3000:8080"
+      - "${DASHBOARD_BIND_ADDR:-127.0.0.1}:3000:8080" # only this computer, unless .env says otherwise (P2-5)
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 5s
