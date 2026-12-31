@@ -1,7 +1,7 @@
 # Phase 8 — Unified API and Dashboard Integration
 
 Spec and decisions: [docs/specs/phase-8-spec.md](specs/phase-8-spec.md).
-Status: **8.1 (backend) implemented**; 8.2 (dashboard) and 8.3 (hardening) follow.
+Milestones: 8.1 (backend), 8.2 (dashboard), 8.3 (hardening).
 
 ## Accounts and sign-in (decision D1)
 

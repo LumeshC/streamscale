@@ -11,7 +11,7 @@ COMPOSE := docker compose -f infrastructure/docker/docker-compose.yml $(if $(wil
 
 # CI adds GOTESTFLAGS=-race.
 test-unit:
-	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/security/...
+	go test $(GOTESTFLAGS) ./pkg/... ./event-generator/... ./stream-processor/internal/... ./stream-processor/ ./analytics-api/ ./analytics-api/internal/... ./analytics-api/api/ ./egress-proxy/internal/... ./collector/... ./infrastructure/monitoring/ ./infrastructure/status/ ./infrastructure/security/...
 
 # Colima users: DOCKER_HOST is set automatically when ~/.colima/default/docker.sock exists, unless it is
 # already set (for example to the test VM: heavy tests must not run beside the live stack).

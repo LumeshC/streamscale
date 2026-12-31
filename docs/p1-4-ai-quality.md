@@ -89,7 +89,7 @@ something. The value belongs to the model: `MIN_SCORES` in `features/embeddings.
 
 - Only the local model was measured, on English websites made up by us. Real websites are messier; expect lower scores.
 - "What is my telephone number?" gets "Yes, customers can find a telephone number": reports do not store the number.
-- The live site has none of this yet.
+- On the live site since 2026-12-31 ([update](p1-live-update.md)).
 
 ## Tests
 

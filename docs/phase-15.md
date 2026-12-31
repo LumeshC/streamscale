@@ -1,6 +1,6 @@
 # Phase 15: a website's guide
 
-Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). **15.1, 15.2 and 15.3 are done**
+Specification and decisions: [phase-15-spec](specs/phase-15-spec.md). Milestones: 15.1, 15.2 and 15.3
 (below). For website owners: [reports](guides/website-reports.md), [reliability](guides/website-reliability.md).
 
 ## More information about the website (15.1)

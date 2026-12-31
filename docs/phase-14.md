@@ -1,7 +1,7 @@
 # Phase 14: visitor tracking
 
 The owner of a website adds one line to its pages; StreamScale counts its page views and visitors.
-Specification: [phase-14-spec](specs/phase-14-spec.md). **Phase 14 is complete** ([acceptance review](#acceptance-review-spec-5)).
+Specification: [phase-14-spec](specs/phase-14-spec.md). [Acceptance review](#acceptance-review-spec-5).
 No real website can use it before StreamScale has a public HTTPS address.
 
 For website owners: [guide to visitor tracking and privacy](guides/visitor-tracking.md).
@@ -176,7 +176,6 @@ that link; the *Visitors* page does.
   measured size); before, a flood could fill the disk. But the limit cannot tell false visits from real ones: once it is reached, the rest of the day
   is missing from that website's statistics, and its *Visitors* page says so. Other websites are not affected.
 - A collector that is killed without warning loses what it had not yet passed on, usually under a second of visits.
-- The collector's image is not published; that happens with the first release.
 
 ## Acceptance review (spec §5)
 

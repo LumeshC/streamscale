@@ -22,37 +22,49 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
                                                     PostgreSQL extraction_* ←─┴→ object store (S3 API: raw + artifacts)
 ```
 
-| Phase | Scope |
-|---|---|
-| 1 | Generator → Kafka → processor → PostgreSQL |
-| 2 | Validation, DLQ, idempotency, retries, processing status |
-| 3 | Windowed stream analytics (Go engine behind swappable interfaces) |
-| 4 | Redis real-time state with TTLs, pooling, timeouts, circuit breaker |
-| 5 | analytics-api: read-only REST API with OpenAPI spec |
-| 6 | React + TypeScript dashboard (+ consumer-lag, latency and errors endpoints) |
-| 7.1 | Extraction foundation: `/v1/extractions` (API keys), egress-proxy, Python worker, html/rest_api/json/xml/csv connectors, retries/DLQ, object storage |
-| 7.2 | Document connectors: PDF, DOCX, XLSX, images (+ optional OCR), ZIP; sandboxed parsers; archive safety rules |
-| 7.3 | Isolated JavaScript renderer (Playwright, Chromium sandbox on); `render=auto\|never\|always`; news and ecommerce profiles |
-| 7.4 | Performance measurements, docs consistency, acceptance review |
-| 8 | Local accounts (sessions + CSRF, per-user API keys), ownership, retry, cancel + delete, JSON/CSV export, full-text search; extraction pages in the dashboard |
-| 9 | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, schema-based extraction with evidence, semantic search (pgvector); AI panels in the dashboard |
-| 10 | Duplicate and version handling, data lifecycle, reliability and admin tools ([docs/phase-10.md](docs/phase-10.md)) |
-| 11 | Optional monitoring: Prometheus, Grafana, alerts, traces ([docs/phase-11.md](docs/phase-11.md)) |
-| 12.1 | Services that are safe to run as several copies, secure connections, hardened images ([docs/phase-12.md](docs/phase-12.md)) |
-| 12.2 | CI/CD: security scans, signed images, deployment stages ([docs/phase-12.md](docs/phase-12.md#cicd)) |
-| 12.3 | Kubernetes: Helm chart, network policies, autoscaling ([docs/phase-12.md](docs/phase-12.md#kubernetes), [deployment guide](docs/guides/deployment.md)) |
-| 12.4 | Load and failure tests ([docs/phase-12.md](docs/phase-12.md#load-and-failure-tests)) |
-| 12.5 | Backups, restore drill, operations guides ([backup guide](docs/guides/backup.md), [incident guide](docs/guides/incidents.md)) |
-| 13 | Website reports: broken, missing and slow pages of a website from its address ([docs/phase-13.md](docs/phase-13.md)) |
-| 14 | Visitor tracking: page views and visitors of a website with one added line ([docs/phase-14.md](docs/phase-14.md), [guide](docs/guides/visitor-tracking.md)) |
-| 15.1 | Load time in a browser, what customers look for, search and sharing preview ([docs/phase-15.md](docs/phase-15.md)) |
-| 15.2 | Regular checks, outages, uptime and a weekly report ([docs/phase-15.md](docs/phase-15.md#reliability-152)) |
-| P1-3 | Start page, setup steps per website, one Account page, demo analytics in development only ([docs/p1-3-product-shell.md](docs/p1-3-product-shell.md)) |
-| P1-4 | AI quality: evaluation on 32 made-up websites as a CI gate, answers in StreamScale's own words, search cut-off, AI errors in plain words ([docs/p1-4-ai-quality.md](docs/p1-4-ai-quality.md)) |
-| P1-5 | Browser tests: 12 journeys through the built product, every page checked with axe; page titles take the focus, skip link ([docs/p1-5-browser-tests.md](docs/p1-5-browser-tests.md)) |
+## Status
 
-Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
-points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
+The only place that says how far StreamScale is. Phases 1 to 15 built it; P0 to P2 are the items of the audit of 2026-12-18.
+**Done**: the agreed scope is built, tested and in `main` (its limits are in the linked document). **Partly**: something of
+the agreed scope is open. **Planned**: not started. A test keeps the table complete ([how](docs/p2-1-status.md)).
+
+| Part | What it gives | Status | Still open | Checked by |
+|---|---|---|---|---|
+| [1](docs/phase-1.md) | Generator → Kafka → processor → PostgreSQL | Done | – | `make test-e2e` |
+| [2](docs/phase-2.md) | Validation, DLQ, idempotency, retries, processing status | Done | – | `make test-e2e` |
+| [3](docs/phase-3.md) | Windowed stream analytics, computed from the stored events | Done | – | `make test-unit`, `make test-e2e` |
+| [4](docs/phase-4.md) | Redis real-time state with TTLs, pooling, timeouts, circuit breaker | Done | – | `make test-e2e` |
+| [5](docs/phase-5.md) | analytics-api: REST API with an OpenAPI spec | Done | – | `make test-unit`, `make test-e2e` |
+| [6](docs/phase-6.md) | React + TypeScript dashboard; consumer lag, latency and error endpoints | Done | – | `make dashboard-test` |
+| [7](docs/phase-7.md) | Extraction: web pages, APIs, JSON, XML, CSV, PDF, DOCX, XLSX, images and ZIP; SSRF-safe proxy, sandboxed parsers, isolated JavaScript renderer, news and ecommerce profiles | Done | – | `make worker-test`, `make renderer-test`, `make test-extraction-e2e` |
+| [8](docs/phase-8.md) | Accounts (sessions, CSRF, API keys), ownership, retry, cancel and delete, JSON and CSV export, full-text search; extraction pages in the dashboard | Done | – | `make test-extraction-e2e`, `make dashboard-test` |
+| [9](docs/phase-9.md) | AI content intelligence with free local models (Ollama): summaries, entities, classification, topics, keywords, extraction by schema with evidence, semantic search | Done | – | `make intelligence-test`, `make intelligence-test-integration` |
+| [10](docs/phase-10.md) | Duplicates and versions, data lifecycle, reliability and admin tools | Done | – | `make test-extraction-e2e` |
+| [11](docs/phase-11.md) | Optional monitoring: Prometheus, Grafana, alerts, traces | Done | – | `make monitoring-check` |
+| [12.1](docs/phase-12.md#several-stream-processors) | Services that are safe to run as several copies, secure connections, hardened images | Done | – | `make test-e2e`, `make test-extraction-e2e` |
+| [12.2](docs/phase-12.md#cicd) | CI/CD: security scans, signed images, deployment stages | Partly | The deploy workflow has never run: it needs a real cluster and the GitHub environments ([list](docs/phase-12.md#before-the-first-release)) | `make workflow-lint`, `make scan-images` |
+| [12.3](docs/phase-12.md#kubernetes) | Kubernetes: Helm chart, network policies, autoscaling | Done | – | `make chart-check`, `infrastructure/k8s/tests.sh` |
+| [12.4](docs/phase-12.md#load-and-failure-tests) | Load and failure tests | Done | – | `infrastructure/k8s/tests.sh` |
+| [12.5](docs/phase-12.md#backups-125) | Backups, restore drill, operations guides | Done | – | `make backup-test`, `make restore-check` |
+| [13](docs/phase-13.md) | Website reports: broken, missing and slow pages of a website from its address | Done | – | `make test-extraction-e2e` |
+| [14](docs/phase-14.md) | Visitor tracking: page views and visitors of a website with one added line | Done | – | `make test-e2e`, `make test-browser` |
+| [15.1](docs/phase-15.md#more-information-about-the-website-151) | Load time in a browser, what customers look for, search and sharing preview | Done | – | `make renderer-test`, `make test-extraction-e2e` |
+| [15.2](docs/phase-15.md#reliability-152) | Regular checks, outages, uptime and a weekly report | Done | – | `make test-extraction-e2e` |
+| [15.3](docs/phase-15.md#ai-guide-153) | AI guide: what to do first, suggested titles, questions about a report | Done | – | `make intelligence-test`, `make guide-eval` |
+| [P0-1](docs/p0-accounts.md) | Open sign-up confirmed by email, password reset and change, account deletion | Done | – | `make test-e2e`, `make test-browser` |
+| [P0-2](docs/p0-sites.md) | Websites are verified by their owners | Done | – | `make test-e2e`, `make test-browser` |
+| [P0-3](docs/p0-roles.md) | One database role per service | Done | – | `make test-e2e` |
+| [P0-4](docs/p0-release.md) | Published, signed images and a staging run on the local cluster | Done | – | `infrastructure/k8s/tests.sh` |
+| [P1-1](docs/p1-api-roles.md) | The API's background loops run apart from its requests | Done | – | `make test-e2e`, `make chart-check` |
+| [P1-2](docs/p1-2-recovery-slos.md) | Restores to a point in time; service level objectives with alerts | Done | – | `make pitr-restore-check`, `make monitoring-check` |
+| [P1-3](docs/p1-3-product-shell.md) | Start page, setup steps per website, one Account page, demo analytics in development only | Partly | The usability test with five people ([details](docs/p1-3-product-shell.md#not-done)) | `make dashboard-test`, `make test-browser` |
+| [P1-4](docs/p1-4-ai-quality.md) | AI quality: evaluation on made-up websites as a CI gate, answers in StreamScale's own words, AI errors in plain words | Done | – | `make guide-eval` |
+| [P1-5](docs/p1-5-browser-tests.md) | Browser tests: 12 journeys through the built product, every page checked with axe | Done | – | `make test-browser` |
+| [P2-1](docs/p2-1-status.md) | This table, and the test that keeps it complete | Done | – | `make test-unit` |
+| [P2-4](docs/p1-3-product-shell.md#not-done) | Tables that fit on phones | Planned | Everything; until then tables scroll sideways | – |
+
+Nothing runs at a public address yet: StreamScale has been run with Docker Compose and on a local test cluster only. Until
+then, visitors can be counted only where the browser reaches that machine.
 
 ## Prerequisites
 
@@ -287,40 +299,6 @@ curl -s -H "$AUTH" "http://127.0.0.1:8082/errors?limit=5"
 curl -s -H "$AUTH" "http://127.0.0.1:8082/metrics/events?interval=1m&limit=10"
 ```
 
-## Phase summaries
-
-**Phase 3 — analytics.** Tumbling 1s (`eps_1s`) and 1m (`metrics_1m`), sliding 5m/1m
-(`metrics_5m_slide_1m`); event time; computed from the stored events since Phase 12.1.
-[docs/phase-3.md](docs/phase-3.md)
-
-**Phase 4 — Redis.** Rolling per-second buckets, active users, sessions, per-user rate
-limiting; one atomic Lua script per inserted event; every key has a TTL; circuit
-breaker so Redis outages never block processing. [docs/phase-4.md](docs/phase-4.md)
-
-**Phase 5 — analytics-api.** Read-only REST over closed windows and live state; strict
-validation, one error envelope, keyset pagination, per-request timeouts, OpenAPI 3.0
-([analytics-api/api/openapi.yaml](analytics-api/api/openapi.yaml)). [docs/phase-5.md](docs/phase-5.md)
-
-**Phase 6 — dashboard.** React + TypeScript (Vite, Recharts), plus API endpoints for
-consumer lag, processing latency and recent errors. [docs/phase-6.md](docs/phase-6.md)
-
-**Phase 7 — extraction (milestones 7.1–7.3).** Authenticated URL submission (1–100 per job,
-idempotent), a Go egress proxy that checks every dialed IP (SSRF, including DNS
-rebinding), a Python worker with classification by magic bytes, headers and content,
-eleven connectors (HTML, rendered HTML, REST API, JSON, XML, CSV, PDF, DOCX, XLSX,
-images, ZIP) with sandboxed parsing, an isolated JavaScript renderer, news and
-e-commerce profiles, a versioned result schema, bounded retries via `extraction.retry`,
-DLQ, deterministic message IDs, and S3-compatible artifact storage.
-[docs/phase-7.md](docs/phase-7.md), [connectors](docs/extraction/connectors.md),
-[Kafka](docs/extraction/kafka.md), [schema](docs/extraction/schema.md),
-[security](docs/extraction/security.md)
-
-**Phase 8 — accounts and extraction in the dashboard.** Local accounts created by an
-admin CLI (Argon2id passwords, HttpOnly session cookie, CSRF token, login throttling),
-per-user API keys, per-owner access to every extraction route, retry, cancel + permanent
-delete, JSON/CSV export with CSV-injection guarding, PostgreSQL full-text search, and the
-dashboard pages for all of it. [docs/phase-8.md](docs/phase-8.md)
-
 ## Configuration
 
 | Variable | Default |
@@ -388,30 +366,18 @@ With Node.js installed: `cd dashboard && npm ci && npm run typecheck && npm test
 
 ## Docs
 
-- `docs/phase-1.md` — vertical slice
-- `docs/phase-2.md` — reliable processing
-- `docs/phase-3.md` — windowing strategy, state, time semantics, tradeoffs
-- `docs/phase-4.md` — Redis keys, TTLs, consistency and failure behavior
-- `docs/phase-5.md` — analytics API: endpoints, validation, pagination, errors, timeouts, anomalies
-- `docs/phase-6.md` — dashboard and the operational endpoints
-- `docs/phase-7.md` — extraction engine; `docs/extraction/` — connectors, Kafka, schema, security, ADR
-- `docs/specs/phase-7-cursor-spec.md` — Phase 7 specification and acceptance criteria
-- `docs/phase-8.md` — accounts, sessions, extraction operations, search, dashboard pages
-- `docs/specs/phase-8-spec.md` — Phase 8 specification and acceptance criteria
-- `docs/phase-9.md` — AI content intelligence: architecture, providers, validation, semantic search, evaluation
-- `docs/specs/phase-9-spec.md` — Phase 9 specification and acceptance criteria
-- `docs/phase-10.md` — duplicates, content hashing, versions and change detection, data lifecycle
-- `docs/specs/phase-10-spec.md` — Phase 10 specification and acceptance criteria
-- `docs/phase-11.md` — monitoring, alerts and tracing
-- `docs/phase-12.md` — running several copies, outages, secure connections, images, CI/CD,
-  Kubernetes, load and failure tests, backups
-- `docs/phase-13.md` — website reports ([user guide](docs/guides/website-reports.md)); `docs/specs/phase-13-spec.md` — specification
-- `docs/phase-14.md` — visitor tracking ([guide for website owners](docs/guides/visitor-tracking.md)); `docs/specs/phase-14-spec.md` — specification
-- `docs/phase-15.md` — a website's guide: load time, customers, appearance, reliability; `docs/specs/phase-15-spec.md` — specification
-- `docs/guides/` — [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
-  [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md),
-  [security](docs/guides/security.md), [backup and restore](docs/guides/backup.md)
-- `docs/specs/phase-12-spec.md` — Phase 12 specification and acceptance criteria
+What each part does, how it works and its limits: the documents linked in the [status table](#status). Besides these:
+
+- [docs/guides/](docs/guides/): for operators [architecture](docs/guides/architecture.md) (diagrams), [deployment](docs/guides/deployment.md),
+  [operations](docs/guides/operations.md), [incidents](docs/guides/incidents.md), [security](docs/guides/security.md),
+  [backup and restore](docs/guides/backup.md); for website owners [reports](docs/guides/website-reports.md),
+  [visitor tracking](docs/guides/visitor-tracking.md), [reliability](docs/guides/website-reliability.md)
+- [docs/extraction/](docs/extraction/): [connectors](docs/extraction/connectors.md), [Kafka](docs/extraction/kafka.md),
+  [result schema](docs/extraction/schema.md), [security](docs/extraction/security.md)
+- [docs/specs/](docs/specs/): specifications and acceptance criteria of phases 7 to 15
+- [docs/benchmarks/](docs/benchmarks/): measured results
+- [docs/event-retention.md](docs/event-retention.md): deleting old raw events
+- [docs/p1-live-update.md](docs/p1-live-update.md): the update of the Compose stack from P0 to P1, 2026-12-31
 
 ## Known limitations
 

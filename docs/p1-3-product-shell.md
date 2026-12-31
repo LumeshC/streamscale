@@ -45,4 +45,4 @@ the workloads whose local image was rebuilt: the tag stays the same, so their po
 - **The usability test**: five people without technical knowledge go from *add website* to *first report* to *the line of
   code* without help. This is the acceptance test of P1-3 and needs people.
 - Tables still scroll sideways on phones (P2-4); browser tests of these pages and focus handling came with [P1-5](p1-5-browser-tests.md).
-- The live stack is unchanged.
+- On the live stack since 2026-12-31 ([update](p1-live-update.md)).
