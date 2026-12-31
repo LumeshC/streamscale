@@ -43,7 +43,7 @@ the workloads whose local image was rebuilt: the tag stays the same, so their po
 ## Not done
 
 - **The usability test**: five people without technical knowledge go from *add website* to *first report* to *the line of
-  code* without help. This is the acceptance test of P1-3 and needs people.
+  code* without help. This is the acceptance test of P1-3 and needs people. The [script](guides/usability-test.md) is ready.
 - Browser tests of these pages and focus handling came with [P1-5](p1-5-browser-tests.md), tables that fit on phones with
   [P2-4](p2-4-phone-tables.md).
 - On the live stack since 2026-12-31 ([update](p1-live-update.md)).
