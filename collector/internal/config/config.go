@@ -24,6 +24,7 @@ type Config struct {
 
 	AddressRPS, AddressBurst int
 	SiteRPS, SiteBurst       int
+	SpikeVisits              int // per hour, network and website; 0: spikes are not reported
 	MaxConns                 int
 	QueueSize                int
 	MaxWait                  time.Duration // how long a visit waits for Kafka before it is lost
@@ -43,6 +44,7 @@ func Load() (Config, error) {
 		AddressBurst: envcfg.Int("COLLECTOR_ADDRESS_BURST", 60),
 		SiteRPS:      envcfg.Int("COLLECTOR_SITE_RPS", 200),
 		SiteBurst:    envcfg.Int("COLLECTOR_SITE_BURST", 1000),
+		SpikeVisits:  envcfg.Int("COLLECTOR_SPIKE_VISITS", 300),
 		MaxConns:     envcfg.Int("COLLECTOR_MAX_CONNS", 4096),
 		QueueSize:    envcfg.Int("COLLECTOR_QUEUE", 20000),
 		MaxWait:      time.Duration(envcfg.Int("COLLECTOR_MAX_WAIT_S", 60)) * time.Second,
@@ -60,6 +62,8 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("KAFKA_BROKERS and COLLECTOR_TOPIC must be set")
 	case c.AddressRPS < 1 || c.AddressBurst < 1 || c.SiteRPS < 1 || c.SiteBurst < 1:
 		return c, fmt.Errorf("COLLECTOR_*_RPS and COLLECTOR_*_BURST must be positive")
+	case c.SpikeVisits < 0:
+		return c, fmt.Errorf("COLLECTOR_SPIKE_VISITS must not be negative")
 	case c.MaxConns < 1 || c.QueueSize < 1:
 		return c, fmt.Errorf("COLLECTOR_MAX_CONNS and COLLECTOR_QUEUE must be positive")
 	case c.MaxWait < time.Second || c.MaxWait > 10*time.Minute:

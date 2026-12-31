@@ -197,6 +197,7 @@ workloads:
     addressBurst: 60
     siteRps: 200
     siteBurst: 1000
+    spikeVisits: 300 # per hour and copy from one network, and at least half: the owner gets a notice; 0: never
     # Every copy downloads the country database once a month through the egress proxy (DB-IP Country Lite, CC BY 4.0;
     # {month} stands for 2026-12). Empty: countries are unknown.
     countryDbUrl: "https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz"

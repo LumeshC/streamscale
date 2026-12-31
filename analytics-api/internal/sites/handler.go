@@ -92,6 +92,7 @@ type siteView struct {
 	TimeZone     string       `json:"time_zone"`
 	LastVisitAt  *time.Time   `json:"last_visit_at"`
 	LimitedAt    *time.Time   `json:"visits_limited_at"`
+	SpikeAt      *time.Time   `json:"visits_spike_at"`
 	Expected     *string      `json:"expected_text"` // Phase 15.2
 	Monitoring   MonitorState `json:"monitoring"`    // Phase 15.2
 	Business     *string      `json:"business"`      // Phase 15.3
@@ -155,7 +156,7 @@ func viewReport(r Report) reportView {
 func (h *Handler) viewSite(s Site) siteView {
 	v := siteView{SiteID: s.ID, URL: s.URL, Host: s.Host, Name: s.Name, CreatedAt: s.CreatedAt.UTC(),
 		PageLimit: pageLimits{h.Settings.DefaultPages, h.Settings.MaxPages},
-		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, Expected: s.Expected, Monitoring: s.Monitor, Business: s.Business}
+		Tracking:  s.Tracking, TimeZone: s.TimeZone, LastVisitAt: s.LastVisit, LimitedAt: s.Limited, SpikeAt: s.Spike, Expected: s.Expected, Monitoring: s.Monitor, Business: s.Business}
 	v.Monitoring.settle(time.Now(), missedChecks*h.Settings.CheckEvery)
 	v.Verification = h.viewVerification(s, time.Now())
 	if s.Latest != nil {

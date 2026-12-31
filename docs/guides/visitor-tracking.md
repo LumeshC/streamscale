@@ -41,8 +41,9 @@ If the website sends a Content Security Policy, add the address in that line to 
 **Never stored:** the IP address, the full browser description, the cookie's value, other page parameters, the rest of the
 referring address, and anything typed on the page.
 
-The IP address reaches the collector, as with every web request. There it is used for two things, in memory: to look up the country in
-a local file, and to limit the number of requests. It is not passed on to anybody.
+The IP address reaches the collector, as with every web request. There it is used for three things, in memory: to look up the country in
+a local file, to limit the number of requests, and to notice when most visits come from one network. For the last, the shortened
+address is remembered for up to an hour. It is not passed on to anybody.
 
 ### The cookie
 
@@ -98,8 +99,14 @@ The operator processes these data for you. Many countries ask for a written agre
 - For more than 7 days there are visitors per day, not a total: it is no longer known who came on several days.
 - **There is a daily limit.** At most 500,000 visits are stored per website and day (UTC); the operator can change that. If more arrive, the *Visitors* page
   says so and the rest of the day is missing.
-- **Visits can be forged.** The key in the line is public, and somebody can send made-up visits with a program. Do not base payments on
-  these numbers. If it happens, *Settings* can make a new key; the old one then stops counting.
+- **Visits can be forged.** The key in the line is public, and somebody can send made-up visits with a program: pages, referring
+  websites, campaigns, actions and visitors alike. Do not base payments, prices or bonuses on these numbers.
+- **A notice about one network.** If at least half of an hour's visits, and at least 300, come from one network, the *Visitors* page says so for 7
+  days. The reason can be harmless: a test, an office, a school. The visits are counted all the same. Made-up visits from many
+  networks at once are not noticed. No notice is therefore no proof that all visits are real.
+- **What to do about false visits.** Compare with your own sources, such as orders or the log of your web server. *Settings* can make a new key; the
+  old one then stops counting, and you have to change the line on your pages. That stops programs that use the old key, not somebody who
+  reads the new one from your page. Single false visits cannot be removed; you can only delete all statistics.
 - If StreamScale cannot be reached, your website works as usual. Those visits are missing.
 
 ## For operators

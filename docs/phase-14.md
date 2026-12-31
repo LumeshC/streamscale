@@ -65,6 +65,7 @@ Paths are kept as they are. If a website puts personal data in its paths (`/user
 | `COLLECTOR_TRUSTED_PROXIES` | none | CIDRs of your reverse proxies. **Behind a proxy this must be set:** otherwise all visitors share one address, one limit and one country |
 | `COLLECTOR_ADDRESS_RPS`, `_BURST` | 10, 60 | per IPv4 address or IPv6 /64 |
 | `COLLECTOR_SITE_RPS`, `_BURST` | 200, 1000 | per website |
+| `COLLECTOR_SPIKE_VISITS` | 300 | per hour from one network, and at least half: a notice for the owner ([P2-6](p2-6-visitor-limits.md)) |
 | `COLLECTOR_COUNTRY_DB` | none | path of the MMDB file |
 | `COLLECTOR_COUNTRY_DB_URL` | none | the collector downloads that file itself every month; `{month}` stands for `2026-12` |
 | `COLLECTOR_DRAIN_S` | 0, chart: 5 | seconds of answering after the signal to stop, so that updates lose no visit |

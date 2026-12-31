@@ -366,6 +366,18 @@ func TestSiteVisitsDailyLimit(t *testing.T) {
 	if n := scalar(t, ctx, pool, `SELECT count(*) FROM sites WHERE visits_limited_at IS NOT NULL`); n != 1 {
 		t.Errorf("%d websites were told", n)
 	}
+	// P2-6: a spike is a notice for the owner; the visits are treated like all others.
+	marked, foreign := aVisit(r, calm, time.Now()), aVisit(r, calm, time.Now())
+	marked.Spike, foreign.Spike, foreign.Key = true, true, flooded.key // foreign: the key of one website, the address of another
+	if n, err := s.Add(ctx, []visit.Event{marked, foreign}); err != nil || n["stored"] != 1 || n["other_host"] != 1 {
+		t.Errorf("spike: %v %v", n, err)
+	}
+	if n := scalar(t, ctx, pool, `SELECT count(*) FROM sites WHERE visits_spike_at IS NOT NULL AND site_id = $1`, calm.id); n != 1 {
+		t.Error("the owner was not told about the spike")
+	}
+	if n := scalar(t, ctx, pool, `SELECT count(*) FROM sites WHERE visits_spike_at IS NOT NULL`); n != 1 {
+		t.Errorf("%d websites have a spike", n)
+	}
 	// The next day begins at zero.
 	if _, err := pool.Exec(ctx, `UPDATE sites SET visits_day = visits_day - 1`); err != nil {
 		t.Fatal(err)

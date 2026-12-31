@@ -102,7 +102,7 @@ var Grants = map[string]map[string]string{
 // ColumnGrants are privileges on single columns, on top of Grants.
 var ColumnGrants = map[string]map[string]string{
 	// The processor counts visits; it can change nothing else of a website (address, owner, key).
-	"sites": {Processor: "UPDATE (last_visit_at, visits_day, visits_today, visits_limited_at)"},
+	"sites": {Processor: "UPDATE (last_visit_at, visits_day, visits_today, visits_limited_at, visits_spike_at)"},
 }
 
 // builtinRoles are PostgreSQL's predefined roles a purpose is a member of.

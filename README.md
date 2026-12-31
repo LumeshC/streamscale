@@ -64,6 +64,7 @@ the agreed scope is open. **Planned**: not started. A test keeps the table compl
 | [P2-2](docs/p2-2-migrations-demo.md) | The database schema in a package of its own; the demo routes under `/v1/demo` | Done | – | `make test-e2e` |
 | [P2-4](docs/p2-4-phone-tables.md) | Tables that fit on phones: every row a card; one stylesheet per topic | Done | – | `make test-browser` |
 | [P2-5](docs/p2-5-logs-ports.md) | Logs without search terms and emailed secrets; the local stack answers only its own computer | Done | – | `make test-browser` |
+| [P2-6](docs/p2-6-visitor-limits.md) | A notice when most visits come from one network; the limits of visitor counts explained | Done | – | `make test-extraction-e2e` |
 
 Nothing runs at a public address yet: StreamScale has been run with Docker Compose and on a local test cluster only. Until
 then, visitors can be counted only where the browser reaches that machine.

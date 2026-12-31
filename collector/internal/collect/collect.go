@@ -42,6 +42,7 @@ type Options struct {
 	TrustedProxies           []netip.Prefix
 	AddressRPS, AddressBurst int
 	SiteRPS, SiteBurst       int
+	SpikeVisits              int // visits per hour from one network that are many for a website; 0: never
 }
 
 // Handler serves the script and takes visits.
@@ -49,6 +50,7 @@ type Handler struct {
 	o         Options
 	addresses *limiter[netip.Prefix]
 	sites     *limiter[string]
+	spikes    *spikes
 	etag      string
 	now       func() time.Time
 }
@@ -57,7 +59,8 @@ func New(o Options) *Handler {
 	sum := sha256.Sum256(script)
 	return &Handler{o: o, now: time.Now, etag: `"` + hex.EncodeToString(sum[:8]) + `"`,
 		addresses: newLimiter[netip.Prefix](o.AddressRPS, o.AddressBurst, maxKeys),
-		sites:     newLimiter[string](o.SiteRPS, o.SiteBurst, maxKeys)}
+		sites:     newLimiter[string](o.SiteRPS, o.SiteBurst, maxKeys),
+		spikes:    newSpikes(o.SpikeVisits, maxKeys)}
 }
 
 // Mux returns the public routes.
@@ -128,6 +131,9 @@ func (h *Handler) take(w http.ResponseWriter, r *http.Request) string {
 	}
 	if !h.sites.allow(e.Key) {
 		return siteLimited
+	}
+	if e.Spike = h.spikes.seen(e.Key, addr); e.Spike {
+		h.o.Metrics.spikes.Inc()
 	}
 	e.ID, e.Time = uuid.NewString(), h.now().UTC().Truncate(time.Millisecond)
 	e.Device, e.Browser = device, browser
@@ -252,7 +258,7 @@ func cut(s string, max int) string {
 }
 
 // visitor returns the visitor's address: the sender's, or, behind a trusted proxy, the last one in
-// X-Forwarded-For that is not such a proxy. It is used for the limits and the country, then forgotten.
+// X-Forwarded-For that is not such a proxy. It is used for the limits, spikes and the country, then forgotten.
 func (h *Handler) visitor(r *http.Request) (netip.Addr, bool) {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {

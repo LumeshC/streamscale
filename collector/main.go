@@ -72,7 +72,7 @@ func main() {
 
 	h := collect.New(collect.Options{Country: countries.Of, Add: queue.Add, Metrics: metrics,
 		TrustedProxies: cfg.TrustedProxies, AddressRPS: cfg.AddressRPS, AddressBurst: cfg.AddressBurst,
-		SiteRPS: cfg.SiteRPS, SiteBurst: cfg.SiteBurst})
+		SiteRPS: cfg.SiteRPS, SiteBurst: cfg.SiteBurst, SpikeVisits: cfg.SpikeVisits})
 	var draining atomic.Bool
 	srv := &http.Server{
 		Handler:           closeWhen(&draining, h.Mux()),

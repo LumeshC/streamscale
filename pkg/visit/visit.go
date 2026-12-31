@@ -44,6 +44,8 @@ type Event struct {
 	// Entry: the visitor came from outside the website (or the browser does not say from where). A
 	// Consent repeats Entry, Referrer and the utm values of the page view it was given on.
 	Entry bool `json:"entry,omitempty"`
+	// Spike: one network has sent the website most of its visits within the hour, and many. Which one is not said.
+	Spike bool `json:"spike,omitempty"`
 }
 
 // ValidKey reports whether s has the form of a tracking key or a cookie value: 32 lower-case

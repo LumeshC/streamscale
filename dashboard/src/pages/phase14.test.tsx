@@ -180,6 +180,18 @@ describe("visitors page", () => {
     expect(screen.queryByText(/More visits arrived/)).not.toBeInTheDocument();
   });
 
+  it("says when most visits came from one network, and stops saying so after a week", async () => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    api({ current: () => site({ visits_spike_at: ago(1) }) });
+    const { unmount } = renderAt(`/websites/${ID}/visitors`);
+    expect(await screen.findByText(/came from one network/)).toHaveTextContent("They are all counted.");
+    unmount();
+    api({ current: () => site({ visits_spike_at: ago(8) }) });
+    renderAt(`/websites/${ID}/visitors`);
+    expect(await screen.findByLabelText("Time zone of the days")).toBeInTheDocument();
+    expect(screen.queryByText(/came from one network/)).not.toBeInTheDocument();
+  });
+
   it("changes settings, and deletes only after a confirmation", async () => {
     const user = userEvent.setup();
     let now = site();

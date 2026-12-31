@@ -63,6 +63,13 @@ export default function VisitorsPage({ siteId }: { siteId: string }) {
             from the statistics. If that is far more than you expect, somebody may be sending false visits; a new key under Settings may stop it.
           </div>
         ) : null}
+        {site.visits_spike_at && Date.now() - Date.parse(site.visits_spike_at) < 7 * 86_400_000 ? (
+          <div className="notice" role="note">
+            At least half of the visits within an hour came from one network, last {formatAgo(new Date(site.visits_spike_at))}. That can be a
+            test, an office or school, or somebody sending false visits. They are all counted. If you do not know the reason, treat these
+            days with care; a new key under Settings stops programs that use the old one.
+          </div>
+        ) : null}
         {visited ? null : <Connect site={site} installation={installation} />}
       </div>
       {visited ? <Statistics site={site} /> : null}
