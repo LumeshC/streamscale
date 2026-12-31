@@ -39,7 +39,6 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/client"
 	"github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -215,25 +214,7 @@ func setupExtraction(t *testing.T, ctx context.Context) *xenv {
 		t.Fatalf("bucket: %v", err)
 	}
 
-	// Fixed names, so a run replaces the images of the last one; `make test-extraction-e2e` removes
-	// the replaced ones by this label.
-	build := func(dockerfile, target string) testcontainers.FromDockerfile {
-		var out bytes.Buffer
-		t.Cleanup(func() { // the error of a failed build names the command, not its reason
-			if s := out.String(); t.Failed() && s != "" && !strings.Contains(s, "Successfully built") {
-				t.Logf("building %s:\n%s", dockerfile, s[max(0, len(s)-6000):])
-			}
-		})
-		return testcontainers.FromDockerfile{Context: root, Dockerfile: dockerfile, KeepImage: true, BuildLogWriter: &out,
-			Repo: "streamscale-e2e", Tag: filepath.Base(filepath.Dir(dockerfile)),
-			BuildOptionsModifier: func(o *client.ImageBuildOptions) {
-				o.Target = target
-				if o.Labels == nil {
-					o.Labels = map[string]string{}
-				}
-				o.Labels["streamscale.e2e"] = "true"
-			}}
-	}
+	build := func(dockerfile, target string) testcontainers.FromDockerfile { return imageOf(t, dockerfile, target) }
 
 	siteCA, siteCerts := siteCertificates(t)
 	fx, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -571,6 +552,7 @@ func errCodeOf(s map[string]any) string {
 }
 
 func TestExtractionPipeline(t *testing.T) {
+	buildImages(t, extractionImages(t)...)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	e := setupExtraction(t, ctx)

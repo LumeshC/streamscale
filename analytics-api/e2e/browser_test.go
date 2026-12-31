@@ -7,7 +7,6 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +17,8 @@ import (
 )
 
 func TestBrowserJourneys(t *testing.T) {
+	buildImages(t, append(extractionImages(t), imageOf(t, "analytics-api/Dockerfile", ""),
+		dashboardImage(t, "dashboard", "Dockerfile"), dashboardImage(t, "browser", "e2e/Dockerfile"))...)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	e := setupExtraction(t, ctx)
@@ -30,12 +31,6 @@ func TestBrowserJourneys(t *testing.T) {
 		}
 	}
 
-	dashboardDir := filepath.Join(repoRoot(), "dashboard")
-	fromDashboard := func(tag, dockerfile string) testcontainers.FromDockerfile {
-		d := e.build("dashboard/Dockerfile", "")
-		d.Context, d.Dockerfile, d.Tag = dashboardDir, dockerfile, tag
-		return d
-	}
 	start := func(name string, req testcontainers.ContainerRequest, aliases ...string) testcontainers.Container {
 		t.Helper()
 		req.Networks = []string{e.public}
@@ -78,10 +73,10 @@ func TestBrowserJourneys(t *testing.T) {
 			"SITE_CHECK_REFERENCE_URLS": "http://good.test/",
 		},
 		ExposedPorts: []string{"8082/tcp"}, WaitingFor: wait.ForHTTP("/health").WithPort("8082/tcp")}, "analytics-api")
-	dashboard := start("dashboard", testcontainers.ContainerRequest{FromDockerfile: fromDashboard("dashboard", "Dockerfile"),
+	dashboard := start("dashboard", testcontainers.ContainerRequest{FromDockerfile: dashboardImage(t, "dashboard", "Dockerfile"),
 		ExposedPorts: []string{"8080/tcp"}, WaitingFor: wait.ForHTTP("/healthz").WithPort("8080/tcp")}, "app.test")
 
-	br := start("browser", testcontainers.ContainerRequest{FromDockerfile: fromDashboard("browser", "e2e/Dockerfile"),
+	br := start("browser", testcontainers.ContainerRequest{FromDockerfile: dashboardImage(t, "browser", "e2e/Dockerfile"),
 		Env:        map[string]string{"BASE_URL": "http://app.test:8080", "MAIL_URL": "http://mail.test:8025", "USER_PASSWORD": userPassword},
 		WaitingFor: wait.ForExit().WithExitTimeout(15 * time.Minute)})
 	logs, err := br.Logs(ctx)

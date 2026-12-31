@@ -20,7 +20,7 @@ jobs:
   e2e:
     name: End to end (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 65 # more than the suites' own limits: up to 20 minutes for the images, 25 for the tests
     permissions:
       contents: read
     strategy:

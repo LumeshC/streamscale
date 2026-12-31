@@ -6,13 +6,11 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -32,15 +30,14 @@ func containerLog(t *testing.T, ctx context.Context, c testcontainers.Container)
 }
 
 func TestBrowserLog(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	buildImages(t, dashboardImage(t, "dashboard", "Dockerfile"))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{Started: true,
 		ContainerRequest: testcontainers.ContainerRequest{
-			FromDockerfile: testcontainers.FromDockerfile{Context: filepath.Join(repoRoot(), "dashboard"),
-				Repo: "streamscale-e2e", Tag: "dashboard", KeepImage: true,
-				BuildOptionsModifier: func(o *client.ImageBuildOptions) { o.Labels = map[string]string{"streamscale.e2e": "true"} }},
-			Env:          map[string]string{"DASHBOARD_API_URL": "http://127.0.0.1:9"}, // nobody answers: nginx has errors to report
-			ExposedPorts: []string{"8080/tcp"}, WaitingFor: wait.ForHTTP("/healthz").WithPort("8080/tcp")}})
+			FromDockerfile: dashboardImage(t, "dashboard", "Dockerfile"),
+			Env:            map[string]string{"DASHBOARD_API_URL": "http://127.0.0.1:9"}, // nobody answers: nginx has errors to report
+			ExposedPorts:   []string{"8080/tcp"}, WaitingFor: wait.ForHTTP("/healthz").WithPort("8080/tcp")}})
 	if c != nil {
 		t.Cleanup(func() { _ = c.Terminate(context.Background()) })
 	}
