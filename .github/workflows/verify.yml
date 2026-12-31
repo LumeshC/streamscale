@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [test-e2e, test-extraction-e2e, worker-test-integration, intelligence-test-integration]
+        suite: [test-e2e, test-extraction-e2e, test-browser, worker-test-integration, intelligence-test-integration]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,11 +36,20 @@ jobs:
           go-version-file: go.mod
       # Ubuntu 24.04 blocks the user namespaces that Chromium's own sandbox needs; the renderer
       # keeps that sandbox on in the tests, as in production.
-      - if: matrix.suite == 'test-extraction-e2e'
+      - if: matrix.suite == 'test-extraction-e2e' || matrix.suite == 'test-browser'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make "$SUITE"
         env:
           SUITE: ${{ matrix.suite }}
+      # Screenshots and traces of the journeys that failed; the accounts and websites in them are made up.
+      - if: failure() && matrix.suite == 'test-browser'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-results
+          path: .scans/browser-results.tgz
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The whole system on an empty k3s: one command deploys it, then events, extraction, network
   # policies, a second deploy that changes nothing, backup, and a failed and repeated restore.

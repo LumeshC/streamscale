@@ -6,6 +6,7 @@ import { DataTable } from "../components/DataTable";
 import { JobStatusBadge } from "../components/extraction/badges";
 import { ExtractionTabs } from "../components/extraction/ExtractionTabs";
 import { SubmitForm } from "../components/extraction/SubmitForm";
+import { PageTitle } from "../components/PageTitle";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatCount, formatDateTime } from "../lib/format";
@@ -188,6 +189,7 @@ export function ExtractionsPage() {
       ) : null}
       <div className="span-12">
         <ExtractionTabs current="jobs" />
+        <PageTitle title="Data extraction" />
         <Overview />
       </div>
       <div className="span-12">

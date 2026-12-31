@@ -7,6 +7,7 @@ import { MonitorBadge, monitorLabel } from "../components/sites/reliability";
 import { ReportStatusBadge } from "../components/sites/ReportStatusBadge";
 import { nextStep, progress, setupHidden, setupSteps } from "../components/sites/setup";
 import { verificationLabel } from "../components/sites/Verification";
+import { PageTitle } from "../components/PageTitle";
 import { ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatAgo, formatCount, formatDateTime } from "../lib/format";
@@ -37,6 +38,9 @@ export function WebsitesPage() {
   );
   return (
     <main className="grid">
+      <div className="span-12">
+        <PageTitle title="Websites" />
+      </div>
       {location.search.get("deleted") === "1" ? (
         <div className="span-12 notice" role="status">
           The website, its reports and its visitor statistics were deleted.
@@ -85,7 +89,8 @@ export function WebsitesPage() {
                       header: "Latest report",
                       render: (s) =>
                         s.latest_report ? (
-                          <Link to={`/websites/${s.site_id}/report`} aria-label={`Latest report of ${s.name}`} className="plain">
+                          <Link to={`/websites/${s.site_id}/report`} className="plain">
+                            <span className="sr-only">Latest report of {s.name}: </span>
                             <ReportStatusBadge report={s.latest_report} /> <small>{formatDateTime(s.latest_report.created_at)}</small>
                           </Link>
                         ) : (
@@ -236,11 +241,13 @@ function AddSite() {
         have it scanned
       </label>
       {problems.length ? (
-        <ul id="site-problems" className="field-errors" role="alert">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
+        <div role="alert">
+          <ul id="site-problems" className="field-errors">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <div>
         <button type="submit" className="btn btn-primary" disabled={busy}>

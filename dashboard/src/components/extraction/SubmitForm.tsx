@@ -87,13 +87,11 @@ export function SubmitForm() {
 
   return (
     <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="Submit URLs for extraction">
-      <div className="segmented" role="tablist" aria-label="Submission type">
+      <div className="segmented" role="group" aria-label="Submission type">
         {(["single", "batch"] as const).map((m) => (
           <button
             key={m}
             type="button"
-            role="tab"
-            aria-selected={mode === m}
             aria-pressed={mode === m}
             onClick={() => {
               setMode(m);
@@ -162,11 +160,13 @@ export function SubmitForm() {
       </div>
       <AIChoices value={ai} onChange={setAi} idPrefix="submit" />
       {problems.length ? (
-        <ul id="submit-problems" className="field-errors" role="alert">
-          {problems.map((p, i) => (
-            <li key={i}>{p}</li>
-          ))}
-        </ul>
+        <div role="alert">
+          <ul id="submit-problems" className="field-errors">
+            {problems.map((p, i) => (
+              <li key={i}>{p}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {formError ? (
         <div className="form-error" role="alert">

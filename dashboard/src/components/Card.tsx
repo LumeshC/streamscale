@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { PollState } from "../hooks/usePolling";
 import { EmptyState, ErrorState, LoadingState } from "./States";
 import { AlertTriangle } from "./Icons";
+import { PageTitle } from "./PageTitle";
 
 interface CardProps {
   title: string;
@@ -10,16 +11,18 @@ interface CardProps {
   className?: string;
   children: ReactNode;
   id?: string;
+  /** Its title is the title of the page (h1). */
+  page?: boolean;
 }
 
 /** A dashboard section frame: title, optional subtitle and actions, body. */
-export function Card({ title, subtitle, actions, className = "", children, id }: CardProps) {
+export function Card({ title, subtitle, actions, className = "", children, id, page }: CardProps) {
   const headingId = id ? `${id}-title` : undefined;
   return (
     <section className={`card ${className}`} aria-labelledby={headingId} id={id}>
       <header className="card-head">
         <div>
-          <h2 id={headingId}>{title}</h2>
+          {page ? <PageTitle id={headingId} title={title} /> : <h2 id={headingId}>{title}</h2>}
           {subtitle ? <p>{subtitle}</p> : null}
         </div>
         {actions ? <div className="card-actions">{actions}</div> : null}

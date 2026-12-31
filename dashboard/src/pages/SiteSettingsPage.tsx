@@ -23,7 +23,7 @@ export function SiteSettingsPage({ siteId }: { siteId: string }) {
     <main className="grid">
       <div className="span-12">
         <BackLink />
-        <SiteTabs siteId={siteId} current="settings" />
+        <SiteTabs siteId={siteId} current="settings" name={site?.name} />
         {state.loading ? <LoadingState height={320} label="Loading website" /> : null}
         {state.error && !site ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
         {site && justVerified ? (

@@ -36,19 +36,20 @@ export default function ReliabilityPage({ siteId }: { siteId: string }) {
       ]);
       return { site, reliability, weeks: weeks.data };
     },
-    `${siteId} ${period}`,
+    siteId,
     (d) => {
       const m = d?.reliability.monitoring;
       if (!d || m?.state === "starting" || d.weeks.some((w) => !w.digest)) return 5000;
       return m?.enabled ? 60_000 : null;
     },
+    period,
   );
   const d = state.data;
   return (
     <main className="grid">
       <div className="span-12">
         <BackLink />
-        <SiteTabs siteId={siteId} current="reliability" />
+        <SiteTabs siteId={siteId} current="reliability" name={d?.site.name} />
         {state.loading ? <LoadingState height={320} label="Loading reliability" /> : null}
         {state.error && !d ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
         {state.error && d ? (

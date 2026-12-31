@@ -78,6 +78,7 @@ export function SearchPage() {
       <ExtractionTabs current="search" />
       <Card
         title="Search documents"
+        page
         subtitle={
           mode === "semantic"
             ? "Search by meaning over pages that ran “Searchable by meaning”"
@@ -97,13 +98,11 @@ export function SearchPage() {
               aria-describedby={inputError ? "search-err" : undefined}
             />
           </label>
-          <div className="segmented" role="radiogroup" aria-label="Search mode">
+          <div className="segmented" role="group" aria-label="Search mode">
             {(["text", "semantic"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
-                role="radio"
-                aria-checked={draftMode === m}
                 aria-pressed={draftMode === m}
                 onClick={() => setDraftMode(m)}
               >

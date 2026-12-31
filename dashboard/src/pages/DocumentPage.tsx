@@ -4,6 +4,8 @@ import { useState } from "react";
 import { api, type ChangeSummary, type DocumentVersion, type Hunk, type KeyedChange } from "../api/extraction";
 import { Card } from "../components/Card";
 import { DataTable } from "../components/DataTable";
+import { PageTitle } from "../components/PageTitle";
+import { ScrollArea } from "../components/ScrollArea";
 import { ErrorState, LoadingState } from "../components/States";
 import { useResource } from "../hooks/useResource";
 import { formatDateTime } from "../lib/format";
@@ -52,7 +54,7 @@ const show = (v: unknown) => (v == null ? "—" : typeof v === "string" ? v : JS
 function Changes({ title, rows }: { title: string; rows?: KeyedChange[] }) {
   if (!rows?.length) return null;
   return (
-    <div className="table-wrap">
+    <ScrollArea label={title}>
       <table className="data">
         <caption>{title}</caption>
         <thead>
@@ -74,7 +76,7 @@ function Changes({ title, rows }: { title: string; rows?: KeyedChange[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -128,9 +130,20 @@ function Compare({ documentId, from, to }: { documentId: string; from: number; t
 export function DocumentPage({ documentId }: { documentId: string }) {
   const state = useResource((signal) => api.getDocument(documentId, signal), documentId);
   const [pair, setPair] = useState<[number, number] | null>(null);
-  if (state.loading) return <LoadingState height={240} label="Loading document" />;
+  if (state.loading) {
+    return (
+      <main>
+        <LoadingState height={240} label="Loading document" />
+      </main>
+    );
+  }
   if (!state.data) {
-    return <main>{state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}</main>;
+    return (
+      <main>
+        <PageTitle title="Document history" />
+        {state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
+      </main>
+    );
   }
   const { document: doc, versions } = state.data;
   const available = versions.filter((v) => v.content_available).map((v) => v.version);
@@ -144,6 +157,7 @@ export function DocumentPage({ documentId }: { documentId: string }) {
         </p>
         <Card
           title="Document history"
+          page
           subtitle={doc.canonical_url}
           id="document"
           actions={<span className="pill">{versions.length === 1 ? "1 version" : `${versions.length} versions`}</span>}

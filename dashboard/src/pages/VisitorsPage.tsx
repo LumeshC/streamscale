@@ -9,6 +9,7 @@ import { InstallSteps } from "../components/sites/Installation";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { firstDay, formatDay, PERIODS, periodOf, todayIn, valueLabel, visitorsNote } from "../components/sites/visits";
 import { VisitSettings } from "../components/sites/VisitSettings";
+import { PageTitle } from "../components/PageTitle";
 import { EmptyState, ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
 import { type View, ViewToggle } from "../components/ViewToggle";
@@ -39,6 +40,7 @@ export default function VisitorsPage({ siteId }: { siteId: string }) {
     return (
       <main>
         <BackLink />
+        <PageTitle title="Visitors" />
         {state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
       </main>
     );
@@ -49,7 +51,7 @@ export default function VisitorsPage({ siteId }: { siteId: string }) {
     <main className="grid">
       <div className="span-12">
         <BackLink />
-        <SiteTabs siteId={siteId} current="visitors" />
+        <SiteTabs siteId={siteId} current="visitors" name={site.name} />
         {!site.tracking ? (
           <div className="notice" role="note">
             Counting is switched off: new visits are ignored. You can switch it on again under Settings.

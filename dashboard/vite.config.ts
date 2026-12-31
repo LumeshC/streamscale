@@ -19,6 +19,7 @@ export default defineConfig({
     },
   },
   test: {
+    include: ["src/**/*.test.{ts,tsx}"], // e2e/ runs in a real browser (make test-browser)
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],

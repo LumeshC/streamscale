@@ -202,7 +202,7 @@ describe("search by meaning", () => {
     expect(container.querySelector("mark")).toBeNull(); // semantic snippets are plain text
     expect(screen.getByText("a [[fermented]] bread")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/v1/search")!.url.searchParams.get("mode")).toBe("semantic");
-    expect(screen.getByRole("radio", { name: "Meaning" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "Meaning" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("explains when the AI service cannot embed the query", async () => {

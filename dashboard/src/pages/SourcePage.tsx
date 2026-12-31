@@ -15,7 +15,7 @@ export function SourcePage({ jobId, sourceId }: { jobId: string; sourceId: strin
         <Link to={`/extractions/${jobId}`}>← Back to the job</Link>
       </p>
       <VersionNote jobId={jobId} sourceId={sourceId} />
-      <Card title={state.data?.title ?? "Extraction result"} subtitle={state.data?.source_url ?? undefined} id="result">
+      <Card title={state.data?.title ?? "Extraction result"} subtitle={state.data?.source_url ?? undefined} id="result" page>
         {state.loading ? (
           <LoadingState height={320} label="Loading result" />
         ) : state.data ? (

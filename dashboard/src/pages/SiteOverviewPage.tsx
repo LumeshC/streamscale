@@ -10,6 +10,7 @@ import { SetupChecklist } from "../components/sites/SetupChecklist";
 import { BackLink, SiteTabs } from "../components/sites/SiteTabs";
 import { VerifyNotice } from "../components/sites/Verification";
 import { firstDay, todayIn } from "../components/sites/visits";
+import { PageTitle } from "../components/PageTitle";
 import { ErrorState, LoadingState } from "../components/States";
 import { StatTile } from "../components/StatTile";
 import { StatusBadge } from "../components/StatusBadge";
@@ -47,6 +48,7 @@ export function SiteOverviewPage({ siteId }: { siteId: string }) {
     return (
       <main>
         <BackLink />
+        <PageTitle title="Website" />
         {state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
       </main>
     );
@@ -67,7 +69,7 @@ export function SiteOverviewPage({ siteId }: { siteId: string }) {
         <DownNotice site={site} />
         {hidden || !left ? <VerifyNotice site={site} /> : null}
         <div className="page-head">
-          <h2>{site.name}</h2>
+          <PageTitle title={site.name} />
           <ExternalLink href={site.url} />
           {left && hidden ? (
             <button className="btn btn-ghost" onClick={() => hide(false)}>

@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { Dashboard } from "./pages/AnalyticsPage";
 import { DashboardProvider } from "./hooks/useDashboard";
+import { RouterProvider } from "./lib/router";
 import { lagTone } from "./sections/ConsumerLag";
 import { mockFetch } from "./test-utils";
 
@@ -41,9 +42,11 @@ describe("Dashboard", () => {
   it("renders all ten sections from the API, including per-section failures", async () => {
     const { calls } = mockFetch(fixtures);
     render(
-      <DashboardProvider initialRefreshMs={0}>
-        <Dashboard />
-      </DashboardProvider>,
+      <RouterProvider>
+        <DashboardProvider initialRefreshMs={0}>
+          <Dashboard />
+        </DashboardProvider>
+      </RouterProvider>,
     );
 
     for (const title of [

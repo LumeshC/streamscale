@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { Link, useRouter } from "../lib/router";
 
@@ -15,15 +15,26 @@ const ADMIN_NAV = [
 
 /** App frame: brand and, once signed in, the primary navigation and the user. */
 export function Shell({ children }: { children: ReactNode }) {
-  const { location } = useRouter();
+  const { location, wantFocus } = useRouter();
+  const content = useRef<HTMLDivElement>(null);
   const { status, me, logout } = useAuth();
   return (
     <div className="app">
+      <a
+        href="#content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault(); // the address and the history stay as they are
+          content.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <header className="shell">
-        <Link to="/" className="brand" aria-label="StreamScale home">
+        <Link to="/" className="brand">
           <img src="/favicon.svg" width={28} height={28} alt="" />
           <div>
-            <h1>StreamScale</h1>
+            <strong>StreamScale</strong>
             <p>Website health and visitors</p>
           </div>
         </Link>
@@ -42,14 +53,19 @@ export function Shell({ children }: { children: ReactNode }) {
               <span className="who-email" title={me.email ?? me.principal}>
                 {me.email ?? me.principal}
               </span>
-              <button className="btn btn-ghost" onClick={() => void logout()}>
+              <button className="btn btn-ghost" onClick={() => {
+                  wantFocus();
+                  void logout();
+                }}>
                 Sign out
               </button>
             </>
           ) : null}
         </div>
       </header>
-      {children}
+      <div id="content" ref={content} tabIndex={-1}>
+        {children}
+      </div>
     </div>
   );
 }

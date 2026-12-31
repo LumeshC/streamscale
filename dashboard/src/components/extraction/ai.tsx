@@ -16,6 +16,7 @@ import { useResource } from "../../hooks/useResource";
 import { formatDateTime, humanize } from "../../lib/format";
 import { AIFailure } from "../AIFailure";
 import { Card } from "../Card";
+import { ScrollArea } from "../ScrollArea";
 import { ErrorState, LoadingState } from "../States";
 import { StatusBadge, type Tone } from "../StatusBadge";
 
@@ -217,7 +218,7 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
       return (
         <>
           {ents.length ? (
-            <div className="table-wrap">
+            <ScrollArea label="Named entities">
               <table className="data">
                 <caption className="sr-only">Named entities</caption>
                 <thead>
@@ -243,7 +244,7 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           ) : (
             <p className="muted">No named entities found.</p>
           )}
@@ -265,7 +266,7 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
             Only <strong>found</strong> values are in the extracted data; uncertain values are proposals the text does
             not support.
           </p>
-          <div className="table-wrap">
+          <ScrollArea label="Extracted fields">
             <table className="data">
               <caption className="sr-only">Extracted fields</caption>
               <thead>
@@ -298,7 +299,7 @@ export function FeatureOutput({ feature, out }: { feature: AIFeature; out: Obj }
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
           <Truncated out={out} />
         </>
       );

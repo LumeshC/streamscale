@@ -6,6 +6,7 @@ import { DataTable } from "../components/DataTable";
 import { Confirm } from "../components/extraction/Confirm";
 import { JobAICard } from "../components/extraction/ai";
 import { JobStatusBadge, SourceStatusBadge, typeLabel, versionLabel } from "../components/extraction/badges";
+import { PageTitle } from "../components/PageTitle";
 import { ErrorState, LoadingState } from "../components/States";
 import { backoffDelay, useResource } from "../hooks/useResource";
 import { formatDateTime, humanize } from "../lib/format";
@@ -32,11 +33,18 @@ export function JobPage({ jobId }: { jobId: string }) {
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  if (state.loading) return <LoadingState height={320} label="Loading job" />;
+  if (state.loading) {
+    return (
+      <main>
+        <LoadingState height={320} label="Loading job" />
+      </main>
+    );
+  }
   if (!state.data) {
     return (
       <main>
         <BackLink />
+        <PageTitle title="Extraction job" />
         {state.error ? <ErrorState error={state.error} onRetry={state.reload} /> : null}
       </main>
     );
@@ -90,6 +98,7 @@ export function JobPage({ jobId }: { jobId: string }) {
         <BackLink />
         <Card
           title="Extraction job"
+          page
           subtitle={
             <>
               Created {formatDateTime(job.created_at)} · profile {job.profile} · JavaScript {job.render}

@@ -32,6 +32,7 @@ updates:
     directories:
       - /analytics-api
       - /dashboard
+      - /dashboard/e2e
       - /egress-proxy
       - /event-generator
       - /extraction-renderer

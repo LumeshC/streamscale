@@ -14,12 +14,14 @@ export interface ResourceState<T> {
  * `nextDelay(data)` returns a number of milliseconds (null = stop, e.g. a job
  * reached a terminal state). Polling pauses while the tab is hidden and resumes
  * (with an immediate refresh) when it becomes visible. Keeps the last good data
- * on errors; aborts in-flight requests on change and unmount.
+ * on errors; aborts in-flight requests on change and unmount. When only `part` changes (a period of
+ * the same thing), the old data stays until the new is there, so the controls keep their focus.
  */
 export function useResource<T>(
   fetcher: (signal: AbortSignal) => Promise<T>,
   key: string,
   nextDelay?: (data: T | undefined, polls: number) => number | null,
+  part = "",
 ): ResourceState<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
@@ -32,6 +34,7 @@ export function useResource<T>(
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pollsRef = useRef(0);
   const dataRef = useRef<T | undefined>(undefined);
+  const keyRef = useRef(key);
 
   const run = useCallback(async () => {
     clearTimeout(timerRef.current);
@@ -59,11 +62,14 @@ export function useResource<T>(
 
   useEffect(() => {
     pollsRef.current = 0;
-    dataRef.current = undefined;
-    setData(undefined);
-    setError(undefined);
+    if (keyRef.current !== key) {
+      keyRef.current = key;
+      dataRef.current = undefined;
+      setData(undefined);
+      setError(undefined);
+    }
     void run();
-  }, [run, key]);
+  }, [run, key, part]);
 
   useEffect(() => {
     const onVis = () => {

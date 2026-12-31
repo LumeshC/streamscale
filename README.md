@@ -49,6 +49,7 @@ client ─session or key→ analytics-api /v1/extractions → Kafka extraction.j
 | 15.2 | Regular checks, outages, uptime and a weekly report ([docs/phase-15.md](docs/phase-15.md#reliability-152)) |
 | P1-3 | Start page, setup steps per website, one Account page, demo analytics in development only ([docs/p1-3-product-shell.md](docs/p1-3-product-shell.md)) |
 | P1-4 | AI quality: evaluation on 32 made-up websites as a CI gate, answers in StreamScale's own words, search cut-off, AI errors in plain words ([docs/p1-4-ai-quality.md](docs/p1-4-ai-quality.md)) |
+| P1-5 | Browser tests: 12 journeys through the built product, every page checked with axe; page titles take the focus, skip link ([docs/p1-5-browser-tests.md](docs/p1-5-browser-tests.md)) |
 
 Phase 12 runs on a local test cluster; nothing is deployed to a public environment yet. Its open
 points are in the [acceptance review](docs/phase-12.md#acceptance-review-spec-9).
@@ -374,6 +375,7 @@ make test-e2e         # Go integration tests with testcontainers (needs Docker)
 make dashboard-test   # dashboard typecheck + Vitest (Node in Docker)
 make bench            # analytics engine microbenchmark
 make test-extraction-e2e     # Phase 7 + 8 full pipeline against local fixture servers (Docker)
+make test-browser            # P1-5: 12 journeys through the dashboard in Chromium, with accessibility checks (Docker)
 make worker-lint worker-test # Python worker: ruff, mypy --strict, pytest (in Docker)
 make worker-test-integration # worker DB semantics against real PostgreSQL (Docker)
 make intelligence-lint intelligence-test intelligence-test-integration  # AI worker (Docker; pgvector)

@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { api, type AuthOptions } from "../api/extraction";
+import { PageTitle } from "../components/PageTitle";
 import { useAuth } from "../auth/AuthContext";
 import { Link, useRouter } from "../lib/router";
 import { ForgotPage, ResetPage, SignupPage, useAuthOptions, VerifyPage } from "./AccountPages";
@@ -56,7 +57,7 @@ function StartPage() {
   return (
     <main className="start">
       <section aria-labelledby="start-title">
-        <h2 id="start-title">Find out what to fix on your website</h2>
+        <PageTitle id="start-title" title="Find out what to fix on your website" />
         <p className="start-lead">
           Enter the address of your website. StreamScale reads its pages like a visitor would and tells you in plain words what is
           wrong, whether it can be reached, and who visits it.
@@ -87,15 +88,15 @@ function StartPage() {
 function LoginPage() {
   return (
     <main className="narrow">
-      <LoginForm opts={useAuthOptions()} />
+      <LoginForm opts={useAuthOptions()} page />
     </main>
   );
 }
 
 /** The site's only sign-in form, with links to create an account and reset a password (P0-1). */
-function LoginForm({ opts }: { opts: AuthOptions | null }) {
+function LoginForm({ opts, page = false }: { opts: AuthOptions | null; page?: boolean }) {
   const { login, expired } = useAuth();
-  const { location } = useRouter();
+  const { location, wantFocus } = useRouter();
   const resendFor = location.search.get("resend") ?? "";
   const [email, setEmail] = useState(resendFor);
   const [password, setPassword] = useState("");
@@ -112,6 +113,7 @@ function LoginForm({ opts }: { opts: AuthOptions | null }) {
     if (Object.keys(errs).length) return;
     setBusy(true);
     setUnverified(null);
+    wantFocus(); // for the page that replaces this form, on the same address
     try {
       await login(email.trim(), password);
     } catch (err) {
@@ -140,7 +142,7 @@ function LoginForm({ opts }: { opts: AuthOptions | null }) {
     <section className="card" aria-labelledby="login-title">
       <header className="card-head">
         <div>
-          <h2 id="login-title">Sign in</h2>
+          {page ? <PageTitle id="login-title" title="Sign in" /> : <h2 id="login-title">Sign in</h2>}
           <p>
             {opts?.signup ? (
               <>
@@ -229,8 +231,10 @@ function Gate({ children, path }: { children: ReactNode; path: string }) {
 
   if (status === "loading" || leaveLogin) {
     return (
-      <main className="narrow" role="status" aria-live="polite">
-        <span className="sr-only">Checking your session…</span>
+      <main className="narrow">
+        <div role="status" aria-live="polite">
+          <span className="sr-only">Checking your session…</span>
+        </div>
         <div className="skeleton" style={{ height: 180 }} aria-hidden />
       </main>
     );
@@ -240,7 +244,7 @@ function Gate({ children, path }: { children: ReactNode; path: string }) {
       return (
         <main className="narrow">
           <div className="state" role="alert">
-            <strong>{checkError.userMessage}</strong>
+            <PageTitle title={checkError.userMessage} />
             <small>Could not check your session.</small>
             <button className="btn" onClick={recheck}>
               Retry
